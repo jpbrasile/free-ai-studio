@@ -906,3 +906,76 @@ def test_sans_usage_un_refus_devient_une_panne_et_ne_tue_pas_le_fil(sandbox, san
     monkeypatch.setattr(sandbox, "modal_configured", lambda: True)
     with pytest.raises(sandbox.BackendUnavailable, match="Budget Modal"):
         sandbox.modal_execute("d" * 32, "print(1)", True, False, usage=None, gpu_type="A100", timeout_s=900)
+
+
+def _faux_modal(servies, creees):
+    """Un SDK Modal factice : une sandbox démarre seulement si sa carte est dans `servies` ; sinon une commande
+    envoyée y attend sans fin (une sandbox sans carte libre, 08/10)."""
+    import threading
+    import types
+
+    class Proc:
+        def __init__(self, sb):
+            self.sb = sb
+            self.stdout = self.stderr = types.SimpleNamespace(read=lambda: "")
+
+        def wait(self):
+            if self.sb.carte not in servies:
+                threading.Event().wait()        # jamais servie
+            return 0
+
+    class Sb:
+        object_id = "sb-faux"
+
+        def __init__(self, carte):
+            self.carte, self.terminee = carte, False
+            self.filesystem = types.SimpleNamespace(make_directory=lambda p: None, write_text=lambda t, p: None)
+
+        def exec(self, *args, **kw):
+            if args[:1] == ("python",) and len(args) > 2:
+                return types.SimpleNamespace(wait=lambda: 0, stdout=types.SimpleNamespace(read=lambda: "[]"),
+                                             stderr=types.SimpleNamespace(read=lambda: ""))
+            return Proc(self)
+
+        def terminate(self, wait=True):
+            self.terminee = True
+
+    def creer(*args, gpu=None, **kw):
+        sb = Sb(gpu)
+        creees.append(sb)
+        return sb
+
+    class Image:
+        @staticmethod
+        def debian_slim(**kw):
+            return Image()
+
+        def apt_install(self, *a):
+            return self
+
+        pip_install = run_commands = apt_install
+
+    return types.SimpleNamespace(App=types.SimpleNamespace(lookup=lambda *a, **k: object()), Image=Image,
+                                 Volume=types.SimpleNamespace(from_name=lambda *a, **k: None),
+                                 Sandbox=types.SimpleNamespace(create=creer))
+
+
+def test_sans_carte_attribuee_modal_passe_a_la_carte_de_repli(sandbox, sans_en_cours, monkeypatch):
+    """08/10 : une sandbox L40S de Qwen est restée en attente plus de 20 min, sans conteneur ; la première du même
+    tour avait été servie en 79 s. On n'attend une carte qu'un temps, puis on prend la suivante."""
+    import sys
+    creees = []
+    monkeypatch.setitem(sys.modules, "modal", _faux_modal({"A100-80GB"}, creees))
+    monkeypatch.setattr(sandbox, "modal_configured", lambda: True)
+    monkeypatch.setattr(sandbox, "ATTENTE_CARTE_S", 0.2)
+    res = sandbox.modal_execute("e" * 32, "print(1)", True, False, usage=None, gpu_type="L40S", timeout_s=60)
+    assert [sb.carte for sb in creees] == ["L40S", "A100-80GB"] and creees[0].terminee
+    assert res["gpu"] == "A100-80GB" and res["exit_code"] == 0
+    # aucune carte servie : une panne dite, toutes les sandboxes rendues, rien de retenu
+    creees.clear()
+    monkeypatch.setitem(sys.modules, "modal", _faux_modal(set(), creees))
+    with pytest.raises(sandbox.BackendUnavailable, match="aucune carte"):
+        sandbox.modal_execute("f" * 32, "print(1)", True, False, usage=None, gpu_type="L40S", timeout_s=60)
+    assert [sb.carte for sb in creees] == ["L40S", "A100-80GB", "H100"] and all(sb.terminee for sb in creees)
+    # rien n'a démarré : sa réserve est rendue (celle du premier attend l'encaissement de l'appelant, usage=None)
+    assert "f" * 32 not in sans_en_cours._EN_COURS and "e" * 32 in sans_en_cours._EN_COURS

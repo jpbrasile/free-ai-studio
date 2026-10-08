@@ -43,6 +43,7 @@ import agrandir
 import plan_piece
 import retouche_qwen as rq
 import tour360_chaine as chaine
+import tour360_composite as tc      # NumPy et Pillow seuls à l'import (requirements.txt, 08/10) ; torch là-bas
 import video_h3
 
 GPU = "A100-80GB"         # celle de l'atelier (maquette4_modal) : Qwen 2.1 + Union à 2048×1024, puis SeedVR2
@@ -63,6 +64,14 @@ GPU_MESURE = "L4"
 MEMOIRE_MESURE_MB = 16384
 COEURS_MESURE = 4.0
 DUREE_MESURE_S = 900
+# Le décor exact (M15, tour360_composite) : Mask R-CNN veut torch, absent de l'image du Studio. Ici, la carte de cet
+# ordinateur par sa file ; chez Modal, l'image de la mesure (déjà construite) sur une L4. 08/10, atelier : 159 images
+# en 244 s sur 32 cœurs, tout sur le processeur ; un tour de 30 s (720 images) en ferait ~18 min, d'où une heure.
+GPU_COMPOSITE = GPU_MESURE
+# 720 images de H3 en octets : 2,2 Go ; les masques du personnage en float32 : 3 Go, deux fois au pic (calcul)
+MEMOIRE_COMPOSITE_MB = 32768
+COEURS_COMPOSITE = 4.0
+DUREE_COMPOSITE_S = 3600
 T8 = ("https://github.com/T8mars/Comfyui-Qwen-Image-2.1-Fun-Controlnet-Union-T8",
       "01f084ccde2f2a262529b6e7b5504df9ea36a0b7")
 UNION = ("Qwen-Image-2.1-Fun-Controlnet-Union-ComfyUI.safetensors", "t8star/Qwen-Image-2.1-Fun-Controlnet-Union-Comfy",
@@ -73,6 +82,7 @@ CARTES_MAX = 24
 # La finition (PLAN 21.6 étape 5). La musique : YuE2 + LoRA instrumentale chez Modal (~0,04 $ mesuré le 06/10).
 FINITION_DEFAUT = {"4k": True, "musique": "instrumental ambient, soft piano and warm strings, slow tempo",
                    "fluide": True, "compresser": True}
+APERCU_FINITION = {"4k": False, "musique": "", "fluide": False}   # un aperçu (tour360_chaine.APERCU) : rien après
 MUSIQUE_VOLUME = 0.6
 MUSIQUE_FONDU_S = 1.5
 DESCRIPTION_MAX = 220
@@ -130,14 +140,18 @@ def construire_mesure(photo: bytes, maison: bool = False) -> str:
     return video_h3._emballer(source + "\n\nprincipal()\n", demande_mesure(photo, maison))
 
 
-def construire_incrustation(mode: str, pano: bytes, cap: float, fx: float, image: bytes = None) -> str:
+def construire_incrustation(mode: str, pano: bytes, cap: float, fx: float, image: bytes = None,
+                            peint: bytes = None) -> str:
     """Le personnage peint dans le panorama (07/10) : « vue » découpe la vue au cap du personnage ; « coller »
-    recolle dans le panorama ce que l'image du Studio y a ajouté (tour360_pano.coller). NumPy seul, sans poids."""
+    recolle dans le panorama ce que l'image du Studio y a ajouté (tour360_pano.coller), toute la zone `peint` (PNG,
+    blanc = peint) quand le peintre en a reçu une. NumPy seul, sans poids."""
     source = Path(__file__).with_name("tour360_pano.py").read_text(encoding="utf-8")
     d = {"mode": mode, "poids": [], "pano": base64.b64encode(pano).decode(), "cap": float(cap), "fx": float(fx),
          "delai_s": DUREE_MESURE_S - 60}
     if image is not None:
         d["image"] = base64.b64encode(image).decode()
+    if peint is not None:
+        d["peint"] = base64.b64encode(peint).decode()
     return video_h3._emballer(source + "\n\nprincipal()\n", d)
 
 
@@ -228,6 +242,58 @@ CONSIGNE_DESSIN_TEXTE = (
     'to what the description implies>", '
     '"ambiance": "' + AMBIANCE_DEMANDE + '"}')
 
+
+
+# les cartes découpées dans le panorama peint, relues avant le tour : une cheminée du plan peinte en armoire passait
+# jusqu'à la vidéo (château, 07/10)
+CONSIGNE_CONTROLE_CARTES = (
+    "Each image below is cut from a painted panorama to show ONE element of a room, given here in the same order: %s. "
+    "For each image, say whether the element is really there (a fireplace painted as a cupboard, or a bare wall where "
+    'a door should be, is NOT there). Answer with JSON only: a list of %d objects {"present": true or false, '
+    '"vu": "<what the image actually shows, a few words>"}, in the same order.')
+
+
+def consigne_controle_cartes(cartes: list) -> str:
+    return CONSIGNE_CONTROLE_CARTES % ("; ".join("image %d: %s" % (k + 1, _phrase(c["description"], 200))
+                                                 for k, c in enumerate(cartes)), len(cartes))
+
+
+MARGE_ELEMENT = 0.15        # le masque d'un élément repeint : son étendue + 15 % de chaque côté
+
+
+def boite_element(carte: dict, cap: float, fx: float, l: int = VUE_L, h: int = VUE_H) -> tuple:
+    """Le rectangle (x0, y0, x1, y1, pixels) de l'élément `carte` (caps a0..a1, sites bas..haut) dans la vue de cap
+    `cap`, élargi de MARGE_ELEMENT : le masque de sa peinture par Qwen."""
+    xa = l / 2 + fx * math.tan(math.radians(carte["a0"] - cap))
+    xb = l / 2 + fx * math.tan(math.radians(carte["a1"] - cap))
+    ya = h / 2 - fx * math.tan(math.radians(carte["haut"]))
+    yb = h / 2 - fx * math.tan(math.radians(carte["bas"]))
+    dx, dy = MARGE_ELEMENT * (xb - xa), MARGE_ELEMENT * (yb - ya)
+    return (round(max(0, xa - dx)), round(max(0, ya - dy)), round(min(l, xb + dx)), round(min(h, yb + dy)))
+
+
+def texte_element_qwen(description: str, vu: str) -> str:
+    """La consigne de Qwen pour un élément du plan absent du panorama : remplacer ce qu'on y voit (dit par le
+    contrôle des cartes) par l'élément ; « peindre l'élément » seul gardait la moitié du buffet (château, 07/10)."""
+    d = _phrase(description, 300)
+    d = d[:1].lower() + d[1:]
+    vu = _phrase(vu, 120)
+    debut = ("In <image1>, replace %s inside the masked area by %s" % (vu[:1].lower() + vu[1:], d) if vu else
+             "In <image1>, inside the masked area, paint %s" % d)
+    return (debut + ", filling the masked area; nothing else remains there. Same light, perspective and style as the "
+            "rest of the room; keep everything outside the masked area unchanged.")
+
+
+def lire_controle_cartes(reponse: str, cartes: list) -> list:
+    """Les cartes absentes de leur image : [{nom, vu}] ; ValueError si la réponse ne couvre pas chaque carte."""
+    try:
+        d = _json_de(reponse)
+    except ValueError as exc:
+        raise ValueError("Contrôle des cartes illisible : %s" % exc) from exc
+    if not isinstance(d, list) or len(d) != len(cartes) or not all(isinstance(x, dict) for x in d):
+        raise ValueError("Contrôle des cartes illisible : %d réponses pour %d cartes."
+                         % (len(d) if isinstance(d, list) else 0, len(cartes)))
+    return [{"nom": c["nom"], "vu": _phrase(x.get("vu"), 120)} for c, x in zip(cartes, d) if x.get("present") is False]
 
 
 def _json_de(reponse: str):
@@ -363,6 +429,11 @@ GRANDS_VIVANTS = re.compile(r"\b(fireplace|hearth|bonfire|campfire|log fire|braz
 # images ») ; sans épingle, le latent tient le chemin (Leila assise au fauteuil, 06/10, bougeait)
 ECART_VIVANT = 0.0
 MARGE_ZONE = 5.0                  # degrés ajoutés au demi-champ autour de ce qui bouge (skill h3-syntaxe)
+# le sens de la marche d'un personnage (`marche` de sa carte), dit par rapport à la caméra
+MARCHE_SENS = "in the same direction as the camera turns"
+MARCHE_CONTRE = "against the direction the camera turns"
+# le geste peint là où elle s'arrête, pour l'image épinglée au retour sur le plan large après le gros plan
+ACTION_ARRET = "standing still for a moment, pausing in the middle of a slow walk"
 LARGEUR_PERSONNE = 5.0            # demi-largeur (degrés) du corps d'une personne debout à 2-3 m (0,25 m / 2,5 m)
 DEMI_AJOUT_MAX = 30.0             # garde-fou : au-delà, la peinture a changé la pièce (le chat juge en deçà)
 ESSAIS_PEINTURE = 3
@@ -430,7 +501,7 @@ def texte_personnage_pano(piece: str, action: str, tenue: str) -> str:
             "de la tête aux pieds, à la taille réelle d'une personne à cette distance, éclairée par la lumière de "
             "la pièce, avec son ombre. N'ajoute, n'enlève et ne déplace aucun objet ni meuble : même cadrage, "
             "mêmes murs, mêmes meubles, même lumière, aucun texte ; seule la personne est nouvelle."
-            % (piece, tenue, action))
+            % (piece, tenue, geste_silencieux(action)))
 
 
 # Le personnage peint par Qwen-Image 2.1 sous un masque (07/10, château : l'image du Studio l'avait mis derrière le
@@ -439,6 +510,10 @@ def texte_personnage_pano(piece: str, action: str, tenue: str) -> str:
 TAILLE_PERSONNE = 1.8             # m, du sol au haut de la tête (coiffe comprise)
 LARGEUR_CORPS = 0.7               # m, carré au sol autour de sa place
 MARGE_MASQUE = (25, 20, 30)       # px autour du volume : côtés, haut, bas (l'ombre au sol)
+# part de sa hauteur (px) laissée libre au-dessus de la tête, au moins. Qwen remplit la hauteur du masque : à 0,25
+# la même personne, même place, faisait 283 px puis 315 px d'une image à l'autre (château, 08/10) ; recadré
+# (retouche_qwen.recadrage) il ne coupe plus la tête, et la peint ~8 % plus grande que TAILLE_PERSONNE
+MARGE_TETE = 0.12
 
 
 def boite_personne(point: dict, hauteur_camera: float, fx: float, l: int = VUE_L, h: int = VUE_H) -> tuple:
@@ -457,6 +532,9 @@ def boite_personne(point: dict, hauteur_camera: float, fx: float, l: int = VUE_L
                 xs.append(l / 2 + fx * sx * LARGEUR_CORPS / 2 / p)
                 ys.append(h / 2 + fx * y / p)
     mc, mh, mb = MARGE_MASQUE
+    # au-dessus de la tête, une part de sa taille : Qwen la peint un peu plus grande que prévu ; assez pour ne pas
+    # couper la tête, pas plus (sa taille changerait d'une peinture à l'autre)
+    mh = max(mh, MARGE_TETE * (max(ys) - min(ys)))
     return (max(0, round(min(xs) - mc)), max(0, round(min(ys) - mh)), min(l, round(max(xs) + mc)),
             min(h, round(max(ys) + mb)))
 
@@ -474,11 +552,122 @@ def texte_personnage_qwen(action: str, tenue: str, n_photos: int) -> str:
 
 
 CONSIGNE_PEINTURE = (
-    "Two photos of the same room from the same viewpoint: the first before, the second after a person was added. "
+    "Photos of the same room from the same viewpoint: the first before, the second after a person was added; when "
+    "there are four, the third and fourth are close-ups of the same place, before and after. "
     "Compare them. Answer with JSON only: "
-    '{"personnes": <number of people that appear in the second photo but not in the first>, '
-    '"autre": "<any object or piece of furniture added, removed, moved or reshaped, other than the person and her '
-    'shadow; empty string if none>"}')
+    '{"personnes": <number of people that appear after but not before>, '
+    '"autre": "<any object or piece of furniture added, removed, moved or reshaped, or a fire or light that went '
+    'out, other than the person, what she holds or wears, and her shadow; empty string if none>", '
+    '"fusion": "<any furniture or object that shows through the added person, cuts into her body or clothing, or '
+    'stands where she stands; empty string if none>", '
+    '"entiere": "<any part of the added person that is missing, cut off or transparent (head, face, hands, feet); '
+    'empty string if she is whole from the top of the head to the feet>"}')
+
+
+def texte_gros_plan(action: str, tenue: str, n_photos: int) -> str:
+    """La consigne du gros plan d'une coupe : <image1> = la vue recadrée sur la personne là où elle se tient,
+    <image2>… = ses photos dans sa tenue. Pas de nom ; la pièce floue derrière, sans rien y ajouter."""
+    photos = ", ".join("<image%d>" % i for i in range(2, 2 + n_photos))
+    # « replace … inside the masked area … nothing else remains there » (skill h3-syntaxe §3 bis) : « the person in
+    # <image1>, the same person as in <image2> » sans masque a donné deux fois elle, aux deux essais de v15 (08/10)
+    return ("Replace the blurred person inside the masked area of <image1> by a sharp close-up of the same person as "
+            "in %s (the same face, the same hair or headwear, the same clothing: %s), seen from the same direction "
+            "at eye level, framed from the chest up: the face, the shoulders and the hands fill the masked area, "
+            "%s; nothing else remains there. Outside the masked area, <image1> stays as it is: the same room, softly "
+            "out of focus. A realistic photograph, no text." % (photos, tenue, geste_silencieux(action)))
+
+
+def texte_gros_plan_refs(action: str, tenue: str, n_photos: int) -> str:
+    """La consigne du gros plan fait sans masque (`gros_plan` "references") : <image1> = la pièce vide au même
+    cadre, floue ; <image2>… = ses photos (visage de face, de trois-quarts, puis en pied pour la tenue). Pas de nom."""
+    # sous un masque haut et étroit, Qwen peint une personne entière : v15b et v15c (08/10), six essais tête-hanches.
+    # Le rôle de chaque photo dit (comme roles_personne pour H3) : la photo en pied, au même rang que les visages,
+    # serait l'indice « personne entière »
+    visages = " and ".join("<image%d>" % i for i in range(2, 2 + min(n_photos, 2)))
+    tenue_vue = ("; the clothing as in <image%d>, of which only the upper part shows, since the frame stays chest-up"
+                 % (1 + n_photos) if n_photos > 2 else "")
+    return ("A sharp chest-up close-up photograph of a single person: the face, framed by the headwear, as in %s%s "
+            "(the same face, the same hair or headwear, the same clothing: %s), seen from the front at eye level: the "
+            "head, the shoulders and the upper chest fill most of the frame, the top of the head close to the top "
+            "edge, %s. Behind the person, the room of <image1>, softly out of focus. One person only. A realistic "
+            "photograph, no text." % (visages, tenue_vue, tenue, geste_silencieux(action)))
+
+
+MODES_GROS_PLAN = ("retouche", "references")
+# "references" : sans masque, la pièce vide + ses photos ; validé en v15d (08/10). "retouche" : sous un masque, dans
+# la vue où elle est peinte (six essais tête-hanches en v15b et v15c)
+GROS_PLAN_MODE = "references"
+FLOU_GROS_PLAN = 6          # px (rayon gaussien, vue agrandie) : la pièce derrière le gros plan, hors du point
+PART_GROS_PLAN = 0.35       # du corps, depuis le haut de la tête : jusqu'à la poitrine (0,6 en v15b : tête-hanches)
+EPAULES = 0.26              # largeur des épaules / hauteur du corps
+LARGE_GROS_PLAN = 1.3       # masque du gros plan : la largeur des épaules x 1,3 ; une seule personne y tient
+
+
+def cadre_gros_plan(boite) -> tuple:
+    """(cadre, masque) d'un gros plan : `cadre` = (x0, y0, x1, y1) de la vue, de la tête à la poitrine
+    (PART_GROS_PLAN du corps de la boîte `boite`, un peu d'air au-dessus) au format des vues ; `masque` = la bande
+    où elle se tient dans ce cadre agrandi à VUE_L x VUE_H : toute la hauteur, la largeur de ses épaules à cette
+    échelle (EPAULES x LARGE_GROS_PLAN). Qwen remplit le masque d'une personne entière (skill h3-syntaxe §3 bis) :
+    étroit et haut, il a peint en v15b une silhouette de la tête aux hanches ou aux pieds."""
+    x0, y0, x1, y1 = (float(v) for v in boite)
+    corps = y1 - y0
+    haut = min(VUE_H, PART_GROS_PLAN * corps * 1.15)
+    large = min(VUE_L, haut * VUE_L / VUE_H)
+    gx = min(max(0.0, (x0 + x1) / 2 - large / 2), VUE_L - large)
+    gy = min(max(0.0, y0 - 0.08 * corps), VUE_H - haut)
+    echelle = VUE_L / large
+    milieu, demi = ((x0 + x1) / 2 - gx) * echelle, EPAULES * corps * echelle * LARGE_GROS_PLAN / 2
+    masque = (max(0, round(milieu - demi)), 0, min(VUE_L, round(milieu + demi)), VUE_H)
+    return (gx, gy, gx + large, gy + haut), masque
+
+
+CONSIGNE_GROS_PLAN = (
+    "The first photo should be a close-up of one person; the other photos show that person. Count carefully: look "
+    "at every face and every head in the first photo, including half-hidden ones, at the edges or in the background. "
+    "Answer with JSON only: "
+    '{"visages": <number of faces or heads, even partial, anywhere in the first photo>, '
+    '"personnes": <number of people in the first photo>, '
+    '"meme": "<what differs between the person of the first photo and the person of the other photos: face, hair '
+    'or headwear, clothing; empty string if it is clearly the same person>", '
+    '"gros_plan": <true if the first photo is framed from about the chest up, the face large in the frame>, '
+    '"entiere": "<any part of the head or face cut off by the frame, missing or deformed; empty string if none>"}')
+
+
+def verdict_gros_plan(reponse: str):
+    """None si le gros plan est bon (une personne, la même, cadrée de près, la tête entière), sinon la raison."""
+    try:
+        d = _json_de(reponse)
+        n, meme = int(d["personnes"]), str(d.get("meme") or "").strip()
+        visages = int(d["visages"])
+        serre, entiere = d.get("gros_plan") is True, str(d.get("entiere") or "").strip()
+    except (ValueError, KeyError, TypeError) as exc:
+        return "verdict illisible (%s)" % exc
+    rien = ("none", "nothing", "no", "aucun", "rien")
+    # les visages comptés à part : v15 (08/10), deux fois elle côte à côte, jugée « 1 personne »
+    if n != 1 or visages != 1:
+        return "%d personne(s) et %d visage(s) au lieu d'un(e)" % (n, visages)
+    if meme and meme.lower() not in rien:
+        return "ce n'est pas la même personne : %s" % _phrase(meme, 200)
+    if not serre:
+        return "ce n'est pas un gros plan"
+    if entiere and entiere.lower() not in rien:
+        return "la tête n'est pas entière : %s" % _phrase(entiere, 200)
+    return None
+
+
+def gros_plans(ajout: dict, boite) -> list:
+    """[avant, après] recadrés autour du masque du personnage (élargi de moitié), pour le juge ; [] sans masque ou si
+    la découpe échoue. Sur la vue entière, le personnage fait 1/10 de l'image : une Leila sans tête, un banc à travers
+    sa robe et un feu éteint sont passés (château, 07/10)."""
+    if not boite:
+        return []
+    x0, y0, x1, y1 = boite
+    dx, dy = (x1 - x0) / 2, (y1 - y0) / 4
+    large = (max(0, x0 - dx), max(0, y0 - dy), min(VUE_L, x1 + dx), min(VUE_H, y1 + dy))
+    try:
+        return [decouper_boite(ajout["avant"], large), decouper_boite(ajout["apres"], large)]
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return []
 
 
 def verdict_peinture(reponse: str):
@@ -487,12 +676,21 @@ def verdict_peinture(reponse: str):
     try:
         d = _json_de(reponse)
         n, autre = int(d["personnes"]), str(d.get("autre") or "").strip()
+        fusion = str(d.get("fusion") or "").strip()
+        entiere = str(d.get("entiere") or "").strip()
     except (ValueError, KeyError, TypeError) as exc:
         return "verdict illisible (%s)" % exc
+    rien = ("none", "nothing", "no", "aucun", "rien")
     if n != 1:
         return "%d personne(s) ajoutée(s) au lieu d'une" % n
-    if autre and autre.lower() not in ("none", "nothing", "no", "aucun", "rien"):
+    if autre and autre.lower() not in rien:
         return "la pièce a changé : %s" % _phrase(autre, 200)
+    # 07/10, château : peinte sur le bout du banc, la table se voyait à travers sa robe ; le verdict ne le demandait pas
+    if fusion and fusion.lower() not in rien:
+        return "un meuble se mêle à la personne : %s" % _phrase(fusion, 200)
+    # 07/10, château : une Leila sans tête (coupée par le bord du masque) a été acceptée
+    if entiere and entiere.lower() not in rien:
+        return "la personne n'est pas entière : %s" % _phrase(entiere, 200)
     return None
 
 
@@ -517,6 +715,20 @@ def vivant(carte: dict):
 
 
 MOTS_DESCRIPTION = 500           # detailed_description : 350-500 mots (guide ref-en, skill h3-syntaxe)
+MOTS_MIN = 350
+# ce que montre tout panoramique sur place, dit seulement pour atteindre MOTS_MIN (v9, 08/10 : les clips de suite,
+# qui ne redisent pas ce que le latent porte, faisaient 246 à 316 mots)
+PAN_VISIBLE = (
+    "The camera turns on the spot at eye level, so the near furniture and the far walls slide across the frame "
+    "together, keeping their distances from each other.",
+    "The horizon stays level: the vertical edges of the walls, openings and furniture stay upright and straight as "
+    "they cross the frame.",
+    "The light keeps the same direction, colour and brightness from the start of the shot to its end, and every "
+    "shadow stays where it falls on the floor and the walls.",
+    "Every surface keeps its texture and colour as it moves across the frame, with each edge and joint staying "
+    "sharp.",
+    "The focus stays deep and steady, so the far wall is as sharp as the nearest furniture all through the turn.",
+)
 # fin du groupe nominal d'une description (« A tall narrow window | with small leaded panes ») : virgule,
 # préposition, ou participe suivi d'une préposition (« standing torch » reste entier, « standing on » coupe)
 _PREPOSITIONS = r"(?:in|into|with|on|of|at|by|from|for|under|above|behind|beside|against|along|across|between|alone)"
@@ -604,22 +816,44 @@ def _choisir_sujets(sujets: list, place: int) -> list:
     return gardes
 
 
+def carte_de(cartes: list, element, lacet: float = 0.0):
+    """Le nom de la carte qui montre `element` (élément du plan ou carte) : elle-même, le groupe qui le compte parmi
+    ses `membres`, sinon la carte (hors mur nu) dont le secteur contient le centre de son emprise vu de la caméra ;
+    None sans élément. Sans cela, l'élément près duquel le personnage agit, rangé dans un groupe, n'était pas mis en
+    tête des images de son clip (`_choisir_sujets`)."""
+    if element is None:
+        return None
+    nom = element["nom"]
+    for c in cartes:
+        if c["nom"] == nom or any(m.get("nom") == nom for m in c.get("membres") or []):
+            return c["nom"]
+    if "emprise" in element:
+        x0, x1, z0, z1 = element["emprise"]
+        cap = math.degrees(math.atan2((x0 + x1) / 2, (z0 + z1) / 2)) - lacet
+        for c in cartes:
+            if not c.get("mur_nu") and not c["nom"].startswith("mur_nu") and "a0" in c and \
+                    (cap - c["a0"]) % 360.0 <= c["a1"] - c["a0"]:
+                return c["nom"]
+    return nom
+
+
 def _mots_description(texte: str) -> int:
     return len(texte.split("detailed_description:")[1].split("overall_soundscape:")[0].split())
 
 
 def invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, suite: bool = False,
-                arret: bool = True, fin_cle: bool = True) -> tuple:
+                arret: bool = True, fin_cle: bool = True, vue_fin: bool = False, coupe: dict = None) -> tuple:
     """L'invite d'un clip (`_invite_clip`), les éléments du départ décrits plus court tant que `detailed_description`
     dépasse 500 mots (château, 07/10 : un clip devant trois groupes de meubles en faisait 658)."""
-    texte, images = _invite_clip(consigne, cartes, a, b, demi, suite, arret, fin_cle, False)
+    texte, images = _invite_clip(consigne, cartes, a, b, demi, suite, arret, fin_cle, False, vue_fin, coupe)
     if _mots_description(texte) > MOTS_DESCRIPTION:
-        texte, images = _invite_clip(consigne, cartes, a, b, demi, suite, arret, fin_cle, True)
+        texte, images = _invite_clip(consigne, cartes, a, b, demi, suite, arret, fin_cle, True, vue_fin, coupe)
     return texte, images
 
 
 def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, suite: bool = False,
-                 arret: bool = True, fin_cle: bool = True, court: bool = False) -> tuple:
+                 arret: bool = True, fin_cle: bool = True, court: bool = False, vue_fin: bool = False,
+                 coupe: dict = None) -> tuple:
     """Les six sections Ref2VA (guide officiel h3-prompt-writing, ref-en ; skill h3-syntaxe) d'un clip du cap a au
     cap b ; rend (texte, noms des images dans l'ordre de leurs <Picture N> après les clés). Clip de tête :
     <Picture 1> clé de départ, <Picture 2> clé d'arrivée, puis les images des cartes ; `suite` (départ tenu par le
@@ -630,37 +864,62 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
     un personnage : photo de sa tenue et portrait) et `personne` (son action, dans `action`)."""
     piece, sens = consigne["piece"], "right" if b >= a else "left"
     gauche, droite = ("left", "right") if sens == "right" else ("right", "left")
+
+    def allure(c):                  # ce que fait une personne : son geste à sa place, ou sa marche (08/10)
+        if not c.get("marche"):
+            return geste_silencieux(c.get("action"))
+        # bornée (08/10, v12 : « walking … in the same direction as the camera turns », H3 l'a fait marcher au pas
+        # de la caméra, 60° au lieu de 22°, jusqu'à la vue exacte qui l'a effacée au milieu du cadre)
+        return "taking a few slow steps across the room %s, with calm natural steps, then standing still, %s" % (
+            sens_marche(c), geste_silencieux(c.get("action")))
+
+    def sens_marche(c):
+        return MARCHE_SENS if c["marche"] == (1 if b >= a else -1) else MARCHE_CONTRE
     debut, fin = visibles(cartes, a, demi), visibles(cartes, b, demi)
     sujets = visibles(cartes, (a + b) / 2, demi + abs(b - a) / 2)
     if sens == "left":
         sujets = sujets[::-1]                       # dans l'ordre où la caméra les rencontre
-    porte, vivants_portes = set(), []
+    porte, vivants_portes, portes_gens = set(), [], []
     if suite:
         # tout ce qui est déjà dans le cadre au début d'un clip enchaîné : le latent du clip précédent le porte ; ni
         # nommé, ni étiqueté, ni en références. Redit avec sa carte, H3 en ajoute un second à côté de celui qu'il
         # voit : une seconde Leila (château, 07/10, clips 2 et 3), puis une seconde cheminée (même tour, clip 2).
         # Ce qui n'apparaît que dans ce clip garde ses images ; ce qui vit (feu) garde son mouvement, sans étiquette.
+        # porté = son milieu est dans le cadre (une personne : dès qu'on la voit) ; un mur qui n'en montre qu'un
+        # liseré au bord n'est pas porté : il garde sa carte (château v3, 07/10 : 4° de mur nu au bord droit, sa
+        # carte retirée, H3 y a percé une porte)
+        debut = [c for c in debut if c.get("personne") or abs(_ecart((c["a0"] + c["a1"]) / 2, a)) <= demi]
         porte = {c["nom"] for c in debut}
         vivants_portes = list(dict.fromkeys(vivant(c) for c in debut if vivant(c) and not c.get("personne")))
+        portes_gens = [c for c in debut if c.get("personne")]
         sujets = [c for c in sujets if c["nom"] not in porte]
         debut = []
     p0, p1 = ("<Picture 1>", "<Picture 2>" if fin_cle else None) if not suite else (
         None, "<Picture 1>" if fin_cle else None)
-    sujets = _choisir_sujets(sujets, IMAGES_MAX - (p0 is not None) - (p1 is not None))
+    # sans clé d'arrivée (place d'un personnage peint) : la même vue exacte en référence seulement, pour que les murs
+    # découverts sans épingle aient une image (château, 07/10 : 60° sans épingle ni vue, H3 a percé une porte)
+    pv = None if fin_cle or not vue_fin else "<Picture 1>" if suite else "<Picture 2>"
+    sujets = _choisir_sujets(sujets, IMAGES_MAX - (p0 is not None) - (p1 is not None) - (pv is not None))
     s = {c["nom"]: "<Subject %d>" % (i + 2) for i, c in enumerate(sujets)}
     noms = [c["nom"] for c in sujets]
     dans_debut, dans_fin = {c["nom"] for c in debut}, {c["nom"] for c in fin}
     part = abs(b - a) / (2 * demi)                  # amplitude = part du cadre qui change (base-en 4.3)
     mouvement = "pans %s" % sens + (" with small amplitude" if part < 0.25 else
                                     " with large amplitude" if part > 0.6 else "") + " at slow speed"
-    image = 1 + (p0 is not None) + (p1 is not None)
+    image = 1 + (p0 is not None) + (p1 is not None) + (pv is not None)
     images = []                                     # noms des images après les clés, dans l'ordre des <Picture N>
+    # coupé par H3 (`coupe`, 08/10, propriétaire : « ask leila to stop moving, perform a camera field of view change,
+    # then restart leila movements, then cut the video transient ») : la fin est celle du [Shot 2]
+    dernier = "[Shot 3]" if coupe else "[Shot 1]"
     defs = ([] if suite else ["%s is the first frame of [Shot 1], the view of %s before the camera turns."
                               % (p0, piece)])
     if p1:
-        defs.append("%s is the last frame of [Shot 1], the view of %s after the camera has turned about %d degrees "
-                    "to the %s." % (p1, piece, round(abs(b - a)), sens))
-    vu = " and ".join(p for p in (p0, p1) if p)
+        defs.append("%s is the last frame of %s, the view of %s after the camera has turned about %d degrees "
+                    "to the %s." % (p1, dernier, piece, round(abs(b - a)), sens))
+    if pv:
+        defs.append("%s is the view of %s near the end of %s, after the camera has turned about %d degrees to "
+                    "the %s." % (pv, piece, dernier, round(abs(b - a)), sens))
+    vu = " and ".join(p for p in (p0, p1, pv) if p)
     defs.append("<Subject 1> is %s%s, with its walls, floor, ceiling and light."
                 % (piece, " seen in %s" % vu if vu else " as the camera turns through it"))
     for c in sujets:
@@ -676,7 +935,7 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
             defs.append("%s is %s in %s." % (s[c["nom"]], _minuscule(c["description"].rstrip(".")),
                                               " and ".join(refs)))
     passe = ", ".join(s[n] for n in noms)
-    vers = (" to %s" % p1) if p1 else ""
+    vers = (" to %s" % p1) if p1 else (" toward the framing of %s" % pv) if pv else ""
     depart = ("from %s%s" % (p0, vers)) if p0 else ("continuing the pan of the previous shot without a cut%s" % vers)
     taches = (["video continuation"] if suite else []) + (["keyframe completion"] if p0 or p1 else []) + [
         "reference generation"]
@@ -684,10 +943,20 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
               % (" + ".join(taches), mouvement, depart)
               + (", passing %s." % passe if passe else
                  ", past what is already in view." if porte else ", along its plain walls."))
+    if coupe:
+        # franche (08/10, propriétaire : « par exemple close up ») : un gros plan entre deux plans larges
+        resume = ("[%s] Three shots joined by two clean cuts, in which the camera %s through <Subject 1>, %s: in "
+                  "[Shot 1] the person stops and stands still while the pan comes to rest; [Shot 2] is a close-up of "
+                  "the same person, the camera still; [Shot 3] cuts back to the wide view, further to the %s, where "
+                  "the same person still stands at the same place, then the pan starts again."
+                  % (" + ".join(taches), mouvement, depart, sens))
     garde = ([] if suite else ["%s ([Shot 1] first frame): fully_preserved - the shot starts exactly on this frame."
                                % p0])
     if p1:
-        garde.append("%s ([Shot 1] last frame): fully_preserved - the shot ends exactly on this frame." % p1)
+        garde.append("%s (%s last frame): fully_preserved - the shot ends exactly on this frame." % (p1, dernier))
+    if pv:
+        garde.append("%s (%s near the end): partially_preserved - the same walls, openings and furniture, in "
+                     "the same places, as the camera reaches this framing." % (pv, dernier))
     garde.append("<Subject 1> (appears in [Shot 1]): fully_preserved - the same walls, floor, ceiling and light "
                   "throughout.")
 
@@ -701,7 +970,7 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
     def qui(n):                     # la première mention : le personnage par ce qu'il fait, la carte par elle-même
         c = carte(n)
         d = _minuscule(c["description"].rstrip("."))
-        return "%s, %s, %s" % (s[n], d, geste_silencieux(c["action"])) if c.get("personne") else \
+        return "%s, %s, %s" % (s[n], d, allure(c)) if c.get("personne") else \
             "%s, %s, stands" % (s[n], _abrege(d, court))
     au_depart = ["%s %s" % (qui(n), place(carte(n), a, demi)) for n in noms if n in dans_debut]
     ouverture = ("[Shot 1] The shot begins from %s: at eye level, the camera stands in <Subject 1>." % p0 if p0 else
@@ -709,6 +978,25 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
                  "it ended: at eye level, the camera stands in <Subject 1>.")
     phrases = [ouverture + (" " + "; ".join(au_depart) + "." if au_depart else
                             "" if porte else " A stretch of plain wall fills the frame.")]
+    # ce que le latent porte reste à sa place dans la pièce, sans étiquette (07/10, château : rien ne le disait ; la
+    # personne déjà dans le cadre a marché avec la caméra, « the people keep moving » seul)
+    for c in portes_gens:
+        if coupe:
+            phrases.append("The person already in view %s, standing still at the same place in the room while the pan "
+                           "slows and comes to rest." % ("slows down and stops walking" if c.get("marche") else
+                                                         "keeps " + geste_silencieux(c.get("action"))))
+            continue
+        if c.get("marche"):
+            phrases.append("The person already in view keeps %s, and moves through the room while the camera turns."
+                           % allure(c))
+            continue
+        phrases.append("The person already in view does not walk: standing at the same place in the room, %s, the "
+                       "person drifts toward the %s %s as the camera turns."
+                       % (geste_silencieux(c.get("action")), gauche,
+                          "of the frame" if c["nom"] in dans_fin else "edge and slides out of the frame"))
+    if porte - {c["nom"] for c in portes_gens}:
+        phrases.append("Everything already in view at the start keeps its place in the room and drifts toward the %s "
+                       "edge of the frame as the camera turns." % gauche)
     # ce qui vit et que le latent porte : son mouvement, sans le renommer
     for phrase in vivants_portes:
         phrases.append("Wherever they are already in view, %s, all through the shot." % phrase.replace("its ", "the ", 1))
@@ -720,6 +1008,19 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
     # fois « staying in the same place », a donné une figure figée ; l'essai du fauteuil, qui bougeait, disait
     # « keeps reading calmly, … runs a finger along a line of text »)
     for n in gens:
+        if coupe:
+            phrases.append("In [Shot 1] %s %s, standing still at the same place in the room while the pan slows and "
+                           "comes to rest; the gaze shifts, the folds of the clothing stir, the lips stay closed. The "
+                           "same face, hair and clothing; there is only one %s in the room."
+                           % (s[n], "slows down and stops walking" if carte(n).get("marche") else
+                              "keeps " + geste_silencieux(carte(n)["action"]), s[n]))
+            continue
+        if carte(n).get("marche"):
+            phrases.append("Throughout the shot %s keeps %s: the legs take one step after another on the floor, the "
+                           "arms swing gently, the gaze shifts, the folds of the clothing stir, the lips stay closed; "
+                           "never a frozen pose. The same face, hair and clothing; there is only one %s in the room."
+                           % (s[n], allure(carte(n)), s[n]))
+            continue
         phrases.append("Throughout the shot %s keeps moving, %s: the hands, head and shoulders move gently and "
                        "continuously, the gaze shifts, the folds of the clothing stir, the lips stay closed; never a "
                        "frozen pose. The same face, hair and clothing; there is only one %s in the room."
@@ -730,13 +1031,32 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
         phrases.append("In %s, %s, all through the shot." % (
             ", ".join(qui_bouge[:-1]) + " and " + qui_bouge[-1] if len(qui_bouge) > 1 else qui_bouge[0],
             phrase.replace("its ", "the ", 1)))
+    if coupe:
+        # la personne reste dans le cadre à travers la coupe : du côté où le pan l'emporte, à la même place
+        qui_coupe = next((s[n] for n in gens), "the same person")
+        marche_coupe = next((carte(n) for n in gens if carte(n).get("marche")), None) or next(
+            (c for c in portes_gens if c.get("marche")), None)
+        geste = geste_silencieux(next((carte(n)["action"] for n in gens), None) or next(
+            (c.get("action") for c in portes_gens), None))
+        phrases.append("[Shot 2] At %s, the camera cuts to a close-up of %s, framed from the chest up: the face, the "
+                       "shoulders and the hands fill the frame, sharp and detailed, <Subject 1> softly out of focus "
+                       "behind. %s keeps %s; the gaze shifts, the lips stay closed. The camera holds still."
+                       % (_horodatage(coupe["t_s"]), qui_coupe, qui_coupe[:1].upper() + qui_coupe[1:], geste))
+        phrases.append("[Shot 3] At %s, the camera cuts back to the wide view of <Subject 1>, further to the %s, from "
+                       "the same place at eye level: %s stands still at the %s of the frame, at the same place in the "
+                       "room, then %s, as the pan starts again." % (
+                           _horodatage(coupe["t2_s"]), sens, qui_coupe, gauche,
+                           ("takes a few slow steps again %s, with calm natural steps"
+                            % sens_marche(marche_coupe)) if marche_coupe
+                           else "keeps the same small gestures"))
     revele =[s[n] for n in noms if n not in dans_debut]
     phrases.append("The camera %s, revealing %s." % (mouvement, ", ".join(revele) if revele else
                                                      "more of the plain walls of <Subject 1>"))
     # Seule la caméra bouge : un élément « entre » parce que le cadre tourne vers lui. Dit d'une personne,
     # « enters … comes into full view » la faisait entrer en marchant, une seconde fois (château, 07/10).
     for n in noms:
-        reste = ("staying in the same place, %s" % geste_silencieux(carte(n)["action"]) if carte(n).get("personne") else
+        reste = (allure(carte(n)) if carte(n).get("marche") else
+                 "staying in the same place, %s" % geste_silencieux(carte(n)["action"]) if carte(n).get("personne") else
                  "keeping its shape, colour and place in the room")
         if n in dans_debut and n not in dans_fin:
             phrases.append("As the camera turns, %s drifts toward the %s edge and slides out of the frame."
@@ -744,8 +1064,9 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
         elif n in dans_debut:
             phrases.append("%s drifts from %s to %s across the frame, %s." % (s[n], droite, gauche, reste))
         elif n in dans_fin:
-            phrases.append("As the camera turns, %s comes into view at the %s edge of the frame, already in place%s."
-                           % (s[n], droite, ", " + geste_silencieux(carte(n)["action"]) if carte(n).get("personne") else ""))
+            phrases.append("As the camera turns, %s comes into view at the %s edge of the frame, %s."
+                           % (s[n], droite, allure(carte(n)) if carte(n).get("marche") else "already in place" + (
+                               ", " + geste_silencieux(carte(n)["action"]) if carte(n).get("personne") else "")))
         else:
             phrases.append("As the camera turns, %s comes into view at the %s edge, drifts across the frame and "
                            "slides out on the %s, %s." % (s[n], droite, gauche, reste))
@@ -760,14 +1081,31 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
                        + (", where " + ", ".join(arrivee) + "." if arrivee else ", a stretch of plain wall."))
     else:
         phrases.append("Keeping its steady speed, the pan reaches the end of the shot"
+                       + (" close to the framing of %s, showing the same walls and furniture in the same places" % pv
+                          if pv else "")
                        + (", where " + ", ".join(arrivee) + "." if arrivee else "."))
     quoi = sorted({"the flames" if "flames" in p else "the water" for p in [p for _, p in bougent] + vivants_portes}) + (
         ["the people"] if gens or any(c.get("personne") and c["nom"] in porte for c in cartes) else [])
-    phrases.append("The whole shot is one continuous take; the walls, openings and furniture stay perfectly still"
-                   + (", while %s keep moving." % " and ".join(quoi) if quoi else "."))
+    # « the people keep moving » seul se lisait marcher (07/10) : leurs gestes, à leur place
+    choses = [q for q in quoi if q != "the people"]
+    marchent = any(carte(n).get("marche") for n in gens) or any(c.get("marche") for c in portes_gens)
+    reste_fin = ([" and ".join(choses) + " keep moving"] if choses else []) + (
+        ["the people walk slowly through the room with natural steps" if marchent else
+         "the people keep their small gestures where they stand, without walking"] if "the people" in quoi else [])
+    phrases.append(("Each of the three shots is one continuous take, joined by two clean cuts" if coupe else
+                    "The whole shot is one continuous take") + "; the walls, openings and furniture stay perfectly still"
+                   + (", while %s." % " and ".join(reste_fin) if reste_fin else "."))
     style = ("The target video is a live-action, cinematic interior shot of %s, with a calm atmosphere. %s"
              % (piece, "Apart from the camera, only %s move." % " and ".join(quoi) if quoi else
                 "Only the camera moves."))
+    # sous MOTS_MIN : la matière des murs (celle des cartes de mur nu, vue à chaque image) puis ce que montre tout
+    # panoramique sur place ; rien qui ne soit visible
+    murs = next((c["description"].split(": ", 1)[1] for c in cartes if c.get("mur_nu") and ": " in c["description"]
+                 and not c["description"].startswith("the open view")), "")
+    ajouts = (["All along the turn, <Subject 1> shows %s." % _minuscule(murs.rstrip("."))] if murs else []) + \
+        list(PAN_VISIBLE)
+    while ajouts and len((style + " " + " ".join(phrases)).split()) < MOTS_MIN:
+        phrases.insert(len(phrases) - 1, ajouts.pop(0))
     texte = "\n".join(["subject_definitions:", *defs, "", "summary:", resume, "", "retention_analysis:", *garde, "",
                        "detailed_description:", style, " ".join(phrases), "",
                        "overall_soundscape:", ambiance_propre(consigne.get("ambiance")), "",
@@ -775,11 +1113,27 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
     return texte, images
 
 
+def _horodatage(t_s: float) -> str:
+    """00:02.125 : le temps d'un plan dans l'invite (guide base-en, « [Shot 2] At 00:03.500 »)."""
+    return "%02d:%06.3f" % (int(t_s // 60), t_s % 60)
+
+
 def decouper_ffmpeg(png: bytes, x0: int, x1: int) -> bytes:
     """La bande [x0, x1[ (pixels) d'une image clé, en PNG."""
     r = subprocess.run(["ffmpeg", "-v", "error", "-f", "png_pipe", "-i", "pipe:0", "-vf",
                         "crop=%d:ih:%d:0" % (max(2, x1 - x0), x0), "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
                        input=png, capture_output=True, timeout=60)
+    if r.returncode or not r.stdout:
+        raise ValueError("Découpe impossible : %s" % r.stderr.decode(errors="replace")[-200:])
+    return r.stdout
+
+
+def decouper_boite(png: bytes, boite) -> bytes:
+    """Le rectangle (x0, y0, x1, y1, pixels) d'une image, en PNG."""
+    x0, y0, x1, y1 = (int(v) for v in boite)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-f", "png_pipe", "-i", "pipe:0", "-vf",
+                        "crop=%d:%d:%d:%d" % (max(2, x1 - x0), max(2, y1 - y0), x0, y0), "-f", "image2pipe",
+                        "-vcodec", "png", "pipe:1"], input=png, capture_output=True, timeout=60)
     if r.returncode or not r.stdout:
         raise ValueError("Découpe impossible : %s" % r.stderr.decode(errors="replace")[-200:])
     return r.stdout
@@ -797,10 +1151,15 @@ class Arret(Exception):
 
 
 class Attente(Exception):
-    """Le plan attend le client (« rien ne part en calcul payant avant valider ») : le fil s'arrête, sans erreur."""
+    """Le plan attend le client (« rien ne part en calcul payant avant valider ») : le fil s'arrête, sans erreur.
+    Avec un nom d'étape : le mode « controle » attend que le propriétaire valide cette étape."""
 
 
 A_VALIDER = "plan_a_valider"
+# 08/10, propriétaire : « 2 modes : automatic and with my control where each steps can be suppress, modified,
+# visualize » (docs/PLAN_DEUX_MODES.md) ; en « controle », le tour s'arrête après chaque étape faite
+MODES = ("auto", "controle")
+ETAPE_A_VALIDER = "etape_a_valider"
 
 
 class Tour:
@@ -809,11 +1168,14 @@ class Tour:
     carte_<nom>.png…), Arret sinon ; `mesure(photo)` -> {geometrie.json, grille.json} (PLAN 21.6 étape 1 ; sans
     elle, le tour d'avant le plan : cartes nommées par le chat sur les images clés) ; `decouper(png, x0, x1)` -> png."""
 
-    ETAPES = ("consigne", "mesure", "plan", "panorama", "cartes", "personnage", "troncons", "montage", "finition")
+    # « composite » (M15, 08/10) : le décor exact recollé autour de ce qui vit, avant la 4K ; tour continu seulement
+    ETAPES = ("consigne", "mesure", "plan", "panorama", "cartes", "personnage", "troncons", "montage", "composite",
+              "finition")
 
     def __init__(self, etat: dict, dossier: Path, appel: Callable, chat: Callable, panorama: Callable,
                  decouper: Callable = decouper_ffmpeg, dormir: Callable = time.sleep, mesure: Callable = None,
-                 relecteur: Callable = None, personne: Callable = None, peindre: Callable = None):
+                 relecteur: Callable = None, personne: Callable = None, peindre: Callable = None,
+                 gros_plan: Callable = None):
         self.etat, self.dossier, self.appel, self.chat = etat, Path(dossier), appel, chat
         self.panorama, self.decouper, self.dormir, self.mesure_ = panorama, decouper, dormir, mesure
         # `personne(fiche, tenue)` -> {"nom", "description", "tenue": png, "visage": png} : la fiche du personnage
@@ -822,6 +1184,9 @@ class Tour:
         # `peindre(pano, cap, fx, texte, images)` -> (pano png, {cap, demi}) : le personnage ajouté par l'image du
         # Studio à la vue de ce cap, et seul ce qui a changé recollé dans le panorama (tour360_pano.coller)
         self.peindre = peindre
+        # `gros_plan(pano, cap, fx, boite, texte, images, graine)` -> png VUE_L x VUE_H : le gros plan du personnage
+        # vu au cap `cap` dans `pano`, sous la boîte `boite` de cette vue (Tour._gros_plan)
+        self.gros_plan = gros_plan
         # le relecteur du plan : un modèle plus fort que celui qui propose (propriétaire, 06/10), même forme que chat
         self.relecteur = relecteur or chat
 
@@ -968,6 +1333,7 @@ class Tour:
                                                                                      self.etat["mesure"])]
             self.etat["cartes"] = cartes
             self.noter("cartes", nombre=len(cartes), depuis="plan")
+            self.controler_cartes(cartes)
             return
         caps, fx = self._caps(), float(self.etat["geometrie"]["fx_vue"])
         try:
@@ -985,6 +1351,50 @@ class Tour:
                 self.noter("carte_sans_image", nom=c["nom"], erreur=str(exc)[:200])
         self.etat["cartes"] = cartes
         self.noter("cartes", nombre=len(cartes))
+
+    def _absents(self, cartes: list) -> list:
+        images = [_data_url((self.dossier / "cartes" / (c["nom"] + ".png")).read_bytes()) for c in cartes]
+        try:
+            return lire_controle_cartes(self.chat(consigne_controle_cartes(cartes), images), cartes)
+        except ValueError as exc:
+            raise Arret(str(exc)) from exc
+
+    def controler_cartes(self, cartes: list):
+        """Chaque carte du plan montre-t-elle son élément ? Un élément absent du panorama (château, 07/10 : la
+        seconde cheminée peinte en buffet) y est repeint par Qwen à sa place, à la place de ce qu'on y voit, puis
+        sa carte relue ; s'il manque encore, le tour s'arrête : il ne se rattrape pas dans la vidéo."""
+        avec = [c for c in cartes if (self.dossier / "cartes" / (c["nom"] + ".png")).is_file()]
+        if not avec:
+            return
+        absents = self._absents(avec)
+        self.noter("cartes_controlees", absents=absents)
+        if absents and self.peindre is None:
+            raise Arret("Le panorama n'a pas peint : %s. Repeindre le panorama (autre graine) avant le tour."
+                        % "; ".join("%s (on voit : %s)" % (a["nom"], a["vu"]) for a in absents))
+        fx = float(self.etat["geometrie"]["fx_vue"])
+        for a in absents:
+            c = next(x for x in avec if x["nom"] == a["nom"])
+            cap = (c["a0"] + c["a1"]) / 2
+            boite = boite_element(c, cap, fx)
+            vu = a["vu"]
+            for essai in range(ESSAIS_PEINTURE):
+                try:
+                    pano, ajout = self.peindre((self.dossier / "pano.png").read_bytes(), cap, fx,
+                                               texte_element_qwen(c["description"], vu), [], boite=boite,
+                                               graine=GRAINE + essai)
+                    carte = decouper_boite(ajout["apres"], boite)
+                except ValueError as exc:
+                    self.noter("element_non_repeint", nom=c["nom"], raison=str(exc)[:200])
+                    continue
+                (self.dossier / "cartes" / (c["nom"] + ".png")).write_bytes(carte)
+                encore = self._absents([c])
+                self.noter("element_repeint", nom=c["nom"], essai=essai + 1, present=not encore)
+                if not encore:
+                    (self.dossier / "pano.png").write_bytes(pano)
+                    break
+                vu = encore[0]["vu"]
+            else:
+                raise Arret("%s manque au panorama, même repeint (on voit : %s)." % (c["nom"], vu))
 
     def _choisir_personnage(self, elements: list):
         """Le chat choisit près de quel élément (`elements` : [{nom, description}]) le personnage se tient, ce qu'il
@@ -1024,6 +1434,9 @@ class Tour:
         if self.personne_ is None or self.peindre is None:
             raise Arret("Ce Studio ne sait pas encore placer un personnage dans un tour.")
         cartes = [c for c in self.etat["cartes"] if not c.get("personne")]
+        # un plan validé avant que le personnage n'arrive (tour importé, ou repris) : sa place au plan d'abord
+        if self.etat.get("plan_valide"):
+            self._personnage_au_plan()
         self._choisir_personnage(cartes)
         fiche = self.personne_(p["fiche"], None)
         plan = self.etat.get("plan") if self.etat.get("plan_valide") else None
@@ -1065,7 +1478,7 @@ class Tour:
             texte = texte_personnage_pano(self.etat["consigne"]["piece"], p["action"], p["tenue"])
         # la vue avant / après jugée par le chat (château, 07/10 : une cheminée inventée) ; d'autres essais, puis
         # l'arrêt, jamais un panorama faux
-        raison = ""
+        raison, essayes = "", []
         for essai in range(ESSAIS_PEINTURE):
             try:
                 pano, ajout = self.peindre(vierge.read_bytes(), vise, fx, texte, photos,
@@ -1076,13 +1489,25 @@ class Tour:
             if float(ajout["demi"]) > DEMI_AJOUT_MAX:
                 raison = "l'image a changé %.0f° de la pièce" % (2 * float(ajout["demi"]))
             else:
-                raison = verdict_peinture(self.chat(CONSIGNE_PEINTURE,
-                                                    [_data_url(ajout["avant"]), _data_url(ajout["apres"])]))
+                raison = verdict_peinture(self.chat(CONSIGNE_PEINTURE, [_data_url(v) for v in (
+                    ajout["avant"], ajout["apres"], *gros_plans(ajout, boite))]))
                 if raison is None:
                     break
             # gardé pour qu'on voie ce que l'image a changé
             (self.dossier / ("pano_refuse_%d.png" % (essai + 1))).write_bytes(pano)
             self.noter("peinture_refusee", demi=ajout["demi"], cap=ajout["cap"], raison=raison)
+            # mêlée à quelque chose ou coupée à sa place du plan : ce que le plan ignore (une torche au mur derrière
+            # sa tête, château v4, 07/10) y resterait ; l'essai suivant la peint à une autre place libre
+            if boite and point and raison.startswith(("un meuble se mêle", "la personne n'est pas entière")):
+                essayes.append(math.degrees(math.atan2(point["x"], point["z"])))
+                autre = plan_piece.place_personnage(plan, p["pres_de"], eviter=essayes)
+                if autre:
+                    point = dict(autre, nom=point.get("nom"))
+                    plan["personnage"] = point
+                    vise = round((math.degrees(math.atan2(point["x"], point["z"]))
+                                  - float(self.etat["mesure"]["lacet"]) + 180) % 360 - 180, 1)
+                    boite = boite_personne(point, float(hc), fx)
+                    self.noter("personnage_deplace", x=point["x"], z=point["z"])
         else:
             raise Arret("%s n'a pas pu être peinte dans le panorama : %s" % (fiche["nom"], raison))
         (self.dossier / "pano.png").write_bytes(pano)
@@ -1091,19 +1516,106 @@ class Tour:
         # là où l'on a demandé de la peindre (milieu de la vue), ramené dans la bande changée.
         bande, demi_bande = float(ajout["cap"]), float(ajout["demi"])
         cap, demi = bande + max(-demi_bande, min(demi_bande, _ecart(vise, bande))), LARGEUR_PERSONNE
+        # qui marche (08/10) : de sa place peinte, de côté, à contre-sens du tour (propriétaire, après v12 : « marche
+        # bornée à contre-sens de la caméra » ; dans le sens du tour, H3 la faisait marcher au pas de la caméra) ; sa
+        # carte couvre tout le trajet, si bien que son secteur reste sans épingle et que l'invite la fait marcher
+        a0, a1, marche = cap - demi, cap + demi, None
+        if p.get("marche"):
+            premier = chaine.chemin(lire_camera_etat(self.etat))[0][0]
+            sens = -1 if premier["b"] >= premier["a"] else 1
+            fin = plan_piece.fin_marche(plan, point, sens) if point else None
+            if fin is None:
+                raise Arret("%s ne peut pas marcher depuis sa place : pas de sol libre à côté d'elle, à contre-sens "
+                            "du tour." % fiche["nom"])
+            plan["personnage"]["fin"] = fin
+            cap_fin = cap + _ecart(math.degrees(math.atan2(fin["x"], fin["z"])), math.degrees(
+                math.atan2(point["x"], point["z"])))
+            a0, a1, marche = min(a0, cap_fin - demi), max(a1, cap_fin + demi), sens
+            self.noter("personnage_marche", x=fin["x"], z=fin["z"], cap_fin=round(cap_fin, 1))
+            if p.get("coupe"):
+                self._peindre_arret(fin, float(hc), fx, p["tenue"], photos, fiche["nom"])
+        if p.get("coupe"):
+            # le gros plan d'après la première coupe, là où elle se tient à la coupe (08/10 : coupe franche)
+            if not (point and hc):
+                raise Arret("Le gros plan de %s demande sa place au plan du lieu." % fiche["nom"])
+            self._gros_plan(self.dossier / ("pano_arret.png" if marche else "pano.png"),
+                            plan["personnage"]["fin"] if marche else point, float(hc), fx, p, photos, fiche["nom"])
         self.etat["cartes"] = cartes + [{
             "nom": "perso", "personne": True, "dans_pano": True, "images": list(refs),
-            "pres_de": pres["nom"] if pres is not None else None,
+            "pres_de": carte_de(cartes, pres, float((self.etat.get("mesure") or {}).get("lacet") or 0.0)),
             "description": "%s, wearing %s" % (sans_nom(_phrase(fiche["description"], 160), fiche["nom"]),
                                                p["tenue"]),
-            "action": p["action"], "a0": round(cap - demi, 1), "a1": round(cap + demi, 1)}]
+            "action": p["action"], "a0": round(a0, 1), "a1": round(a1, 1),
+            **({"marche": marche} if marche else {})}]
         camera = self.etat.get("reglages_camera") or {}
         if camera.get("camera", "tour_droite") in ("tour_droite", "tour_gauche"):
             # un tour complet part où l'on veut : ses deux clés de groupe à 90° du personnage, hors de son secteur
             self.etat["reglages_camera"] = dict(lire_camera_etat(self.etat),
-                                                cap_depart=round((cap - 90 + 180) % 360 - 180, 1))
+                                                cap_depart=round((a0 + demi - 90 + 180) % 360 - 180, 1))
         self.noter("personnage", pres_de=p["pres_de"], tenue=p["tenue"], action=p["action"], cap=round(cap, 1),
                    cap_vise=vise, demi=round(demi, 1), au_plan=bool(point))
+
+    def _peindre_arret(self, arret: dict, hc: float, fx: float, tenue: str, photos: list, nom: str):
+        """L'image d'après la coupe voulue (08/10, propriétaire : « rely on a rough 3D for the registration and
+        apply a global start image ») : la personne peinte là où elle s'arrête, dans le panorama vide
+        (`pano_arret.png`) ; sa vue exacte s'épingle juste après la coupe de H3 (tour360_chaine.demande_groupe),
+        si bien que H3 ne devine plus sa place dans le nouveau cadre. Refusée à chaque essai : l'arrêt."""
+        vierge = (self.dossier / "pano_sans_personnage.png").read_bytes()
+        vise = round((math.degrees(math.atan2(arret["x"], arret["z"])) - float(self.etat["mesure"]["lacet"])
+                      + 180) % 360 - 180, 1)
+        boite = boite_personne(arret, hc, fx)
+        texte = texte_personnage_qwen(ACTION_ARRET, tenue, len(photos))
+        raison = ""
+        for essai in range(ESSAIS_PEINTURE):
+            try:
+                pano, ajout = self.peindre(vierge, vise, fx, texte, photos, boite=boite, graine=GRAINE + essai)
+            except ValueError as exc:
+                raison = str(exc)
+                continue
+            if float(ajout["demi"]) > DEMI_AJOUT_MAX:
+                raison = "l'image a changé %.0f° de la pièce" % (2 * float(ajout["demi"]))
+            else:
+                raison = verdict_peinture(self.chat(CONSIGNE_PEINTURE, [_data_url(v) for v in (
+                    ajout["avant"], ajout["apres"], *gros_plans(ajout, boite))]))
+                if raison is None:
+                    (self.dossier / "pano_arret.png").write_bytes(pano)
+                    self.noter("personnage_arret_peint", cap=vise)
+                    return
+            self.noter("peinture_arret_refusee", cap=vise, raison=raison)
+        raise Arret("%s n'a pas pu être peinte là où elle s'arrête : %s" % (nom, raison))
+
+    def _gros_plan(self, source: Path, place: dict, hc: float, fx: float, p: dict, photos: list, nom: str):
+        """Le gros plan d'après la première coupe (08/10, propriétaire : « les coupes hard doivent être franches et pas
+        marginales ; par exemple close up ») : fait par l'image du Studio depuis sa vue à la coupe (`source`, où elle
+        est peinte à cette place) et ses photos, jugé par le chat ; `gros_plan.png`, épinglé après la coupe. Le
+        panorama (4096 px) ne le donne pas : son visage y tient en 60 px. Refusé à chaque essai : l'arrêt."""
+        if self.gros_plan is None:
+            raise Arret("Ce Studio ne sait pas faire le gros plan d'une coupe.")
+        cap = round((math.degrees(math.atan2(place["x"], place["z"])) - float(self.etat["mesure"]["lacet"])
+                     + 180) % 360 - 180, 1)
+        boite = boite_personne(place, hc, fx)
+        mode = p.get("gros_plan") or GROS_PLAN_MODE
+        if mode == "references":
+            # sans masque : la pièce vide au même cadre (pas d'elle floue à remplacer), puis elle d'après ses photos
+            source, texte, option = self.dossier / "pano_sans_personnage.png", texte_gros_plan_refs(
+                p["action"], p["tenue"], len(photos)), {"mode": mode}
+        else:
+            texte, option = texte_gros_plan(p["action"], p["tenue"], len(photos)), {}
+        raison = ""
+        for essai in range(ESSAIS_PEINTURE):
+            try:
+                png = self.gros_plan(source.read_bytes(), cap, fx, boite, texte, photos, GRAINE + essai, **option)
+            except ValueError as exc:
+                raison = str(exc)
+                continue
+            raison = verdict_gros_plan(self.chat(CONSIGNE_GROS_PLAN, [_data_url(v) for v in [png] + photos[:2]]))
+            if raison is None:
+                (self.dossier / "gros_plan.png").write_bytes(png)
+                self.noter("gros_plan", cap=cap, mode=mode)
+                return
+            (self.dossier / ("gros_plan_refuse_%d.png" % (essai + 1))).write_bytes(png)
+            self.noter("gros_plan_refuse", raison=raison, mode=mode)
+        raise Arret("Le gros plan de %s n'a pas pu être fait : %s" % (nom, raison))
 
     def _zones(self, demi: float) -> list:
         """Les secteurs (caps de la caméra) où une vue exacte épinglée figerait ce qui bouge : un personnage peint
@@ -1136,22 +1648,48 @@ class Tour:
             zones = self._zones(demi)
             # ni clé de groupe ni clé de fin de clip sur la place d'un personnage : vide, elle l'efface ; peinte,
             # elle le fige (le skill h3-syntaxe : « garder l'épingle finale hors de ce secteur »)
-            vides = [(c["a0"] - demi - MARGE_ZONE, c["a1"] + demi + MARGE_ZONE, None)
-                     for c in self.etat["cartes"] if c.get("personne")]
+            personnes = [c for c in self.etat["cartes"] if c.get("personne")]
+            vides = [(c["a0"] - demi - MARGE_ZONE, c["a1"] + demi + MARGE_ZONE, None) for c in personnes]
             groupes = []
             chemin = chaine.chemin(lire_camera_etat(self.etat))
+            if vides:
+                chemin = jusqu_a_sortie(chemin, vides)
             if any(chaine.dans(chemin[0][0]["a"], a0, a1) for a0, a1, _ in vides):
                 raise Arret("Le tour part d'une vue où le personnage se tient : choisissez un autre départ.")
             if any(chaine.dans(chemin[-1][-1]["b"], a0, a1) for a0, a1, _ in vides):
                 raise Arret("Le tour finit sur la place du personnage : choisissez un autre départ.")
-            for clips in couper_sur_personnage(chemin, vides):
+            # continu par défaut (08/10, propriétaire, v11 : « she disappears abruptly, better to rely on h3 for that in
+            # continuous mode ») : depuis que les groupes se lient par le latent, H3 la filme jusqu'à sa sortie du
+            # cadre ; la coupe sautait 34° et l'effaçait d'un coup
+            coupes = [[dict(c, coupe=False) for c in clips] for clips in chemin]
+            # une coupe voulue (`coupe_personnage`) : H3 la fait — elle s'arrête, coupe sur son gros plan, retour au
+            # plan large où elle se tient, elle repart ; les deux images d'après les coupes sont épinglées (le gros
+            # plan, puis la vue exacte du panorama où elle est peinte à l'arrêt) : sans elles, H3 lissait la coupe
+            # (v13c, 08/10)
+            if self.etat.get("coupe_personnage") or (self.etat.get("personnage") or {}).get("coupe"):
+                placer_coupes(coupes, personnes, vides, demi, self.etat.get("apercu") is True)
+                for c in (c for clips in coupes for c in clips if c.get("coupe_h3")):
+                    c["coupe_h3"]["depart"] = True
+            for clips in coupes:
                 for c in clips:
-                    c["fin"] = not any(chaine.dans(c["b"], a0, a1) for a0, a1, _ in vides)
-                faits = [invite_clip(self.etat["consigne"], cartes, c["a"], c["b"], demi, suite=i > 0,
-                                     arret=c["arret"], fin_cle=c["fin"]) for i, c in enumerate(clips)]
-                groupes.append({"clips": clips, "invites": [t for t, _ in faits], "sujets": [n for _, n in faits]})
-            # un chemin découpé autrement : les rendus des anciens groupes ne correspondent plus
-            if [g["clips"] for g in self.etat.get("groupes") or []] != [g["clips"] for g in groupes]:
+                    sur = [p for p, (a0, a1, _) in zip(personnes, vides) if chaine.dans(c["b"], a0, a1)]
+                    c["fin"] = not sur
+                    # peint, le personnage est sur la vue d'arrivée : elle reste en référence, sans épingle
+                    # qui marche a quitté sa place peinte : la vue d'arrivée la montrerait au départ
+                    c["vue_fin"] = bool(sur) and all(p.get("dans_pano") and not p.get("marche") for p in sur)
+                # lié : le groupe reprend là où le précédent s'est arrêté, et le prolonge par son latent (skill
+                # h3-syntaxe) ; la coupe sur un personnage reste une coupe (le secteur sauté n'est pas filmé)
+                avant = groupes[-1]["clips"][-1] if groupes else None
+                lie = bool(avant) and not avant.get("coupe") and abs(_ecart(avant["b"], clips[0]["a"])) < 1e-6
+                faits = [invite_clip(self.etat["consigne"], cartes, c["a"], c["b"], demi, suite=i > 0 or lie,
+                                     arret=c["arret"], fin_cle=c["fin"], vue_fin=c["vue_fin"],
+                                     coupe=c.get("coupe_h3"))
+                         for i, c in enumerate(clips)]
+                groupes.append({"clips": clips, "invites": [t for t, _ in faits], "sujets": [n for _, n in faits],
+                                "lie": lie})
+            # un chemin découpé ou lié autrement : les rendus des anciens groupes ne correspondent plus
+            if [(g["clips"], g.get("lie", False)) for g in self.etat.get("groupes") or []] != \
+                    [(g["clips"], g["lie"]) for g in groupes]:
                 self.etat["troncons"] = []
             self.etat["groupes"] = groupes
             self.etat["zones"] = zones
@@ -1160,8 +1698,8 @@ class Tour:
         return self.etat["groupes"]
 
     def troncons(self):
-        # un groupe à refaire seul est vidé (None) : les autres gardent leur rendu (chaque groupe part de sa clé
-        # exacte, rien ne passe d'un groupe à l'autre)
+        # un groupe à refaire seul est vidé (None) : les autres gardent leur rendu, sauf le groupe lié qui le suit
+        # (il prolonge son latent)
         groupes = self._groupes()      # d'abord : un chemin redécoupé remplace la liste des rendus
         faits = self.etat.setdefault("troncons", [])
         for k in range(len(groupes)):
@@ -1169,6 +1707,8 @@ class Tour:
                 continue
             lance = self.etat.get("groupe_lance") or {}
             if lance.get("groupe") != k:       # lancé une seule fois : une reprise attend le même travail
+                if k + 1 < len(faits) and groupes[k + 1].get("lie"):
+                    faits[k + 1] = None
                 job = self.route("POST", "/video-h3/fiches/%s/tour360/%s/groupe/%d"
                                  % (self.etat["fiche"], self.etat["id"], k), {})
                 lance = self.etat["groupe_lance"] = {"groupe": k, "job": job["id"]}
@@ -1187,12 +1727,49 @@ class Tour:
 
     def montage(self):
         n = len(self.etat["troncons"])
+        if n == 1:      # un tour arrêté à la sortie du personnage tient en un groupe : il est déjà le film
+            self.etat["film"] = self.etat["troncons"][0]
+            self.noter("montage", job=self.etat["film"], seul=True)
+            return
         film = self.route("POST", "/video-h3/montage", {"clips": self.etat["troncons"],
                                                         "scenario": "Tour 360° : " + self.etat["nom"],
                                                         "lieux": ["tour"] * n})
         self.reussi(film["id"], "Le montage")
         self.etat["film"] = film["id"]
         self.noter("montage", job=film["id"])
+
+    def composite(self):
+        """M15 (08/10, propriétaire : « composite v14 n'est pas mal », « porte-le pour le mode continu ») : le décor
+        exact du panorama, chemin redressé à vitesse égale, et seul ce qui vit (feu, eau, personnage) pris à H3
+        (tour360_composite) ; le film devient le composite, la finition part de lui. Un tour à coupe franche
+        (`coupe_h3`) garde le montage de H3. Un composite qui échoue n'arrête pas le tour : le montage de H3 reste
+        le film, l'état le dit (`composite.sans`), et une reprise ne le relance pas."""
+        if any(c.get("coupe_h3") for g in self.etat.get("groupes") or [] for c in g["clips"]):
+            self.noter("composite_saute", raison="coupe franche : le montage de H3 reste le film")
+            return
+        c = self.etat.get("composite") or {}
+        base = self.etat["film"]
+        if c.get("job") and base == c["job"]:      # reprise après le composite : le film de H3 est gardé à part
+            base = c.get("film_h3")
+        if c.get("film_h3") != base or c.get("troncons") != self.etat["troncons"]:
+            c = {"film_h3": base, "troncons": list(self.etat["troncons"])}    # autres groupes : à refaire
+        self.etat["composite"] = c
+        if c.get("sans"):
+            self.etat["film"] = c["film_h3"]
+            return
+        try:
+            if not c.get("job"):
+                c["job"] = self.route("POST", "/video-h3/fiches/%s/tour360/%s/composite"
+                                      % (self.etat["fiche"], self.etat["id"]), {})["id"]
+                self.noter("composite_lance", job=c["job"])
+            self.reussi(c["job"], "Le décor exact")
+        except Arret as exc:      # pas de carte ici, budget, poids absents : le tour reste celui de H3
+            c["sans"] = str(exc)[:300]
+            self.etat["film"] = c["film_h3"]
+            self.noter("composite_sans", erreur=c["sans"])
+            return
+        self.etat["film"] = c["job"]
+        self.noter("composite", job=c["job"], film_h3=c["film_h3"])
 
     def _travail(self, cle: str, quoi: str, lancer: Callable) -> str:
         """Un morceau de la finition : lancé une seule fois (son numéro gardé dans l'état), attendu, rendu."""
@@ -1249,6 +1826,9 @@ class Tour:
         try:
             for etape in self.ETAPES:
                 if etape in self.etat["faites"]:
+                    # une étape faite et pas encore validée retient le tour, même après une reprise
+                    if self.etat.get("mode") == "controle" and etape not in self.etat.setdefault("validees", []):
+                        raise Attente(etape)
                     continue
                 # sans mesure (tour d'avant le plan, ou panorama déjà fait) : ni mesure ni plan
                 if etape in ("mesure", "plan") and ((self.mesure_ is None and not self.etat.get("texte"))
@@ -1257,9 +1837,14 @@ class Tour:
                 getattr(self, etape + "_" if etape == "panorama" else etape)()
                 self.etat["faites"].append(etape)
                 self.ecrire()
+                if self.etat.get("mode") == "controle" and etape not in self.etat.setdefault("validees", []):
+                    raise Attente(etape)
             self.etat["statut"] = "fini"
-        except Attente:
-            self.etat["statut"] = A_VALIDER
+        except Attente as exc:
+            if exc.args:
+                self.etat.update(statut=ETAPE_A_VALIDER, etape_a_valider=exc.args[0])
+            else:
+                self.etat["statut"] = A_VALIDER
         except Arret as exc:
             self.etat.update(statut="arrete", erreur=str(exc))
         except Exception as exc:  # noqa: BLE001 -- l'état dit la panne, le fil ne meurt pas muet
@@ -1329,7 +1914,40 @@ def valider_plan(etat: dict) -> dict:
     etat.update(plan_valide=True, statut="en cours", erreur="")
     if "plan" not in etat["faites"]:
         etat["faites"].append("plan")
+    if "plan" not in etat.setdefault("validees", []):     # valider le plan, c'est valider son étape
+        etat["validees"].append("plan")
     etat["journal"].append({"le": round(time.time()), "etape": "plan_valide"})
+    return etat
+
+
+def valider_etape(etat: dict, nom: str) -> dict:
+    """Mode « controle » : le propriétaire a vu l'étape `nom` et la garde ; le tour peut reprendre."""
+    if etat.get("statut") != ETAPE_A_VALIDER or etat.get("etape_a_valider") != nom:
+        raise ValueError("Ce tour n'attend pas la validation de l'étape « %s »." % nom)
+    etat["validees"] = etat.get("validees") or []
+    if nom not in etat["validees"]:
+        etat["validees"].append(nom)
+    etat.update(statut="en cours", etape_a_valider="", erreur="")
+    etat["journal"].append({"le": round(time.time()), "etape": "etape_validee", "nom": nom})
+    return etat
+
+
+def lire_mode(mode) -> str:
+    mode = mode or "auto"
+    if mode not in MODES:
+        raise ValueError("Mode du tour : « auto » ou « controle ».")
+    return mode
+
+
+def changer_mode(etat: dict, mode) -> dict:
+    """Passer en automatique valide ce qui attendait ; passer sous contrôle ne revient pas sur les étapes déjà
+    faites (elles sont tenues pour vues) et arrête après la prochaine."""
+    mode = lire_mode(mode)
+    etat["validees"] = list(dict.fromkeys((etat.get("validees") or []) + list(etat.get("faites") or [])))
+    if etat.get("statut") == ETAPE_A_VALIDER:
+        etat.update(statut="en cours", etape_a_valider="")
+    etat["mode"] = mode
+    etat["journal"].append({"le": round(time.time()), "etape": "mode", "mode": mode})
     return etat
 
 
@@ -1343,6 +1961,87 @@ def lire_finition(reglages) -> dict:
     for k in ("4k", "fluide", "compresser"):
         sortie[k] = bool(sortie[k])
     sortie["musique"] = _phrase(sortie["musique"] or "", 300)
+    return sortie
+
+
+# Une coupe franche, jamais un saut de cadre marginal (08/10, propriétaire, après v14b : « les coupes hard doivent être
+# franches et pas marginales ; par exemple close up, sinon le moindre défaut se voit ») : plan large, coupe sur le gros
+# plan du personnage (son image épinglée), coupe de retour sur le plan large là où le pan serait arrivé.
+COUPE_PART = 0.3         # la 1re coupe (gros plan) à 30 % du clip : avant, le temps de s'arrêter
+COUPE_RETOUR = 0.75      # la 2e coupe (retour au plan large) à 75 % : 2,2 s de gros plan sur un clip de 5 s
+COUPE_RESTE_MIN = 10.0   # degrés de pan au moins après le retour, jusqu'à la clé d'arrivée
+COUPE_SAUT_MIN = 10.0    # degrés : en deçà, deux cadres d'un même plan large ne font pas une coupe (composite)
+TRANSITOIRE = chaine.TRANSITOIRE
+
+
+def cap_arret(carte: dict) -> float:
+    """Le cap où le personnage se tient à la coupe : le bout de son trajet s'il marche, sa place sinon."""
+    if carte.get("marche") == 1:
+        return carte["a1"] - LARGEUR_PERSONNE
+    if carte.get("marche") == -1:
+        return carte["a0"] + LARGEUR_PERSONNE
+    return (carte["a0"] + carte["a1"]) / 2
+
+
+def placer_coupes(groupes: list, personnes: list, vides: list, demi: float, apercu: bool) -> None:
+    """Une coupe faite par H3 (08/10, propriétaire : « ask leila to stop moving, perform a camera field of view
+    change, then restart leila movements, then cut the video transient »), franche (08/10, après v14b : « par
+    exemple close up ») : dans le dernier clip, jusqu'à celui où la caméra quitte la place de chaque personne, où
+    elle est dans le cadre à l'instant de la coupe — qui marche à contre-sens s'arrête avant le clip de sortie (v13b,
+    v14 : la coupe y était écartée sans un mot). `coupe_h3` = {part : la coupe sur son gros plan, dans le clip ;
+    retour : la coupe de retour au plan large ; vers : le cap du plan large au retour, là où le pan serait arrivé ;
+    t_s, t2_s : leurs temps dans l'invite ; image, image2 : leurs images dans la vidéo du groupe}. Rien si aucun
+    clip ne la montre à la coupe. Tous les clips sauf le tout premier prolongent un latent (tour continu)."""
+    longueurs = chaine.APERCU["longueurs"] if apercu else (chaine.LONGUEUR_1, chaine.LONGUEUR_SUITE)
+    garde = demi - LARGEUR_PERSONNE          # écart au centre du cadre où la personne reste entière
+    for p, (a0, a1, _) in zip(personnes, vides):
+        h = cap_arret(p)
+        retenue = None
+        for k, clips in enumerate(groupes):
+            sortie = False
+            rendues = 0
+            for i, c in enumerate(clips):
+                tete = k == 0 and i == 0
+                n = longueurs[0] if tete else longueurs[1] - chaine.CONTEXTE
+                s = 1 if c["b"] >= c["a"] else -1
+                vers = c["a"] + COUPE_RETOUR * (c["b"] - c["a"])
+                if abs(_ecart(c["a"] + COUPE_PART * (c["b"] - c["a"]), h)) <= garde and \
+                        s * (c["b"] - vers) >= COUPE_RESTE_MIN:
+                    retenue = (c, rendues, n, tete, vers)
+                rendues += n
+                if chaine.dans(c["a"], a0, a1) and not chaine.dans(c["b"], a0, a1):
+                    sortie = True
+                    break
+            if sortie:
+                break
+        if retenue:
+            c, rendues, n, tete, vers = retenue
+            dans_clip, dans_clip2 = round(COUPE_PART * (n - 1)), round(COUPE_RETOUR * (n - 1))
+            t, t2 = (dans_clip, dans_clip2) if tete else (chaine.CONTEXTE + dans_clip, chaine.CONTEXTE + dans_clip2)
+            c["coupe_h3"] = {"vers": round(vers, 2), "part": COUPE_PART, "retour": COUPE_RETOUR,
+                             "image": rendues + dans_clip, "image2": rendues + dans_clip2,
+                             "t_s": round(t / video_h3.IMAGES_PAR_SECONDE, 3),
+                             "t2_s": round(t2 / video_h3.IMAGES_PAR_SECONDE, 3)}
+
+
+def jusqu_a_sortie(chemin: list, vides: list) -> list:
+    """Le chemin arrêté au clip où la caméra quitte pour la dernière fois la place d'un personnage (08/10,
+    propriétaire : « inutile de faire les derniers clips du 360° quand Leila n'est plus là ») ; ce clip finit le
+    tour et ralentit sur sa clé (`arret`). Un chemin qui ne la croise jamais reste tel quel."""
+    plats = [(k, c) for k, clips in enumerate(chemin) for c in clips]
+
+    def croise(c):
+        return any(chaine.dans(c["a"] + (c["b"] - c["a"]) * j / 12, a0, a1) for j in range(13) for a0, a1, _ in vides)
+    derniers = [i for i, (_, c) in enumerate(plats) if croise(c)]
+    if not derniers or derniers[-1] == len(plats) - 1:
+        return chemin
+    garde = plats[:derniers[-1] + 1]
+    sortie = []
+    for k, c in garde:
+        if len(sortie) <= k:
+            sortie.append([])
+        sortie[k].append(dict(c))
+    sortie[-1][-1]["arret"] = True
     return sortie
 
 
@@ -1377,17 +2076,34 @@ def lire_camera_etat(etat: dict) -> dict:
     return chaine.lire_camera(etat.get("reglages_camera"))
 
 
-def demande_du_groupe(etat: dict, dossier: Path, k: int, delai_s: int) -> dict:
-    """La demande H3 du groupe k, depuis l'état et les fichiers du tour (rien ne vient de la page)."""
+def demande_du_groupe(etat: dict, dossier: Path, k: int, delai_s: int, latent_avant: bytes = None) -> dict:
+    """La demande H3 du groupe k, depuis l'état et les fichiers du tour (rien ne vient de la page). Un groupe lié
+    (`lie`) demande `latent_avant`, le latent gardé par le travail du groupe k-1 ; un groupe suivi d'un groupe lié
+    garde le sien."""
     groupes = etat.get("groupes") or []
     if not 0 <= k < len(groupes):
         raise ValueError("Groupe inconnu.")
     g, dossier = groupes[k], Path(dossier)
+    if g.get("lie") and not latent_avant:
+        raise ValueError("le groupe %d prolonge le latent du groupe %d, absent : refaites le groupe %d."
+                         % (k + 1, k, k))
     cartes = {n: (dossier / "cartes" / (n + ".png")).read_bytes() for s in g["sujets"] for n in s}
+    # l'image d'après une coupe épinglée : la personne peinte là où elle s'arrête (qui marche), sinon à sa place
+    depart = None
+    if any((c.get("coupe_h3") or {}).get("depart") for c in g["clips"]):
+        arret = dossier / "pano_arret.png"
+        depart = (arret if arret.is_file() else dossier / "pano.png").read_bytes()
+    gros = dossier / "gros_plan.png"
+    gros_plan = gros.read_bytes() if gros.is_file() and any(
+        "retour" in (c.get("coupe_h3") or {}) for c in g["clips"]) else None
     return chaine.demande_groupe(g["clips"], g["invites"], g["sujets"], cartes, (dossier / "pano.png").read_bytes(),
                                  float(etat["geometrie"]["fx_vue"]), etat["graine"], delai_s,
                                  zones=[tuple(z) for z in etat.get("zones") or []],
-                                 ref_image_size=etat.get("ref_image_size") or "match")
+                                 ref_image_size=etat.get("ref_image_size") or "match",
+                                 apercu=etat.get("apercu") is True,
+                                 latent_avant=latent_avant if g.get("lie") else None,
+                                 garder_latent=k + 1 < len(groupes) and bool(groupes[k + 1].get("lie")),
+                                 depart_png=depart, gros_plan_png=gros_plan)
 
 
 def lire_personnage(p):
@@ -1395,10 +2111,25 @@ def lire_personnage(p):
     personnage. ValueError si illisible."""
     if p in (None, "", {}):
         return None
-    if not isinstance(p, dict) or set(p) - {"fiche", "pres_de", "action", "tenue"} or not p.get("fiche"):
-        raise ValueError("Personnage : fiche, et au choix pres_de, action, tenue.")
-    return {"fiche": str(p["fiche"]), "pres_de": _phrase(p.get("pres_de"), 40), "action": _phrase(p.get("action"), 200),
-            "tenue": _phrase(p.get("tenue"), 200)}
+    if not isinstance(p, dict) or set(p) - {"fiche", "pres_de", "action", "tenue", "marche", "coupe",
+                                             "coupe_image", "gros_plan"} or not p.get("fiche"):
+        raise ValueError("Personnage : fiche, et au choix pres_de, action, tenue, marche, coupe, coupe_image, "
+                         "gros_plan.")
+    for cle in ("marche", "coupe", "coupe_image"):
+        if p.get(cle) not in (None, True, False):
+            raise ValueError("Personnage : %s vaut true ou false." % cle)
+    if p.get("gros_plan") not in (None, *MODES_GROS_PLAN):
+        raise ValueError("Personnage : gros_plan vaut %s." % " ou ".join(MODES_GROS_PLAN))
+    # le geste du client passe la même règle que celui du chat : peint et dit à H3, c'est le même (07/10, château :
+    # « warming her hands » peint, « turning the pages of a book » dans l'invite)
+    action = _phrase(p.get("action"), 200)
+    return {"fiche": str(p["fiche"]), "pres_de": _phrase(p.get("pres_de"), 40),
+            "action": geste_silencieux(action) if action else "", "tenue": _phrase(p.get("tenue"), 200),
+            **({"marche": True} if p.get("marche") else {}),
+            # `coupe_image` : l'ancien nom de la coupe ; depuis le gros plan (08/10), ses images sont toujours épinglées
+            **({"coupe": True} if p.get("coupe") or p.get("coupe_image") else {}),
+            **({"coupe_image": True} if p.get("coupe_image") else {}),
+            **({"gros_plan": p["gros_plan"]} if p.get("gros_plan") else {})}
 
 
 def poser_personnage(etat: dict, p) -> dict:
@@ -1411,7 +2142,11 @@ def poser_personnage(etat: dict, p) -> dict:
 
 
 def nouvel_etat(fiche: dict, ou: str = "modal", graine=None, pas=None, finition=None, camera=None,
-                texte: bool = False, personnage=None, ref_image_size=None) -> dict:
+                texte: bool = False, personnage=None, ref_image_size=None, apercu: bool = False,
+                mode=None) -> dict:
+    """`apercu` : chaque clip en 2 s, en 448 × 256, pour évaluer un tour vite (tour360_chaine.APERCU) ; `mode` :
+    « auto » (défaut) ou « controle » (arrêt après chaque étape, MODES)."""
+    mode = lire_mode(mode)
     if fiche.get("genre") != "decor":
         raise ValueError("Le tour 360° se fait sur une fiche « décor ».")
     personnage = lire_personnage(personnage)
@@ -1427,6 +2162,35 @@ def nouvel_etat(fiche: dict, ou: str = "modal", graine=None, pas=None, finition=
         raise ValueError("Graine illisible.") from None
     return {"id": uuid.uuid4().hex, "fiche": fiche["id"], "nom": fiche["nom"],
             "description": fiche.get("description") or "", "cree_le": round(time.time()), "ou": ou, "graine": graine,
-            "pas": pas, "reglages_camera": camera, "reglages_finition": lire_finition(finition), "plan_valide": False,
+            "pas": pas, "reglages_camera": camera, "plan_valide": False,
+            # un aperçu s'évalue tel quel : ni 4K, ni images ajoutées, ni musique
+            "reglages_finition": dict(lire_finition(finition), **(APERCU_FINITION if apercu is True else {})),
             "statut": "en cours", "etape": "", "texte": bool(texte), "personnage": personnage,
-            "ref_image_size": ref_image_size or "match", "faites": [], "journal": [], "erreur": ""}
+            "ref_image_size": ref_image_size or "match", "apercu": apercu is True, "mode": mode, "faites": [],
+            "validees": [], "etape_a_valider": "", "journal": [], "erreur": ""}
+
+
+def poids_composite(etat: dict) -> list:
+    """Les poids que le décor exact lit sous /poids : Mask R-CNN s'il y a un personnage, rien sinon."""
+    if not any(c.get("personne") for c in etat.get("cartes") or []):
+        return []
+    return ["%s/hub/checkpoints/%s" % (tc.TORCH_HOME, tc.MASKRCNN)]
+
+
+def construire_composite(etat: dict, dossier: Path, videos: list, maison: bool = False,
+                         delai_s: int = DUREE_COMPOSITE_S) -> str:
+    """Le script du décor exact (M15) : tour360_composite.py tel quel, la demande dedans — les paramètres du tour
+    (boîtes du vivant décidées ici, par `vivant`), les vidéos des groupes dans l'ordre, le panorama sans personnage
+    et celui avec. Ici (`maison`) : sans Internet, Mask R-CNN lu sur /poids, la carte si elle répond ; chez Modal :
+    ses poids posés au premier passage sur le disque de H3."""
+    dossier = Path(dossier)
+    vide = dossier / "pano_sans_personnage.png"
+    d = {"params": dict(tc.parametres(etat, vivant), transitoire=TRANSITOIRE),
+         "videos": [base64.b64encode(v).decode() for v in videos],
+         "pano": base64.b64encode((vide if vide.is_file() else dossier / "pano.png").read_bytes()).decode(),
+         "ab": True, "appareil": "auto", "base_poids": video_h3.POINT_DE_MONTAGE, "internet": not maison,
+         "delai_s": int(delai_s)}
+    if vide.is_file():      # avec le personnage peint : là où aucune image de H3 ne le montre, il reste à sa place
+        d["peint"] = base64.b64encode((dossier / "pano.png").read_bytes()).decode()
+    source = Path(tc.__file__).read_text(encoding="utf-8")
+    return video_h3._emballer(source + "\n\nprincipal()\n", d)

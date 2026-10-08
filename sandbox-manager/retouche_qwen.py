@@ -35,6 +35,8 @@ PAQUETS = video_h3.PAQUETS_POIDS
 RESOLUTION = 1024    # celle du modèle officiel
 GRAINE = 42
 REFERENCES_MAX = 15  # TextEncodeQwenImage21 prend 16 images, la première est l'image à reprendre
+PART_MASQUE = 0.6    # recadrage : le masque fait 60 % de la hauteur du cadre (le reste = le contexte)
+ADOUCIR_RECOLLAGE = 6  # px de l'image d'origine : bord du masque fondu au recollage (scripts/decor360/repeindre_qwen.py)
 CLASSES = ("UNETLoader", "CLIPLoader", "VAELoader", "LoadImage", "TextEncodeQwenImage21", "KSampler",
            "VAEDecode", "SaveImage")
 
@@ -102,11 +104,28 @@ def graphe_masque(g: dict, masque: str) -> dict:
 CLASSES_MASQUE = ("ImageToMask", "VAEEncode", "SetLatentNoiseMask")
 
 
+def recadrage(boite, largeur: int, hauteur: int, part: float = PART_MASQUE, cote: int = RESOLUTION) -> dict:
+    """Recadrer puis recoller (« crop and stitch ») autour du masque `boite` (x0, y0, x1, y1) d'une image
+    `largeur` × `hauteur` : le cadre où le masque fait `part` de la hauteur (4:3, borné à l'image), et la taille de
+    travail où ce cadre fait `cote` px de haut (multiple de 16). Qwen repeint à ~1 Mpx toute l'image : un personnage de
+    200 px de haut (10 m dans une vue 1344 × 768) y perdait la tête (château, 08/10), recadré il la garde."""
+    x0, y0, x1, y1 = (float(v) for v in boite)
+    ch = min(float(hauteur), (y1 - y0) / part)
+    cw = min(float(largeur), ch * 4 / 3)
+    cx0 = min(max(0.0, (x0 + x1) / 2 - cw / 2), largeur - cw)
+    cy0 = min(max(0.0, (y0 + y1) / 2 - ch / 2), hauteur - ch)
+    cadre = [int(round(cx0)), int(round(cy0)), int(round(cx0 + cw)), int(round(cy0 + ch))]
+    k = cote / (cadre[3] - cadre[1])
+    taille = [max(16, int(round((cadre[2] - cadre[0]) * k / 16)) * 16), max(16, int(round(cote / 16)) * 16)]
+    return {"cadre": cadre, "taille": taille}
+
+
 def demande(image: bytes, refs: list, texte: str, graine: int = GRAINE, masque: bytes = None,
-            maison: bool = False) -> dict:
+            maison: bool = False, recadre: dict = None) -> dict:
     """`refs` : les photos des fiches (octets), dans l'ordre que `consigne` a nommé. `masque` (PNG, blanc = à
     repeindre) : seule cette zone de `image` est repeinte. `maison` : la carte de cet ordinateur, poids à plat
-    sur /poids."""
+    sur /poids. `recadre` (`recadrage`, avec un masque) : seul ce cadre, agrandi, est repeint, puis recollé dans
+    l'image sous le masque adouci ; la sortie a la taille de `image`."""
     if not refs:
         raise ValueError("Aucune photo de fiche pour la retouche Qwen.")
     refs = list(refs)[:REFERENCES_MAX]
@@ -116,14 +135,17 @@ def demande(image: bytes, refs: list, texte: str, graine: int = GRAINE, masque: 
     if masque is not None:
         g, classes = graphe_masque(g, "masque.png"), classes + list(CLASSES_MASQUE)
         fichiers["masque.png"] = base64.b64encode(masque).decode()
+    elif recadre is not None:
+        raise ValueError("Un recadrage sans masque ne recolle rien.")
     return {"base": base64.b64encode(image).decode(), "refs": fichiers, "graphe": g, "classes": classes,
             "comfy": video_h3.DOSSIER_COMFY, "base_poids": "/poids" if maison else DOSSIER_POIDS, "depot": HF,
-            "revision": HF_REVISION, "fichiers": list(FICHIERS), "delai_s": DUREE_MAX_S}
+            "revision": HF_REVISION, "fichiers": list(FICHIERS), "delai_s": DUREE_MAX_S,
+            **({"recadrage": dict(recadre, adoucir=ADOUCIR_RECOLLAGE)} if recadre else {})}
 
 
 def construire_script(image: bytes, refs: list, texte: str, graine: int = GRAINE, masque: bytes = None,
-                      maison: bool = False) -> str:
-    return video_h3._emballer(_SCRIPT, demande(image, refs, texte, graine, masque, maison))
+                      maison: bool = False, recadre: dict = None) -> str:
+    return video_h3._emballer(_SCRIPT, demande(image, refs, texte, graine, masque, maison, recadre))
 
 
 def masque_rectangle(largeur: int, hauteur: int, boite) -> bytes:
@@ -233,6 +255,15 @@ entree.mkdir(exist_ok=True)
 (entree / "base.png").write_bytes(base64.b64decode(D["base"]))
 for nom, b64 in D["refs"].items():
     (entree / nom).write_bytes(base64.b64decode(b64))
+R = D.get("recadrage")
+if R:
+    # recadrer puis recoller : seul le cadre autour du masque, agrandi, est repeint
+    from PIL import Image
+    original = Image.open(entree / "base.png").convert("RGB")
+    masque_entier = Image.open(entree / "masque.png").convert("L")
+    cadre, taille = tuple(R["cadre"]), tuple(R["taille"])
+    original.crop(cadre).resize(taille, Image.LANCZOS).save(entree / "base.png")
+    masque_entier.crop(cadre).resize(taille, Image.NEAREST).convert("RGB").save(entree / "masque.png")
 
 journal = open("/tmp/comfy.log", "w")
 proc = subprocess.Popen(
@@ -298,6 +329,16 @@ if not images:
     echouer(6, "CALCUL_ECHOUE", "aucune image rendue")
 proc.kill()
 png = Path("/tmp/sortie", images[0].get("subfolder", ""), images[0]["filename"]).read_bytes()
+if R:
+    import io
+    from PIL import ImageFilter
+    peint = Image.open(io.BytesIO(png)).convert("RGB").resize((cadre[2] - cadre[0], cadre[3] - cadre[1]),
+                                                               Image.LANCZOS)
+    alpha = masque_entier.crop(cadre).filter(ImageFilter.GaussianBlur(R["adoucir"]))
+    original.paste(peint, cadre[:2], alpha)
+    tampon = io.BytesIO()
+    original.save(tampon, "PNG")
+    png = tampon.getvalue()
 (OUT / "retouche.png").write_bytes(png)
 resume = {"poids_s": poids_s, "dessin_s": round(time.time() - t, 1), "total_s": round(time.time() - t0, 1)}
 print("RETOUCHE " + json.dumps(resume), flush=True)

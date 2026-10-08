@@ -82,6 +82,21 @@ def test_le_groupe_a_le_graphe_de_l_atelier(ch):
         ch.demande_groupe(clips, ["a"], [[]], {}, b"", 904.0, 11, 60)
 
 
+def test_l_apercu_fait_le_meme_chemin_en_2_s_et_en_basse_definition(ch):
+    # propriétaire, 08/10 : « a 2s clip that accelerate the 5s at very low resolution for evaluation purpose »
+    clips = _chemin(ch)[0]
+    d = ch.demande_groupe(clips, ["a", "b", "c"], [[], [], []], {}, b"\x89PNG pano", 904.0, 11, 1680, apercu=True)
+    g = d["graphe"]
+    assert (g["10"]["inputs"]["length"], g["b10"]["inputs"]["length"]) == (49, 70)
+    assert all((g[k]["inputs"]["width"], g[k]["inputs"]["height"]) == (448, 256) for k in ("10", "b10", "c10"))
+    assert d["longueur"] == 49 + 2 * 48
+    # les mêmes caps épinglés, à la même part du clip
+    normal, vite = ch.epingles(clips[0], False), ch.epingles(clips[0], False, (), ch.APERCU["longueurs"])
+    assert len(vite) == len(normal) == 7 and max(vite) <= 48
+    assert sorted(vite.values()) == pytest.approx(sorted(normal.values()), abs=1.0)
+    assert sorted(ch.epingles(clips[1], True, (), ch.APERCU["longueurs"]))[-1] < 70
+
+
 def test_les_zones_espacent_ou_retirent_les_epingles(ch):
     clip = _chemin(ch)[0][0]                                      # 0 -> 60°, épingles tous les 7,5°
     tout = ch.epingles(clip, False)
@@ -110,6 +125,46 @@ def test_un_clip_sans_cle_d_arrivee_n_a_ni_reference_ni_epingle_de_fin(ch):
     assert not [c for n, c in d["vues"]["caps"].items() if "_pin_" in n and 50 <= c <= 130]
     with pytest.raises(ValueError, match="premier clip"):
         ch.demande_groupe([dict(clips[0], debut=False)], ["a"], [[]], {}, b"", 904.0, 11, 60)
+
+
+def test_un_clip_sans_epingle_de_fin_garde_sa_vue_d_arrivee_en_reference(ch):
+    # château, 07/10 : 60° sans épingle ni vue des murs découverts, H3 y a percé une porte
+    clips = [dict(c) for c in _chemin(ch)[0]]
+    clips[1].update(fin=False, vue_fin=True)
+    d = ch.demande_groupe(clips, ["a", "b", "c"], [["sofa"], ["perso_tenue"], []],
+                          {"sofa": b"\x89PNG sofa", "perso_tenue": b"\x89PNG t"},
+                          b"\x89PNG pano", 904.0, 11, 1680, zones=[(50.0, 130.0, None)])
+    g = d["graphe"]
+    assert "b19" not in g                                          # aucune épingle de fin : rien ne fige
+    assert d["vues"]["caps"]["b_ref_0.png"] == clips[1]["b"]       # mais la vue exacte d'arrivée en référence
+    assert base64.b64decode(d["images"]["b_ref_1.png"]) == b"\x89PNG t"
+
+
+def test_un_groupe_lie_prolonge_le_latent_du_groupe_precedent(ch):
+    # v9, 08/10 : deux groupes collés sans latent, la caméra repartait à pleine vitesse (à-coup à la jointure) ;
+    # skill h3-syntaxe : enchaîner par le latent gardé, sans épingle à l'image 0
+    premier, second = _chemin(ch)
+    d = ch.demande_groupe(premier, ["a", "b", "c"], [[], [], []], {}, b"\x89PNG pano", 904.0, 11, 1680,
+                          apercu=True, garder_latent=True)
+    g = d["graphe"]
+    assert g["41"]["class_type"] == "MiniMaxH3MotionContextSaveLatent" and g["41"]["inputs"]["latent"] == ["c14", 0]
+    assert d["garder_latent"] and not d["latent_avant"] and "40" not in g
+    d = ch.demande_groupe(second, ["a", "b", "c"], [[], [], []], {}, b"\x89PNG pano", 904.0, 11, 1680,
+                          apercu=True, latent_avant=b"latent")
+    g = d["graphe"]
+    assert g["40"]["class_type"] == "MiniMaxH3MotionContextLoadLatent"
+    assert g["40"]["inputs"] == {"latent_path": ch.LATENT_AVANT, "clip_index": 1}
+    assert g["31"]["inputs"]["context_latent"] == ["40", 0] and g["13"]["inputs"]["conditioning"] == ["31", 0]
+    assert g["17"]["inputs"]["images"] == ["32", 0] and "11" not in g        # ni épingle ni clé à l'image 0
+    assert 0 not in [n["inputs"]["frame_idx"] for n in g.values() if n["class_type"] == "MiniMaxH3AddGuide"]
+    assert g["10"]["inputs"]["length"] == 70 and d["longueur"] == 3 * 48 and "41" not in g
+    assert base64.b64decode(d["latent_avant"]) == b"latent" and second[0]["a"] not in d["vues"]["caps"].values()
+    script = ch.construire_script(d)
+    compile(script, "groupe.py", "exec")
+    # écrit dans la sortie de ComfyUI après qu'elle a été vidée, avant le lancement de ComfyUI
+    assert script.index('shutil.rmtree("/tmp/sortie"') < script.index('if D.get("latent_avant"):') < \
+        script.index('"--output-directory"')
+    assert 'shutil.copyfile(_l[-1], OUT / LATENT_FICHIER)' in script
 
 
 def test_le_script_decoupe_les_vues_et_recolle_les_clips(ch):

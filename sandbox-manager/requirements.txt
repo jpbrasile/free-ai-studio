@@ -26,3 +26,11 @@ pypdf==6.19.0
 # click, rich, filelock (relu sur PyPI le 24/09/2026) ; Playwright n'est PAS
 # installé -- il ne sert qu'à `notebooklm login`, fait hors du Studio.
 notebooklm-py==0.8.2
+# Le personnage peint dans le panorama du tour 360° (`_tour360_local`, scripts
+# « vue » et « coller » de tour360_pano.py) : NumPy et Pillow seuls, calcules
+# dans le Studio. 08/10/2026 : chez Modal, « coller » a pris 18 min sur 4 coeurs ;
+# ici 1,2 s (2048x1024) et 2,9 s (4096x2048), mesure hors conteneur sous ces deux
+# epingles. numpy : MEME epingle que separer -- la CI installe tout dans un seul
+# environnement. Absents de l'image avant ce jour (ModuleNotFoundError).
+numpy==1.26.4
+Pillow==12.3.0

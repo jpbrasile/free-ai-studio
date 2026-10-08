@@ -50,7 +50,10 @@ CADRE_MAX = 0.6           # part de la photo au-delà de laquelle un cadre du ch
 CAMERA_LIBRE = 0.45       # m : aucun meuble à moins de ça de la caméra (il boucherait la moitié du panorama)
 COLLE_AU_MUR = 0.3        # m : un meuble plus près d'un mur y est adossé
 SITE_MAX = 40.0           # degrés : la carte d'un élément s'arrête là en hauteur (cartes_plan.py de l'atelier)
-MUR_NU_MIN = 35.0         # degrés sans élément : une carte « mur nu » (06/10, tronçon 6 : une pièce inventée)
+# degrés sans élément : une carte « mur nu » (06/10, tronçon 6 : une pièce inventée ; 07/10, château : 31,5° sans
+# carte entre la cheminée et la tapisserie, dans le secteur sans épingle de Leila et du feu -> cheminée, bannières et
+# portes inventées)
+MUR_NU_MIN = 20.0
 DESCRIPTION_MAX = 220
 SUJETS_MAX = 7            # cartes par clip : 2 clés + 7 cartes = 9 images, le maximum de H3 (tour360.invite_clip)
 PAS_CLIP = 60.0           # degrés par clip du tour par défaut (360° en 30 s, clips de 5 s : tour360_chaine)
@@ -181,6 +184,8 @@ def parties(e: dict, piece) -> list:
         j = min(0.25, 0.18 * L)
         if H > 1.8:                           # monumentale : foyer bas, hotte au-dessus (jambages pleine hauteur =
             o = b0 + min(1.6, 0.4 * H)        # un cadre de 4 m, peint en armoire : château, 07/10)
+            # une hotte en gradins a été peinte en vaisselier à étagères (château, 07/10) : une seule boîte ; l'âtre
+            # est un trou sombre du mur (trou)
             return [("jambage_g", f(0, j, 0, P, b0, o)), ("jambage_d", f(L - j, L, 0, P, b0, o)),
                     ("linteau", f(0, L, 0, P, o, o + 0.15)),
                     ("hotte", f(0.08 * L, 0.92 * L, 0, 0.75 * P, o + 0.15, b1)),
@@ -212,7 +217,18 @@ def parties(e: dict, piece) -> list:
 
 def trou(e: dict, piece):
     """Le jour d'une ouverture, d'une fenêtre, d'une baie dans son mur : {mur, a0, a1, bas, haut} (a le long du mur :
-    z pour les murs x-/x+, x pour z-/z+) ; None pour le reste."""
+    z pour les murs x-/x+, x pour z-/z+) ; l'âtre d'une cheminée adossée, entre ses jambages ; None pour le reste."""
+    if e["genre"] == "cheminee":
+        cote = _cote(e, piece)
+        ex0, ex1, ez0, ez1 = e["emprise"]
+        x0, x1, z0, z1 = piece
+        ecart = {"x-": ex0 - x0, "x+": x1 - ex1, "z-": ez0 - z0, "z+": z1 - ez1}[cote]
+        if e.get("dos") or ecart > 0.3:               # sur une façade, ou loin du mur : pas d'âtre dans le mur
+            return None
+        u0, u1 = (ez0, ez1) if cote in ("x-", "x+") else (ex0, ex1)
+        j = min(0.25, 0.18 * (u1 - u0))               # les jambages de parties()
+        haut = dict(parties(e, piece))["jambage_g"][5]
+        return {"mur": cote, "a0": u0 + j, "a1": u1 - j, "bas": e["hauteur"][0], "haut": haut}
     if e["genre"] not in TROUS or e.get("facade"):      # une fenêtre de façade ne perce pas les bords de la scène
         return None
     cote = _cote(e, piece)
@@ -1026,6 +1042,28 @@ def grouper(cartes: list, fenetre: float) -> list:
             "bas": min(a["bas"], b["bas"])}]
 
 
+_OUVERTURES = re.compile(r"\b(windows?|doors?|doorways?|gates?|recess(es)?|niches?|alcoves?|openings?|shutters?|"
+                         r"fireplaces?|hearths?|chimneys?|stairs?|staircases?|steps|arches|archways?|portals?|"
+                         r"tapestr(y|ies)|banners?|paintings?|pictures?|shelves|shelf|mirrors?|torch(es)?|"
+                         r"sconces?|lamps?|candles?)\b", re.I)
+
+
+def matiere_murs(murs: str) -> str:
+    """La matière des murs, du sol et du plafond, sans ce qui s'y ouvre ou s'y accroche : la carte d'un mur nu ne
+    montre ni fenêtre ni porte (château, 07/10 : « walls with tall arched window recesses » sur la carte d'un mur
+    nu, H3 y a percé une fenêtre et une porte, puis posé une cheminée)."""
+    parts = []
+    for p in re.split(r",\s*", murs.strip().rstrip(".")):
+        m = re.search(r"\s+(with|featuring|including|pierced by|lined with)\s+", p)
+        if m and _OUVERTURES.search(p[m.end():]):
+            p = p[:m.start()]
+        if p and not _OUVERTURES.search(p):
+            parts.append(p)
+    texte = ", ".join(parts)
+    texte = re.sub(r"^and\s+", "", texte)
+    return texte or "plain walls"
+
+
 def cartes_du_plan(plan: dict, geo: dict) -> list:
     """Les cartes du tour : une par élément (nom, description, a0, a1, haut, bas), plus une par long mur nu ; des
     voisines groupées en une quand un clip en verrait plus que H3 n'en prend."""
@@ -1051,7 +1089,7 @@ def cartes_du_plan(plan: dict, geo: dict) -> list:
             k += 1
             a0 = _ecart(a + i * pas + 3, 0.0)
             cartes.append({"nom": "mur_nu_%d" % k, "description": ("the open view: " if plan.get("dehors") else
-                                                                   "a stretch of bare wall: ") + plan["murs"],
+                                                                   "a stretch of bare wall: ") + matiere_murs(plan["murs"]),
                            "a0": round(a0, 1), "a1": round(a0 + pas - 6, 1), "haut": 25.0, "bas": -25.0,
                            "mur_nu": True})
     return grouper(cartes, fenetre_clip(geo))
@@ -1093,16 +1131,19 @@ def scene_du_plan(plan: dict, geo: dict) -> dict:
     {boites: [[x0, x1, y0, y1, z0, z1]], element: [indice de l'élément de chaque boîte], trous: [[face, a0, a1, y0,
     y1]], piece, plafond} ; face = identifiant de tour360_pano.boite (0 x-, 1 x+, 4 z-, 5 z+)."""
     hc = geo["hauteur"]
-    boites, element, trous = [], [], []
+    boites, element, trous, ateres = [], [], [], []
     for k, e in enumerate(plan["elements"]):
         for _, (x0, x1, z0, z1, b, h) in parties(e, plan["piece"]):
             boites.append([x0, x1, hc - h, hc - b, z0, z1])
             element.append(k)
         t = trou(e, plan["piece"])
         if t:
+            if e["genre"] == "cheminee":
+                ateres.append(len(trous))
             trous.append([{"x-": 0, "x+": 1, "z-": 4, "z+": 5}[t["mur"]], t["a0"], t["a1"], hc - t["haut"],
                           hc - t["bas"]])
-    return {"boites": boites, "element": element, "trous": trous, "piece": plan["piece"], "plafond": plan["plafond"]}
+    return {"boites": boites, "element": element, "trous": trous, "ateres": ateres, "piece": plan["piece"],
+            "plafond": plan["plafond"]}
 
 
 # --- Les vues du plan pour le client (SVG) ----------------------------------------------------------------------
@@ -1147,6 +1188,9 @@ def svg_dessus(plan: dict, geo: dict, px: float = 70.0) -> str:
     s.append('<text x="%.1f" y="%.1f" fill="#e33">caméra</text>' % (X(0) + 9, Z(0) + 16))
     p = plan.get("personnage")
     if p:                                   # le personnage du tour (07/10), à valider avec le plan
+        if p.get("fin"):                    # son trajet, s'il marche (08/10)
+            s.append('<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="#2a7" stroke-width="3" '
+                     'stroke-dasharray="6 4"/>' % (X(p["x"]), Z(p["z"]), X(p["fin"]["x"]), Z(p["fin"]["z"])))
         s.append('<circle cx="%.1f" cy="%.1f" r="9" fill="#2a7" stroke="#fff" stroke-width="2"/>' % (X(p["x"]), Z(p["z"])))
         s.append('<text x="%.1f" y="%.1f" fill="#2a7" font-weight="bold">%s</text>'
                  % (X(p["x"]) + 12, Z(p["z"]) + 5, _x(p.get("nom") or "personnage")))
@@ -1154,22 +1198,131 @@ def svg_dessus(plan: dict, geo: dict, px: float = 70.0) -> str:
     return "\n".join(s)
 
 
-PERSONNE_RECUL = 0.45      # m : le personnage se tient à ça du bord de son élément, côté caméra
+PERSONNE_RECUL = 0.45      # m : le personnage se tient à ça du bord de son élément
+PERSONNE_RAYON = 0.3       # m : demi-largeur d'un corps debout, plus un jeu ; rien du sol ne vient plus près
+SOL_HAUT = 1.0             # m : un élément qui part plus bas que ça tient de la place au sol
 
 
-def place_personnage(plan: dict, pres_de):
-    """{x, z} : la place du personnage du tour, devant l'élément `pres_de`, au point de son emprise le plus proche
-    de la caméra, reculé de PERSONNE_RECUL vers elle (jamais à moins de CAMERA_LIBRE) ; None sans cet élément."""
+def _distance_boite(x, z, emprise) -> float:
+    x0, x1, z0, z1 = emprise
+    return math.hypot(max(x0 - x, 0.0, x - x1), max(z0 - z, 0.0, z - z1))
+
+
+def place_personnage(plan: dict, pres_de, eviter=()):
+    """{x, z} : la place du personnage du tour près de l'élément `pres_de` : sur le pourtour de son emprise à
+    PERSONNE_RECUL (puis plus loin s'il le faut), le point de sol libre le plus proche de la caméra — à
+    PERSONNE_RAYON au moins de tout élément posé au sol (hors tapis) et des murs, à CAMERA_LIBRE au moins de la
+    caméra ; None sans cet élément ou sans place libre. Le point le plus proche de l'emprise seul tombait dans le
+    banc qui longe la cheminée (château, 07/10 : le banc passait à travers la robe peinte). `eviter` : des caps
+    (degrés, vus de la caméra, comme atan2(x, z)) où une peinture a déjà échoué — ce que le plan ignore (une torche
+    au mur) s'y mêlait à la personne ; la place suivante est à côté."""
     e = next((e for e in plan.get("elements") or [] if e["nom"] == pres_de), None)
     if e is None:
         return None
     x0, x1, z0, z1 = e["emprise"]
-    px, pz = _borne(0.0, x0, x1), _borne(0.0, z0, z1)
-    d = math.hypot(px, pz)
+    # on se tient sur un tapis, une estrade ou des marches (le trône du château est sur son dais)
+    autres = [o["emprise"] for o in plan["elements"] if o is not e and o.get("genre") not in PLATS + ("escalier",)
+              and float((o.get("hauteur") or [0.0])[0]) < SOL_HAUT]
+    # vu de la caméra, à côté de son élément, jamais devant : devant l'âtre, la peinture a effacé le feu et mêlé la
+    # hotte à la personne (château, 07/10, refusée par le juge)
+    # puis, si possible, à côté des meubles posés au sol : peinte devant ou derrière un banc, elle s'y mêlait (même soir)
+    def secteur(em):
+        a0, a1, b0, b1 = em
+        m = math.degrees(math.atan2((a0 + a1) / 2, (b0 + b1) / 2))
+        ec = [(math.degrees(math.atan2(x, z)) - m + 180) % 360 - 180 for x in (a0, a1) for z in (b0, b1)]
+        return m, m + min(ec), m + max(ec)
+    moi, devant = secteur(e["emprise"]), [secteur(o) for o in autres]
+
+    def hors(secteurs):
+        def f(x, z):
+            demi = math.degrees(math.atan2(PERSONNE_RAYON, math.hypot(x, z)))
+            for m, s0, s1 in secteurs:
+                c = m + (math.degrees(math.atan2(x, z)) - m + 180) % 360 - 180
+                if not (c + demi <= s0 or c - demi >= s1):
+                    return False
+            return True
+        return f
+    def ailleurs(x, z):
+        c, demi = math.degrees(math.atan2(x, z)), math.degrees(math.atan2(PERSONNE_RAYON, math.hypot(x, z)))
+        return all(abs((c - a + 180) % 360 - 180) >= 2 * demi + 1.0 for a in eviter)
+
+    # jamais derrière un meuble posé au sol, vu de la caméra, même faute de mieux : peinte derrière un banc, Qwen la
+    # met devant et le banc passe à travers sa robe (château, 08/10, refusée par le juge)
+    def visible(x, z):
+        return not any(_cache(x, z, o) for o in autres)
+    for libre in (hors([moi] + devant), hors([moi]), lambda x, z: True):
+        p = _place_libre(e["emprise"], plan["piece"], autres,
+                         lambda x, z, f=libre: f(x, z) and visible(x, z) and ailleurs(x, z))
+        if p:
+            return p
+    return None
+
+
+MARCHE_LONGUEURS = (2.0, 1.6, 1.2, 0.8)   # m : le trajet d'un personnage qui marche, le plus long qui passe
+
+
+def fin_marche(plan: dict, point: dict, sens: int):
+    """{x, z} : où arrive le personnage qui marche depuis `point` (08/10, propriétaire : « je ne vois pas leila
+    bouger, fais la marcher ») : en ligne droite, de côté par rapport à la caméra, dans le sens `sens` (+1 : cap
+    croissant ; le tour la fait marcher à contre-sens de la caméra) ; tout le trajet sur sol libre (pièce, éléments
+    posés au sol, caméra) et jamais caché, vu de la caméra. Le plus long de MARCHE_LONGUEURS qui passe ; None sinon."""
+    x, z = float(point["x"]), float(point["z"])
+    d = math.hypot(x, z)
     if d < 1e-6:
         return None
-    k = max(CAMERA_LIBRE, d - PERSONNE_RECUL) / d
-    return {"x": round(px * k, 3), "z": round(pz * k, 3)}
+    ux, uz = sens * z / d, -sens * x / d          # atan2(x, z) croît dans le sens (z, -x)
+    autres = [o["emprise"] for o in plan.get("elements") or [] if o.get("genre") not in PLATS + ("escalier",)
+              and float((o.get("hauteur") or [0.0])[0]) < SOL_HAUT]
+    px0, px1, pz0, pz1 = plan["piece"]
+
+    def libre(a, b):
+        return (px0 + PERSONNE_RAYON <= a <= px1 - PERSONNE_RAYON and pz0 + PERSONNE_RAYON <= b <= pz1 - PERSONNE_RAYON
+                and math.hypot(a, b) >= CAMERA_LIBRE
+                and all(_distance_boite(a, b, o) >= PERSONNE_RAYON for o in autres)
+                and not any(_cache(a, b, o) for o in autres))
+    for longueur in MARCHE_LONGUEURS:
+        n = max(2, int(longueur / 0.1))
+        if all(libre(x + ux * longueur * i / n, z + uz * longueur * i / n) for i in range(1, n + 1)):
+            return {"x": round(x + ux * longueur, 3), "z": round(z + uz * longueur, 3)}
+    return None
+
+
+def _cache(x, z, emprise) -> bool:
+    """Vu de la caméra (à l'origine), l'emprise au sol coupe-t-elle la ligne vers le corps debout en (x, z) — son
+    milieu ou l'un de ses bords à PERSONNE_RAYON de côté — avant de l'atteindre ?"""
+    d = math.hypot(x, z)
+    ux, uz = -z / d, x / d                       # de côté, perpendiculaire à la ligne de visée
+    a0, a1, b0, b1 = emprise
+    for k in (-1, 0, 1):
+        cx, cz = x + k * PERSONNE_RAYON * ux, z + k * PERSONNE_RAYON * uz
+        n = max(2, int(d / 0.05))
+        for i in range(1, n):
+            t = i / n
+            px, pz = cx * t, cz * t
+            if math.hypot(px - cx, pz - cz) < PERSONNE_RAYON:
+                break                            # arrivé au corps : ce qui est plus loin est derrière lui
+            if a0 <= px <= a1 and b0 <= pz <= b1:
+                return True
+    return False
+
+
+def _place_libre(emprise, piece, autres, garder):
+    x0, x1, z0, z1 = emprise
+    px0, px1, pz0, pz1 = piece
+    for recul in (PERSONNE_RECUL, 0.7, 1.0, 1.5):
+        a0, a1, b0, b1 = x0 - recul, x1 + recul, z0 - recul, z1 + recul
+        pas = 0.025
+        nx, nz = max(1, round((a1 - a0) / pas)), max(1, round((b1 - b0) / pas))
+        tour = ([(a0 + (a1 - a0) * i / nx, b) for i in range(nx + 1) for b in (b0, b1)] +
+                [(a, b0 + (b1 - b0) * j / nz) for j in range(1, nz) for a in (a0, a1)])
+        libres = [(x, z) for x, z in tour
+                  if px0 + PERSONNE_RAYON <= x <= px1 - PERSONNE_RAYON and pz0 + PERSONNE_RAYON <= z <= pz1 - PERSONNE_RAYON
+                  and math.hypot(x, z) >= CAMERA_LIBRE
+                  and all(_distance_boite(x, z, o) >= PERSONNE_RAYON for o in autres) and garder(x, z)]
+        if libres:
+            x, z = min(libres, key=lambda p: math.hypot(*p))
+            return {"x": round(x, 3), "z": round(z, 3)}
+    return None
 
 
 def _segment(geo, a, b):

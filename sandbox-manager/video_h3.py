@@ -6990,7 +6990,7 @@ let tour360Photo = "";
 const TOUR360_ETAPES = {consigne: "consigne du panorama", mesure: "mesure de la pièce (MoGe)",
   plan_propose: "plan au sol proposé", plan_valide: "plan validé", panorama: "panorama (Modal)",
   cartes: "cartes des éléments",
-  troncons: "tronçons", montage: "montage", finition: "finition (4K, musique, 60 images/s, AV1)"};
+  troncons: "tronçons", montage: "montage", composite: "décor exact", finition: "finition (4K, musique, 60 images/s, AV1)"};
 // La caméra du tour (PLAN 21.6 étape 4, 06/10 : « une liste défilante pour les options ; la durée de 30 s est un
 // paramètre réglable ») : tour360_chaine.CAMERAS ; des clips de 5 s, donc la durée fixe la vitesse.
 const TOUR360_CAMERAS = [["tour_droite", "Tour complet vers la droite"], ["tour_gauche", "Tour complet vers la gauche"],
@@ -7050,6 +7050,7 @@ async function tour360Suivre(fid){
   const fin = t.finition || {};
   if (fin.sans_musique) texte += " Sans musique : " + fin.sans_musique;
   if (fin.sans_fluide) texte += " Resté à 24 images/s : " + fin.sans_fluide;
+  if (t.composite && t.composite.sans) texte += " Sans décor exact (film de H3 gardé) : " + t.composite.sans;
   if (t.consigne && t.consigne.piece) texte += " Lieu : " + t.consigne.piece + ".";
   if (t.cartes) texte += " Éléments : " + t.cartes.map(c => c.nom).join(", ") + ".";
   etat.textContent = texte;

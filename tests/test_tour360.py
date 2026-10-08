@@ -1,8 +1,11 @@
 """Le tour 360° d'un décor (06/10/2026) : mesure de la pièce, cartes des éléments, tronçons, par les routes du Studio."""
+import base64
 import importlib
 import importlib.util
 import json
 import math
+import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -100,6 +103,27 @@ def test_un_personnage_ajoute_a_la_vue_revient_a_sa_place_dans_le_panorama(tp):
         tp.coller(pano, avant, avant, cap, fx)
 
 
+def test_la_zone_peinte_par_qwen_revient_entiere_meme_de_la_couleur_du_banc(tp):
+    # 08/10 : robe vert sombre sur banc brun sombre, sous le seuil d'écart : le banc revenait à travers la robe
+    np = pytest.importorskip("numpy")
+    pano = np.full((256, 512, 3), 150, np.uint8)
+    fx, cap = 200.0, 40.0
+    avant = tp.vue(pano, cap, fx, 320, 180)
+    avant[100:170, 190:240] = (60, 45, 30)                  # le banc
+    apres = avant.copy()
+    apres[60:170, 200:230] = (40, 60, 35)                   # la robe : écart moyen ~ 17 < SEUIL_CHANGE
+    apres[60:100, 200:230] = (40, 60, 35)
+    peint = np.zeros(avant.shape[:2], bool)
+    peint[50:175, 190:240] = True                           # la boîte donnée à Qwen
+    devine = tp.vue(tp.coller(pano, avant, apres, cap, fx)[0], cap, fx, 320, 180)
+    assert np.abs(devine[120:160, 205:225].astype(int) - (40, 60, 35)).mean() > 15   # le défaut, reproduit
+    grand, info = tp.coller(pano, avant, apres, cap, fx, peint)
+    revue = tp.vue(grand, cap, fx, 320, 180)
+    assert np.abs(revue[120:160, 205:225].astype(int) - (40, 60, 35)).mean() < 6     # la robe est opaque
+    assert abs(info["cap"] - (cap + math.degrees(math.atan((215 - 160) / fx)))) < 1.5
+    with pytest.raises(ValueError, match="Rien"):
+        tp.coller(pano, avant, apres, cap, fx, np.zeros_like(peint))
+
 def test_consigne_du_chat_lue_meme_entouree_de_texte(t3):
     c = t3.lire_consigne('Voici :\n```json\n{"piece": "the living room", "panorama": "Behind the camera, a bookshelf.",'
                          ' "ambiance": "Quiet room tone, distant birds."}\n```')
@@ -108,6 +132,49 @@ def test_consigne_du_chat_lue_meme_entouree_de_texte(t3):
     assert t3.texte_dessin(c).startswith("An equirectangular 360 panorama of the living room of <image1>")
     with pytest.raises(ValueError):
         t3.lire_consigne("je ne sais pas")
+
+
+def test_une_carte_qui_ne_montre_pas_son_element_est_signalee(t3):
+    cartes = [{"nom": "cheminee_dos", "description": "A second large stone fireplace."},
+              {"nom": "coffre", "description": "A heavy dark oak chest."}]
+    consigne = t3.consigne_controle_cartes(cartes)
+    assert "image 1: A second large stone fireplace" in consigne and "list of 2 objects" in consigne
+    rep = '```json\n[{"present": false, "vu": "a wooden cabinet"}, {"present": true, "vu": "a chest"}]\n```'
+    assert t3.lire_controle_cartes(rep, cartes) == [{"nom": "cheminee_dos", "vu": "a wooden cabinet"}]
+    with pytest.raises(ValueError):
+        t3.lire_controle_cartes('[{"present": true}]', cartes)          # une réponse pour deux cartes
+
+
+def test_un_element_absent_du_panorama_y_est_repeint_a_sa_place(t3, tmp_path):
+    import subprocess
+    png = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=gray:s=1344x768", "-frames:v", "1",
+                          "-f", "image2pipe", "-vcodec", "png", "pipe:1"], capture_output=True, check=True).stdout
+    (tmp_path / "cartes").mkdir()
+    (tmp_path / "cartes" / "cheminee_dos.png").write_bytes(png)
+    (tmp_path / "pano.png").write_bytes(b"PANO1")
+    carte = {"nom": "cheminee_dos", "description": "A second large stone fireplace.", "a0": -160.0, "a1": -140.0,
+             "haut": 20.0, "bas": -25.0}
+    reponses = iter(['[{"present": false, "vu": "A tall wooden cabinet"}]', '[{"present": true, "vu": "a fireplace"}]'])
+    vus = []
+
+    def peindre(pano, cap, fx, texte, images, boite=None, graine=None):
+        vus.append((pano, cap, texte, boite))
+        return b"PANO2", {"apres": png, "cap": cap, "demi": 9.0}
+
+    etat = {"geometrie": {"fx_vue": 904.0}, "journal": []}
+    tour = t3.Tour(etat, tmp_path, None, lambda c, i: next(reponses), None, peindre=peindre)
+    tour.controler_cartes([carte])
+    (pano, cap, texte, boite), = vus
+    assert pano == b"PANO1" and cap == -150.0
+    assert texte.startswith("In <image1>, replace a tall wooden cabinet inside the masked area by a second large")
+    assert boite == t3.boite_element(carte, -150.0, 904.0) and boite[0] < 672 < boite[2] and boite[1] < 384 < boite[3]
+    assert (tmp_path / "pano.png").read_bytes() == b"PANO2"
+    assert [j["etape"] for j in etat["journal"]] == ["cartes_controlees", "element_repeint"]
+    # sans peintre, l'élément absent arrête le tour
+    reponses = iter(['[{"present": false, "vu": "a cabinet"}]'])
+    with pytest.raises(t3.Arret, match="cheminee_dos"):
+        t3.Tour({"geometrie": {"fx_vue": 904.0}, "journal": []}, tmp_path, None, lambda c, i: next(reponses),
+                None).controler_cartes([carte])
 
 
 def test_cartes_azimut_et_visibles(t3):
@@ -251,11 +318,18 @@ def test_un_personnage_qui_ne_fait_que_sortir_au_debut_d_un_clip_enchaine_n_y_es
     assert "perso_visage_face" not in images and "a girl" not in texte and "<Subject 3>" not in texte
     # la cheminée aussi : déjà là, redite avec sa carte, H3 en a dessiné une seconde (même tour, clip 2) ; son feu
     # garde son mouvement, sans étiquette
-    assert "the people keep moving" in texte and "feu" not in images and "fireplace" not in texte
+    assert "the people keep their small gestures where they stand, without walking" in texte
+    assert "feu" not in images and "fireplace" not in texte
+    # ce que le latent porte reste à sa place, sans étiquette : sans cette phrase, la personne a marché avec la
+    # caméra (07/10, château, clip 2)
+    assert ("The person already in view does not walk: standing at the same place in the room, winding a ribbon "
+            "around her fingers, the person drifts toward the left") in texte
+    assert "Everything already in view at the start keeps its place in the room" in texte
     cartes[0]["description"] = "a huge stone fireplace with a blazing log fire"
     texte, images = t3.invite_clip({"piece": "the great hall"}, cartes, -4.9, 55.1, demi, suite=True, fin_cle=False)
     assert "feu" not in images and "Wherever they are already in view, the flames" in texte
-    assert "while the flames and the people keep moving" in texte
+    assert "while the flames keep moving and the people keep their small gestures where they stand" in texte
+    assert "people keep moving" not in texte
     cartes[0]["description"] = "a huge stone fireplace"
     # le mouvement se dit avant les meubles (clip de tête)
     texte, _ = t3.invite_clip({"piece": "the great hall"}, cartes, -64.9, -4.9, demi, fin_cle=False)
@@ -264,6 +338,14 @@ def test_un_personnage_qui_ne_fait_que_sortir_au_debut_d_un_clip_enchaine_n_y_es
     # il n'apparaît qu'au milieu d'un clip enchaîné : ses images restent, c'est sa première apparition
     texte, images = t3.invite_clip({"piece": "the great hall"}, cartes, -64.9, -4.9, demi, suite=True, fin_cle=False)
     assert "perso_visage_face" in images
+    # sans épingle de fin, la vue d'arrivée reste en référence (07/10, château : 60° sans image des murs découverts)
+    texte, images = t3.invite_clip({"piece": "the great hall"}, cartes, -4.9, 55.1, demi, suite=True, fin_cle=False,
+                                   vue_fin=True)
+    assert "<Picture 1> is the view of the great hall near the end of [Shot 1]" in texte
+    assert "<Subject 1> is the great hall seen in <Picture 1>" in texte
+    assert "<Picture 1> ([Shot 1] near the end): partially_preserved" in texte
+    assert "close to the framing of <Picture 1>" in texte and "ends on <Picture 1>" not in texte
+    assert all("<Picture %d>" % (k + 2) in texte for k in range(len(images)))
 
 
 def test_le_choix_du_chat_pour_le_personnage(t3):
@@ -275,6 +357,182 @@ def test_le_choix_du_chat_pour_le_personnage(t3):
     assert t3.lire_personnage(None) is None
     with pytest.raises(ValueError):
         t3.lire_personnage({"fiche": "x", "couleur": "bleu"})
+    assert t3.lire_personnage({"fiche": "x", "marche": True})["marche"] is True
+    assert "marche" not in t3.lire_personnage({"fiche": "x", "marche": False})
+    assert t3.lire_personnage({"fiche": "x", "coupe": True})["coupe"] is True
+    with pytest.raises(ValueError, match="marche"):
+        t3.lire_personnage({"fiche": "x", "marche": "oui"})
+
+
+def demi_vue(t3):
+    return math.degrees(math.atan(t3.VUE_L / 2 / 904.0))
+
+
+def test_un_personnage_qui_marche_va_de_cote_a_contre_sens_du_tour_et_l_invite_le_dit(t3, tmp_path):
+    # 08/10, propriétaire : « je ne vois pas leila bouger, le déplacement est trop faible, fais la marcher pour voir »
+    etat = t3.nouvel_etat({"id": "a" * 12, "nom": "Salon", "genre": "decor", "description": "un salon"}, "modal",
+                          personnage={"fiche": "x", "pres_de": "sofa", "action": "reading a book",
+                                      "tenue": "a grey cardigan", "marche": True})
+    sofa = {"nom": "sofa", "genre": "meuble", "description": "a cream sofa", "emprise": [-0.5, 0.5, 3.0, 3.8],
+            "hauteur": [0.0, 0.8]}
+    etat.update(cartes=[{"nom": "sofa", "description": "sofa: a cream sofa", "a0": -8.0, "a1": 8.0}],
+                consigne={"piece": "a living room"}, plan_valide=True, mesure={"lacet": 0.0, "hauteur": 1.5},
+                geometrie={"fx_vue": 904.0, "hauteur": 1.5},
+                plan={"piece": [-4.0, 4.0, -4.0, 5.0], "elements": [sofa], "personnage": {"x": -0.9, "z": 3.0}})
+    (tmp_path / "pano.png").write_bytes(b"\x89PNG pano")
+
+    def chat(consigne, images):
+        return '{"personnes": 1, "autre": ""}' if consigne == t3.CONSIGNE_PEINTURE else _chat(consigne, images)
+
+    def personne(fid, tenue):
+        fiche = {"nom": "Leila", "description": "Leila, a young woman with long dark hair"}
+        return fiche if tenue is None else dict(fiche, tenue=b"\x89PNG tenue", visage=b"\x89PNG visage")
+
+    def peindre(pano, cap, fx, texte, images, boite=None, graine=None):
+        return pano, {"cap": cap, "demi": 4.0, "avant": b"vue", "apres": b"vue"}
+    tour = t3.Tour(etat, tmp_path, FauxStudio(), chat, _panorama, decouper=lambda png, x0, x1: png,
+                   dormir=lambda s: None, personne=personne, peindre=peindre)
+    tour.personnage()
+    p = etat["plan"]["personnage"]
+    # de côté, sur 2 m de sol libre, à contre-sens du tour (qui tourne à droite : elle va vers les caps décroissants ;
+    # propriétaire, après v12 : « marche bornée à contre-sens de la caméra »)
+    assert math.hypot(p["fin"]["x"] - p["x"], p["fin"]["z"] - p["z"]) == pytest.approx(2.0, abs=0.01)
+    cap0, cap1 = (math.degrees(math.atan2(q["x"], q["z"])) for q in (p, p["fin"]))
+    assert cap1 < cap0 - 20
+    perso = etat["cartes"][-1]
+    # sa carte couvre tout le trajet : son secteur reste sans épingle, le tour part à 90° du bout de son trajet
+    assert perso["marche"] == -1
+    assert perso["a0"] == pytest.approx(cap1 - t3.LARGEUR_PERSONNE, abs=0.1)
+    assert perso["a1"] == pytest.approx(cap0 + t3.LARGEUR_PERSONNE, abs=0.1)
+    assert etat["reglages_camera"]["cap_depart"] == pytest.approx(round(cap1 - 90, 1), abs=0.1)
+    # continu (08/10, v11 : la coupe sautait 34° et l'effaçait d'un coup) : aucune coupe, chaque groupe lié au
+    # précédent par le latent ; la clé de groupe hors de son secteur
+    etat.pop("groupes", None)
+    groupes = tour._groupes()
+    assert not any(c["coupe"] for g in groupes for c in g["clips"])
+    assert [g["lie"] for g in groupes] == [False] + [True] * (len(groupes) - 1)
+    # le tour s'arrête au clip qui quitte sa place (propriétaire : « inutile de faire les derniers clips du 360° quand
+    # Leila n'est plus là »), et ralentit sur sa clé
+    clips = [c for g in groupes for c in g["clips"]]
+    complet = [c for g in t3.chaine.chemin(t3.lire_camera_etat(etat)) for c in g]
+    assert len(clips) < len(complet) and clips[-1]["arret"] and not any(c["arret"] for c in clips[:-1])
+    zone = (perso["a0"] - demi_vue(t3) - t3.MARGE_ZONE, perso["a1"] + demi_vue(t3) + t3.MARGE_ZONE)
+    assert t3.chaine.dans(clips[-1]["a"], *zone) and not t3.chaine.dans(clips[-1]["b"], *zone)
+    # sans personnage sur le chemin, rien n'est retiré
+    assert t3.jusqu_a_sortie(t3.chaine.chemin(t3.lire_camera_etat(etat)), []) == \
+        t3.chaine.chemin(t3.lire_camera_etat(etat))
+    # l'invite la fait marcher quelques pas puis s'arrêter (v12 : sans borne, H3 la faisait marcher au pas de la
+    # caméra), jamais « without walking » ni « staying in the same place »
+    demi = math.degrees(math.atan(t3.VUE_L / 2 / 904.0))
+    for suite in (False, True):
+        texte, _ = t3.invite_clip(etat["consigne"], etat["cartes"], cap0 - 30, cap0 + 30, demi, suite=suite)
+        assert t3.MARCHE_CONTRE in texte and "a few slow steps" in texte and "then standing still" in texte
+        assert "without walking" not in texte and "same place" not in texte and "does not walk" not in texte
+    # sans sol libre à côté d'elle, dans le sens du tour : arrêt, jamais une marche dans un meuble
+    etat2 = json.loads(json.dumps(etat))
+    etat2["cartes"] = etat2["cartes"][:1]
+    etat2["plan"]["personnage"] = {"x": -0.9, "z": 3.0}
+    etat2["plan"]["elements"].append({"nom": "mur", "genre": "meuble", "description": "a cabinet",
+                                      "emprise": [-4.0, -1.0, -4.0, 5.0], "hauteur": [0.0, 2.0]})
+    (tmp_path / "pano_sans_personnage.png").unlink()
+    tour2 = t3.Tour(etat2, tmp_path, FauxStudio(), chat, _panorama, decouper=lambda png, x0, x1: png,
+                    dormir=lambda s: None, personne=personne, peindre=peindre)
+    with pytest.raises(t3.Arret, match="marcher"):
+        tour2.personnage()
+
+
+def test_la_coupe_voulue_est_faite_par_h3_et_garde_le_personnage(t3):
+    # 08/10, propriétaire : « ask leila to stop moving, perform a camera field of view change, then restart leila
+    # movements, then cut the video transient »
+    perso = {"nom": "perso", "personne": True, "marche": 1, "a0": 20.0, "a1": 52.0, "action": "reading a book",
+             "description": "a young woman in a green gown", "images": ["perso_visage"]}
+    demi = 40.0
+    vides = [(perso["a0"] - demi - 5, perso["a1"] + demi + 5, None)]
+    groupes = [[{"a": -65.0, "b": -5.0, "arret": False}, {"a": -5.0, "b": 55.0, "arret": False},
+                {"a": 55.0, "b": 115.0, "arret": False}],
+               [{"a": 115.0, "b": 175.0, "arret": False}]]
+    t3.placer_coupes(groupes, [perso], vides, demi, apercu=True)
+    coupes = [c.get("coupe_h3") for g in groupes for c in g]
+    # coupe franche (08/10, après v14b : « par exemple close up ») : le dernier clip, jusqu'à celui où la caméra
+    # quitte sa place (55 -> 115), où elle est dans le cadre à la coupe (73°, 26° de son arrêt à 47°) ; le clip
+    # d'avant la gardait aussi, le dernier l'emporte. Retour au plan large là où le pan serait arrivé (100°)
+    assert coupes[:2] == [None, None] and coupes[3] is None
+    c = coupes[2]
+    assert c["vers"] == pytest.approx(55.0 + t3.COUPE_RETOUR * 60.0) == pytest.approx(100.0)
+    assert c["part"] == t3.COUPE_PART and c["retour"] == t3.COUPE_RETOUR
+    # aperçu : clip de tête 49 images, puis 48 rendues par clip enchaîné ; gros plan à 30 %, retour à 75 %
+    n, n2 = round(t3.COUPE_PART * 47), round(t3.COUPE_RETOUR * 47)
+    assert (n, n2) == (14, 35)
+    assert c["image"] == 49 + 48 + n and c["image2"] == 49 + 48 + n2
+    assert c["t_s"] == pytest.approx((t3.chaine.CONTEXTE + n) / 24, abs=1e-3)
+    assert c["t2_s"] == pytest.approx((t3.chaine.CONTEXTE + n2) / 24, abs=1e-3)
+    # aucune épingle avant le retour (sa place, puis le gros plan) ; après, des vues exactes de `vers` à la clé
+    pins = t3.chaine.epingles(groupes[0][2], True, [], longueurs=t3.chaine.APERCU["longueurs"])
+    assert pins and all(f > t3.chaine.CONTEXTE + n2 for f in pins) and all(c["vers"] < cap < 115 for cap in pins.values())
+    # l'invite : trois plans, le large qui s'arrête, le gros plan immobile, le retour au large où elle repart
+    cartes = [perso, {"nom": "sofa", "description": "sofa: a cream sofa", "a0": 80.0, "a1": 95.0}]
+    texte, _ = t3.invite_clip({"piece": "a great hall"}, cartes, 55.0, 115.0, demi, suite=True, arret=False,
+                              coupe=c)
+    assert "Three shots joined by two clean cuts" in texte and "joined by two clean cuts;" in texte
+    assert "[Shot 2] At 00:01.500, the camera cuts to a close-up of" in texte and "The camera holds still." in texte
+    assert "[Shot 3] At 00:02.375, the camera cuts back to the wide view" in texte
+    assert "takes a few slow steps again" in texte and "[Shot 3] last frame" in texte
+    assert t3._horodatage(2.125) == "00:02.125"
+    # à contre-sens (v13b, 08/10) : arrêtée à 3,1°, elle a quitté le cadre quand le clip de sortie (33 -> 93) coupe ;
+    # la coupe va au clip d'avant (-8,9° à la coupe), retour à 75 % de son pan
+    contre = dict(perso, marche=-1, a0=-1.9, a1=30.0)
+    pan = [[{"a": -86.9, "b": -26.9}, {"a": -26.9, "b": 33.1}, {"a": 33.1, "b": 93.1, "arret": True}]]
+    t3.placer_coupes(pan, [contre], [(-46.9, 75.0, None)], demi, apercu=True)
+    assert [("coupe_h3" in c) for c in pan[0]] == [False, True, False]
+    assert pan[0][1]["coupe_h3"]["vers"] == pytest.approx(18.1)
+    # qu'aucun clip ne garde : pas de coupe
+    loin = [[{"a": -86.9, "b": -26.9}, {"a": 33.1, "b": 93.1}]]
+    t3.placer_coupes(loin, [contre], [(-46.9, 75.0, None)], demi, apercu=True)
+    assert not any("coupe_h3" in c for c in loin[0])
+    # le retour au plan large, personnage compris (`_peindre_arret`), épinglé à la première image gardée après le
+    # transitoire de la seconde coupe ; `coupe_image` reste un synonyme de `coupe`
+    assert t3.lire_personnage({"fiche": "x", "coupe_image": True})["coupe"] is True
+    longueurs = t3.chaine.APERCU["longueurs"]
+    assert t3.chaine.image_depart(groupes[0][2], True, longueurs) is None
+    c["depart"] = True
+    f, cap = t3.chaine.image_depart(groupes[0][2], True, longueurs)
+    fin = t3.chaine.CONTEXTE + longueurs[1] - t3.chaine.CONTEXTE - 1
+    assert f == round(c["t2_s"] * 24) + t3.TRANSITOIRE == 61
+    assert cap == pytest.approx(c["vers"] + (115.0 - c["vers"]) * t3.TRANSITOIRE / (fin - round(c["t2_s"] * 24)))
+    # le gros plan, épinglé après le transitoire de la première coupe, à l'image que l'invite donne
+    f_gros = t3.chaine.image_gros_plan(groupes[0][2], True, longueurs)
+    assert f_gros == round(c["t_s"] * 24) + t3.TRANSITOIRE == 40
+    assert t3.chaine.image_gros_plan({"coupe_h3": {"part": 0.3, "t_s": 1.0}}, True, longueurs) is None
+    import io
+
+    import numpy as np
+    from PIL import Image
+    tampon = io.BytesIO()
+    Image.fromarray(np.zeros((64, 128, 3), np.uint8)).save(tampon, format="PNG")
+    pano = tampon.getvalue()
+    d = t3.chaine.demande_groupe([groupes[0][2]], ["x"], [[]], {}, pano, 600.0, 11, 60, apercu=True,
+                                 latent_avant=b"l", depart_png=pano, gros_plan_png=b"\x89PNG gros")
+    guides = {nd["inputs"]["frame_idx"]: nd["inputs"]["image"][0] for nd in d["graphe"].values()
+              if nd["class_type"] == "MiniMaxH3AddGuide"}
+    assert guides[f] == "v0" and d["graphe"]["v0"]["inputs"]["image"] == "_depart.png"
+    # le gros plan part tel quel (pas découpé du panorama), seule épingle entre les deux coupes
+    assert guides[f_gros] == "vg" and d["graphe"]["vg"]["inputs"]["image"] == "_gros_plan.png"
+    assert base64.b64decode(d["images"]["_gros_plan.png"]) == b"\x89PNG gros"
+    assert not [g for g in guides if f_gros < g < f]
+    # découpée sur la machine (le Studio n'a pas NumPy), depuis le panorama de départ
+    assert d["vues"]["caps_depart"] == {"_depart.png": cap} and "_depart.png" not in d["vues"]["caps"]
+    espace = {"D": d, "base64": base64}
+    exec(t3.chaine._VUES, espace)
+    assert "_depart.png" in d["images"] and all(n in d["images"] for n in d["vues"]["caps"])
+    # sans le panorama de départ, rien n'est épinglé à la coupe
+    d = t3.chaine.demande_groupe([groupes[0][2]], ["x"], [[]], {}, pano, 600.0, 11, 60, apercu=True,
+                                 latent_avant=b"l")
+    assert "caps_depart" not in d["vues"] and not any(nd["inputs"].get("image") == "_depart.png"
+                                                      for nd in d["graphe"].values())
+    # une coupe impossible (le cadre d'après dépasserait la clé d'arrivée) : pas de coupe, le tour reste continu
+    serre = [[{"a": 55.0, "b": 70.0, "arret": False}]]
+    t3.placer_coupes(serre, [perso], vides, demi, apercu=True)
+    assert "coupe_h3" not in serre[0][0]
 
 
 def test_le_tour_coupe_ou_la_camera_quitte_le_personnage(t3):
@@ -300,6 +558,11 @@ def test_geste_muet_et_ambiance_sans_fond_continu(t3):
     assert choix["action"] == t3.GESTE_DEFAUT
     # une pose gardée dans l'état d'un tour plus ancien donne une figure figée : remplacée elle aussi
     assert t3.geste_silencieux("warming her hands by the fire") == t3.GESTE_DEFAUT
+    # le geste du client aussi, dès l'état : la peinture et l'invite disent le même (07/10)
+    p = t3.lire_personnage({"fiche": "x", "action": "warming her hands by the fire"})
+    assert p["action"] == t3.GESTE_DEFAUT
+    assert t3.lire_personnage({"fiche": "x"})["action"] == ""
+    assert t3.GESTE_DEFAUT in t3.texte_personnage_pano("the great hall", "warming her hands", "a green gown")
     for muet in ("winding a ribbon around her fingers", "slowly turning the pages of a book",
                  "stroking the tapestry's fringe"):
         assert t3.geste_silencieux(muet) == muet
@@ -376,6 +639,14 @@ def test_le_tour_va_de_la_photo_au_film_par_les_routes_du_studio(t3, tmp_path):
     assert all(n == ["sofa"] or n == [] for g in etat["groupes"] for n in g["sujets"])
     montage = next(x for m, c, x in studio.appels if c == "/video-h3/montage")
     assert montage["clips"] == etat["troncons"] and montage["lieux"] == ["tour"] * 2
+    # le second groupe reprend où le premier s'arrête : il prolonge son latent (v9, 08/10 : à-coup à la jointure)
+    assert [g["lie"] for g in etat["groupes"]] == [False, True]
+    assert etat["groupes"][1]["invites"][0].split("summary:")[1].lstrip().startswith("[video continuation")
+    # 350-500 mots par description (guide ref-en) : les clips de suite en faisaient 246 à 316 ; une pièce presque
+    # vide (ici un canapé) n'a pas de quoi : tout ce qui est visible est dit, rien n'est inventé
+    for i in (i for g in etat["groupes"] for i in g["invites"]):
+        assert t3._mots_description(i) <= t3.MOTS_DESCRIPTION
+        assert t3._mots_description(i) >= t3.MOTS_MIN or t3.PAN_VISIBLE[-1] in i
     assert etat["film"] and (tmp_path / "cartes" / "sofa.png").is_file() and (tmp_path / "pano.png").is_file()
     assert json.loads((tmp_path / "tour.json").read_text(encoding="utf-8"))["statut"] == "fini"
     # des invites écrites par un code plus ancien se réécrivent (château, 07/10 : le groupe rejoué était le clip v3)
@@ -388,6 +659,51 @@ def test_le_tour_va_de_la_photo_au_film_par_les_routes_du_studio(t3, tmp_path):
     tour._groupes()
     assert all(i.startswith("subject_definitions:") for g in etat["groupes"] for i in g["invites"])
 
+
+def test_un_tour_d_un_seul_groupe_est_son_propre_film(t3, tmp_path):
+    # v13b et v14 (08/10) : arrêtés à la sortie de Leila, un seul groupe ; le montage refusait (« de 2 à 12 clips »)
+    studio = FauxStudio()
+    etat, tour = _tour(t3, tmp_path, studio)
+    etat["troncons"] = ["b" * 32]
+    tour.montage()
+    assert etat["film"] == "b" * 32
+    assert not any(c == "/video-h3/montage" for _m, c, _x in studio.appels)
+
+
+def test_le_mode_controle_s_arrete_apres_chaque_etape(t3, tmp_path):
+    # 08/10, propriétaire : un mode automatique et un mode sous contrôle, étape par étape (PLAN_DEUX_MODES M1)
+    studio = FauxStudio()
+    etat, tour = _tour(t3, tmp_path, studio)
+    assert etat["mode"] == "auto"
+    etat["mode"] = "controle"
+    arrets = []
+    for _ in range(len(t3.Tour.ETAPES) + 1):
+        tour.derouler()
+        if etat["statut"] != t3.ETAPE_A_VALIDER:
+            break
+        nom = etat["etape_a_valider"]
+        assert etat["faites"][-1] == nom                          # arrêté juste après l'étape, rien de plus
+        arrets.append(nom)
+        with pytest.raises(ValueError, match="n'attend pas"):
+            t3.valider_etape(etat, "finition" if nom != "finition" else "consigne")
+        tour.derouler()                                          # une reprise sans validation ne passe pas
+        assert etat["statut"] == t3.ETAPE_A_VALIDER and etat["etape_a_valider"] == nom and etat["faites"][-1] == nom
+        t3.valider_etape(etat, nom)
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert arrets == [e for e in t3.Tour.ETAPES if e not in ("mesure", "plan")]
+    assert json.loads((tmp_path / "tour.json").read_text(encoding="utf-8"))["validees"] == arrets
+    # passer en automatique en cours de route : plus aucun arrêt
+    (tmp_path / "b").mkdir()
+    etat, tour = _tour(t3, tmp_path / "b", FauxStudio())
+    etat["mode"] = "controle"
+    tour.derouler()
+    assert etat["statut"] == t3.ETAPE_A_VALIDER and etat["etape_a_valider"] == "consigne"
+    t3.changer_mode(etat, "auto")
+    tour.derouler()
+    assert etat["statut"] == "fini" and etat["mode"] == "auto"
+    with pytest.raises(ValueError, match="Mode"):
+        t3.nouvel_etat({"id": "a" * 12, "nom": "S", "genre": "decor"}, mode="manuel")
+    assert t3.nouvel_etat({"id": "a" * 12, "nom": "S", "genre": "decor"}, mode="controle")["mode"] == "controle"
 
 def test_la_reprise_garde_les_groupes_tournes_et_relance_l_echoue(t3, tmp_path):
     studio = FauxStudio()
@@ -410,6 +726,13 @@ def test_la_reprise_garde_les_groupes_tournes_et_relance_l_echoue(t3, tmp_path):
     assert etat["statut"] == "fini", etat["erreur"]
     assert [c for _m, c, _x in studio.appels if "/groupe/" in c][-2:] == [c for _m, c, _x in studio.appels
                                                                            if c.endswith("/groupe/1")]
+    # refaire le premier groupe refait le groupe lié qui prolonge son latent
+    etat["troncons"][0] = None
+    etat.update(statut="en cours", faites=[e for e in etat["faites"] if e not in ("troncons", "montage", "finition")])
+    avant = len(studio.appels)
+    tour.derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert [c[-1] for _m, c, _x in studio.appels[avant:] if "/groupe/" in c] == ["0", "1"]
 
 
 def test_un_groupe_lance_n_est_pas_relance_a_la_reprise(t3, tmp_path):
@@ -498,6 +821,8 @@ def test_le_personnage_choisit_sa_place_et_sa_tenue_et_le_tour_s_y_regle(t3, tmp
     assert not ecart
     assert [c["fin"] for c in clips] == [not t3.chaine.dans(c["b"], a0, a1) for c in clips]
     assert not all(c["fin"] for c in clips) and clips[-1]["fin"]
+    # peinte, elle est sur la vue d'arrivée : celle-ci reste en référence, sans épingle (07/10, château)
+    assert all(c["vue_fin"] == (not c["fin"]) for c in clips)
     for i, c in enumerate(clips):
         assert not any(t3.chaine.dans(cap, a0, a1) for cap in t3.chaine.epingles(c, i % 3 > 0, etat["zones"]).values())
     invites = " ".join(c.get("invite") or json.dumps(c) for c in clips)
@@ -505,6 +830,16 @@ def test_le_personnage_choisit_sa_place_et_sa_tenue_et_le_tour_s_y_regle(t3, tmp
     assert [z[2] for z in etat["zones"]] == [t3.ECART_VIVANT]
     with pytest.raises(ValueError, match="déjà écrit"):
         t3.poser_personnage(etat, {"fiche": "c978c4e9daaa"})
+
+
+def test_l_element_du_personnage_se_retrouve_dans_sa_carte_de_groupe(t3):
+    # château, 07/10 : « cheminee » (plan) est dans la carte « groupe_14 » ; son clip la mettait en queue d'images
+    cartes = [{"nom": "groupe_14", "a0": 6.9, "a1": 37.5}, {"nom": "mur_nu_1", "mur_nu": True, "a0": 20.0, "a1": 66.0},
+              {"nom": "groupe_9", "a0": -11.8, "a1": 11.8, "membres": [{"nom": "dais"}]}]
+    assert t3.carte_de(cartes, {"nom": "cheminee", "emprise": [3.6, 4.6, 6.0, 9.0]}) == "groupe_14"
+    assert t3.carte_de(cartes, {"nom": "dais", "emprise": [-3.0, 3.0, 14.4, 20.8]}) == "groupe_9"
+    assert t3.carte_de(cartes, {"nom": "groupe_14"}) == "groupe_14"
+    assert t3.carte_de(cartes, None) is None
 
 
 def test_le_volume_du_personnage_dans_la_vue_vient_de_sa_place_du_plan(t3):
@@ -547,6 +882,30 @@ def test_qwen_ne_repeint_que_le_masque(sandbox):
     # sans masque : la retouche entière d'avant, poids du disque Modal
     d = rq.demande(b"vue", [b"a"], "texte")
     assert "50" not in d["graphe"] and d["base_poids"] == rq.DOSSIER_POIDS
+
+
+def test_qwen_peint_un_personnage_lointain_recadre_puis_recolle(sandbox):
+    """À 10 m, le personnage fait 200 px dans la vue : Qwen le peignait sans tête (château, 08/10). Le cadre autour
+    du masque est agrandi pour Qwen, puis recollé ; il reste dans la vue et le masque y fait 60 % de la hauteur."""
+    rq = importlib.import_module("retouche_qwen")
+    boite = (619, 332, 725, 542)
+    r = rq.recadrage(boite, 1344, 768)
+    x0, y0, x1, y1 = r["cadre"]
+    assert 0 <= x0 < 619 and 725 < x1 <= 1344 and 0 <= y0 < 332 and 542 < y1 <= 768
+    assert abs((542 - 332) / (y1 - y0) - rq.PART_MASQUE) < 0.01
+    w, h = r["taille"]
+    assert h == rq.RESOLUTION and w % 16 == 0 and abs(w / h - (x1 - x0) / (y1 - y0)) < 0.02
+    # un masque au bord de la vue : le cadre est poussé dedans, jamais coupé
+    r = rq.recadrage((0, 600, 80, 768), 1344, 768)
+    assert r["cadre"][0] == 0 and r["cadre"][3] == 768
+    png = rq.masque_rectangle(1344, 768, boite)
+    d = rq.demande(b"vue", [b"a"], "texte", masque=png, recadre=rq.recadrage(boite, 1344, 768))
+    assert d["recadrage"]["cadre"] == list(rq.recadrage(boite, 1344, 768)["cadre"])
+    assert d["recadrage"]["adoucir"] == rq.ADOUCIR_RECOLLAGE
+    # le script recadre l'entrée et recolle la sortie sous le masque adouci
+    assert 'R = D.get("recadrage")' in rq._SCRIPT and "original.paste(peint" in rq._SCRIPT
+    with pytest.raises(ValueError):
+        rq.demande(b"vue", [b"a"], "texte", recadre=rq.recadrage(boite, 1344, 768))
 
 
 def test_la_finition_va_4k_musique_60_images_puis_compression(t3, tmp_path):
@@ -611,6 +970,11 @@ def test_la_finition_se_regle_et_refuse_l_inconnu(t3):
         t3.lire_finition({"8k": True})
     etat = t3.nouvel_etat({"id": "a" * 12, "nom": "Salon", "genre": "decor"}, finition={"4k": False, "musique": ""})
     assert etat["reglages_finition"]["4k"] is False
+    # un aperçu (2 s par clip, basse définition) s'évalue tel quel, quoi que demande la finition
+    etat = t3.nouvel_etat({"id": "a" * 12, "nom": "Salon", "genre": "decor"}, finition={"4k": True}, apercu=True)
+    assert etat["apercu"] is True and not etat["reglages_finition"]["4k"] and not etat["reglages_finition"]["fluide"]
+    assert etat["reglages_finition"]["musique"] == ""
+    assert t3.nouvel_etat({"id": "a" * 12, "nom": "Salon", "genre": "decor"})["apercu"] is False
 
 
 def test_finition_sans_4k_ni_musique_fluidifie_le_montage_sans_chemin(t3, tmp_path):
@@ -649,6 +1013,102 @@ def test_la_taille_des_references_se_choisit_par_tour(t3):
         t3.nouvel_etat(decor, ref_image_size="grand")
 
 
+def test_le_gros_plan_de_la_coupe_est_fait_puis_juge_par_le_chat(t3, tmp_path):
+    # 08/10, propriétaire : « les coupes hard doivent être franches et pas marginales ; par exemple close up »
+    ok = '{"visages": 1, "personnes": 1, "meme": "", "gros_plan": true, "entiere": ""}'
+    assert t3.verdict_gros_plan(ok) is None
+    assert "2 personne" in t3.verdict_gros_plan(ok.replace('"personnes": 1', '"personnes": 2'))
+    # v15 (08/10) : deux fois elle côte à côte, jugée « 1 personne » ; les visages comptés à part la refusent
+    assert "2 visage" in t3.verdict_gros_plan(ok.replace('"visages": 1', '"visages": 2'))
+    assert "illisible" in t3.verdict_gros_plan(ok.replace('"visages": 1, ', ""))
+    assert "visages" in t3.CONSIGNE_GROS_PLAN
+    # le cadre : de la tête à la poitrine (v15b : à 60 % du corps, Qwen peignait tête-hanches, refusé « pas un gros
+    # plan ») ; le masque : toute la hauteur, la largeur de ses épaules x 1,3, centré sur elle
+    cadre, masque = t3.cadre_gros_plan((600, 200, 680, 600))
+    x0, y0, x1, y1 = cadre
+    assert (y1 - y0) == pytest.approx(t3.PART_GROS_PLAN * 400 * 1.15) and (x1 - x0) / (y1 - y0) == pytest.approx(
+        t3.VUE_L / t3.VUE_H)
+    echelle = t3.VUE_L / (x1 - x0)
+    assert masque[1] == 0 and masque[3] == t3.VUE_H
+    assert masque[2] - masque[0] == pytest.approx(t3.EPAULES * 400 * echelle * t3.LARGE_GROS_PLAN, abs=1)
+    assert (masque[0] + masque[2]) / 2 == pytest.approx((640 - x0) * echelle, abs=1)
+    # épaules d'un gros plan : environ la moitié du cadre, ni une bande étroite ni tout le cadre
+    assert 0.35 < (masque[2] - masque[0]) / t3.VUE_L < 0.65
+    assert "red hair" in t3.verdict_gros_plan(ok.replace('"meme": ""', '"meme": "red hair"'))
+    assert "gros plan" in t3.verdict_gros_plan(ok.replace("true", "false"))
+    assert "chin" in t3.verdict_gros_plan(ok.replace('"entiere": ""', '"entiere": "the chin is cut off"'))
+    assert "illisible" in t3.verdict_gros_plan("oui")
+    texte = t3.texte_gros_plan("reading a book", "a green gown", 2)
+    assert "<image2>, <image3>" in texte and "a green gown" in texte and "chest" in texte
+    # skill h3-syntaxe §3 bis : « replace … inside the masked area … nothing else remains there », jamais de nom
+    assert texte.startswith("Replace the blurred person inside the masked area of <image1>")
+    assert "nothing else remains there" in texte and "Leila" not in texte
+    reponses = iter([ok.replace('"personnes": 1', '"personnes": 2'), ok])
+    vus, faits = [], []
+
+    def chat(consigne, images):
+        vus.append((consigne, len(images)))
+        return next(reponses)
+
+    def gros_plan(pano, cap, fx, boite, texte, photos, graine):
+        faits.append((pano, cap, graine))
+        return b"\x89PNG gros %d" % graine
+    etat, tour = _tour(t3, tmp_path, FauxStudio(), chat=chat)
+    etat["mesure"] = {"lacet": 13}
+    (tmp_path / "pano_arret.png").write_bytes(b"\x89PNG arret")
+    # le chemin sous masque, gardé au choix (`gros_plan` "retouche")
+    p = {"action": "reading a book", "tenue": "a green gown", "gros_plan": "retouche"}
+    with pytest.raises(t3.Arret, match="gros plan"):
+        tour._gros_plan(tmp_path / "pano_arret.png", {"x": 1.0, "z": 1.0}, 1.2, 600.0, p, [b"\x89PNG photo"], "Leila")
+    tour.gros_plan = gros_plan
+    tour._gros_plan(tmp_path / "pano_arret.png", {"x": 1.0, "z": 1.0}, 1.2, 600.0, p, [b"\x89PNG photo"], "Leila")
+    # cap de sa place (45°) moins le lacet ; refusé au premier essai (deux personnes), gardé au second
+    assert [(c, g) for _, c, g in faits] == [(32.0, t3.GRAINE), (32.0, t3.GRAINE + 1)]
+    assert faits[0][0] == b"\x89PNG arret" and vus == [(t3.CONSIGNE_GROS_PLAN, 2)] * 2
+    assert (tmp_path / "gros_plan.png").read_bytes() == b"\x89PNG gros %d" % (t3.GRAINE + 1)
+    assert (tmp_path / "gros_plan_refuse_1.png").is_file()
+
+
+def test_le_gros_plan_par_references_part_de_la_piece_vide_sans_masque(t3, tmp_path):
+    # plan B du 08/10 : sous le masque haut et étroit, six essais tête-hanches (v15b, v15c) refusés « pas un gros plan »
+    assert t3.GROS_PLAN_MODE == "references"    # validé en v15d (08/10)
+    assert t3.lire_personnage({"fiche": "x", "gros_plan": "references"})["gros_plan"] == "references"
+    assert "gros_plan" not in t3.lire_personnage({"fiche": "x"})
+    with pytest.raises(ValueError, match="gros_plan"):
+        t3.lire_personnage({"fiche": "x", "gros_plan": "masque"})
+    texte = t3.texte_gros_plan_refs("reading a book", "a green gown", 3)
+    assert "<image2> and <image3>" in texte and "a green gown" in texte and "chest-up" in texte
+    # la photo en pied : la tenue seulement, dont le haut se voit (sinon l'indice « personne entière »)
+    assert "clothing as in <image4>, of which only the upper part shows" in texte
+    assert "only the upper part" not in t3.texte_gros_plan_refs("reading a book", "a green gown", 2)
+    assert "<image1>" in texte and "masked area" not in texte and "Leila" not in texte
+    ok = '{"visages": 1, "personnes": 1, "meme": "", "gros_plan": true, "entiere": ""}'
+    vus, faits = [], []
+
+    def chat(consigne, images):
+        vus.append(len(images))
+        return ok
+
+    def gros_plan(pano, cap, fx, boite, texte, photos, graine, mode="retouche"):
+        faits.append((pano, mode, texte, len(photos)))
+        return b"\x89PNG gros"
+    etat, tour = _tour(t3, tmp_path, FauxStudio(), chat=chat)
+    etat["mesure"] = {"lacet": 13}
+    tour.gros_plan = gros_plan
+    (tmp_path / "pano_arret.png").write_bytes(b"\x89PNG arret")
+    (tmp_path / "pano_sans_personnage.png").write_bytes(b"\x89PNG vide")
+    photos = [b"\x89PNG face", b"\x89PNG trois-quarts", b"\x89PNG pied"]
+    p = {"action": "reading a book", "tenue": "a green gown"}
+    tour._gros_plan(tmp_path / "pano_arret.png", {"x": 1.0, "z": 1.0}, 1.2, 600.0, p, photos, "Leila")
+    # la pièce vide (pas elle, floue, à remplacer), toutes ses photos ; le juge voit le gros plan et deux photos
+    assert faits == [(b"\x89PNG vide", "references", t3.texte_gros_plan_refs("reading a book", "a green gown", 3), 3)]
+    assert vus == [3]
+    # au choix, le chemin d'avant : la vue où elle est peinte, la retouche sous masque
+    p["gros_plan"] = "retouche"
+    tour._gros_plan(tmp_path / "pano_arret.png", {"x": 1.0, "z": 1.0}, 1.2, 600.0, p, photos, "Leila")
+    assert faits[-1][:2] == (b"\x89PNG arret", "retouche")
+
+
 def test_le_verdict_de_la_peinture_veut_une_personne_et_rien_d_autre(t3):
     assert t3.verdict_peinture('{"personnes": 1, "autre": ""}') is None
     assert t3.verdict_peinture('{"personnes": 1, "autre": "none"}') is None
@@ -656,6 +1116,43 @@ def test_le_verdict_de_la_peinture_veut_une_personne_et_rien_d_autre(t3):
     assert "cheminée" not in t3.verdict_peinture('{"personnes": 1, "autre": "a second fireplace"}')
     assert "second fireplace" in t3.verdict_peinture('{"personnes": 1, "autre": "a second fireplace"}')
     assert "illisible" in t3.verdict_peinture("oui")
+    # un meuble à travers la personne (07/10, château : le bout du banc dans la robe)
+    assert t3.verdict_peinture('{"personnes": 1, "autre": "", "fusion": "none"}') is None
+    assert "bench" in t3.verdict_peinture('{"personnes": 1, "autre": "", "fusion": "the end of the bench shows '
+                                          'through her gown"}')
+    assert '"fusion"' in t3.CONSIGNE_PEINTURE
+    # une personne sans tête (07/10, château : coupée par le bord du masque, acceptée)
+    assert "head" in t3.verdict_peinture('{"personnes": 1, "autre": "", "fusion": "", "entiere": "the head is '
+                                         'missing"}')
+    assert t3.verdict_peinture('{"personnes": 1, "autre": "", "fusion": "", "entiere": ""}') is None
+    assert '"entiere"' in t3.CONSIGNE_PEINTURE and "went out" in t3.CONSIGNE_PEINTURE
+    assert t3.gros_plans({"avant": b"a", "apres": b"b"}, None) == []
+
+
+def test_un_mur_dont_on_ne_voit_qu_un_lisere_au_depart_garde_sa_carte(t3):
+    # château v3, 07/10 : clip 4,4 -> 64,4 ; le mur nu 40,5-66 montrait 4° au bord droit de la 1re image, compté
+    # « porté par le latent », sa carte retirée : H3 y a percé une porte
+    demi = 40.0
+    cartes = [{"nom": "groupe_14", "description": "a long bench and a huge fireplace", "a0": 6.9, "a1": 37.5},
+              {"nom": "mur_nu_1", "description": "a stretch of bare wall: pale stone", "a0": 40.5, "a1": 66.0,
+               "mur_nu": True},
+              {"nom": "perso", "personne": True, "description": "a girl", "action": "reading", "a0": 29.4, "a1": 39.4,
+               "images": ["perso_visage_face", "perso_pied_face"]}]
+    texte, images = t3.invite_clip({"piece": "the great hall"}, cartes, 4.4, 64.4, demi, suite=True, fin_cle=False,
+                                   vue_fin=True)
+    assert "mur_nu_1" in images                                  # le mur découvert garde sa carte
+    assert "groupe_14" not in images and "perso_visage_face" not in images     # porté par le latent
+
+
+def test_le_masque_laisse_de_la_place_au_dessus_de_la_tete(t3):
+    # château, 07/10 : Qwen peint la personne plus grande que prévu ; le bord du masque lui coupait la tête
+    x0, y0, x1, y1 = t3.boite_personne({"x": 3.8, "z": 5.55}, 1.6, 800.93)
+    d = math.hypot(3.8, 5.55)
+    tete = t3.VUE_H / 2 - 800.93 * (1.8 - 1.6) / (d - t3.LARGEUR_CORPS / 2)
+    pieds = t3.VUE_H / 2 + 800.93 * 1.6 / (d - t3.LARGEUR_CORPS / 2)
+    assert tete - y0 >= t3.MARGE_TETE * (pieds - tete) - 1
+    # 08/10 : pas plus — Qwen remplit la hauteur du masque, la même personne y changeait de taille (283 puis 315 px)
+    assert tete - y0 <= max(t3.MARGE_MASQUE[1], 0.15 * (pieds - tete)) + 1
 
 
 def test_seul_un_grand_feu_espace_ses_epingles_une_torche_reste_epinglee(t3):
@@ -668,3 +1165,189 @@ def test_seul_un_grand_feu_espace_ses_epingles_une_torche_reste_epinglee(t3):
     zones = tour._zones(36.6)
     assert len(zones) == 1 and zones[0][2] == t3.ECART_VIVANT and zones[0][0] < 10 < 30 < zones[0][1]
     assert t3.vivant(tour.etat["cartes"][0])                  # la torche reste dite en mouvement dans l'invite
+
+
+# --- Le décor exact (M15, tour360_composite : un seul calcul pour l'atelier et le Studio) --------------------------
+
+AVEC_FFMPEG = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg absent")
+
+
+@pytest.fixture
+def tc(t3):
+    return t3.tc
+
+
+FEU = {"emprise": [0.43, 0.83, 2.7, 3.1], "hauteur": [0.0, 1.0], "description": "a crackling log fire"}
+L, H = 336, 192               # f = 904 x 336 / 1344 = 226 px
+
+
+def _pano(np):
+    """Un panorama 1024 x 512 de texture douce, sans motif qui se répète."""
+    from PIL import Image
+    graine = np.random.default_rng(3).uniform(0, 255, (48, 96, 3)).astype(np.uint8)
+    return np.asarray(Image.fromarray(graine).resize((1024, 512), Image.BICUBIC), np.float32)
+
+
+def _video(np, chemin, images):
+    import subprocess
+    h, l = images[0].shape[:2]
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (l, h),
+                    "-r", "24", "-i", "-", "-c:v", "libx264", "-crf", "8", "-pix_fmt", "yuv444p", str(chemin)],
+                   input=b"".join(np.ascontiguousarray(i).tobytes() for i in images), check=True)
+
+
+def _params(tc, t3, clips, plan=None):
+    etat = {"geometrie": {"fx_vue": 904.0}, "mesure": {"lacet": 0.0, "hauteur": 1.6}, "groupes": [{"clips": clips}],
+            "plan": plan or {"elements": [FEU]}, "cartes": []}
+    return dict(tc.parametres(etat, t3.vivant), transitoire=t3.TRANSITOIRE)
+
+
+@AVEC_FFMPEG
+def test_le_decor_exact_refait_la_piece_et_garde_le_vivant(t3, tc, tmp_path):
+    np = pytest.importorskip("numpy")
+    pano = _pano(np)
+    f = 904.0 * L / tc.VUE_L
+    params = _params(tc, t3, [{"a": 0.0, "b": 24.0}])
+    assert len(params["boites"]) == 1 and params["boites"] == params["boites_fixes"] and params["secteur"] is None
+    # H3 : le pan de 0 à 24° avec des à-coups (±0,6°) ; le feu, rouge, à sa place dans chaque image
+    rng = np.random.default_rng(1)
+    vrais = np.linspace(0, 24, 25) + np.r_[0, rng.uniform(-0.6, 0.6, 23), 0]
+    images = []
+    for cap in vrais:
+        img = tc.vue(pano, cap, f, L, H)
+        img[tc.masque(params["boites"], cap, f, L, H, 0.0, 1.6) > 0.99] = (255, 0, 0)
+        images.append(img.clip(0, 255).astype(np.uint8))
+    _video(np, tmp_path / "groupe1.mp4", images)
+    sortie = tmp_path / "composite.mp4"
+    rapport = tc.composer(params, pano, pano, [tmp_path / "groupe1.mp4"], sortie, tmp_path / "ab.mp4",
+                          dire=lambda t: None)
+    caps = np.array(rapport[0]["caps"])
+    assert np.abs(caps - vrais).max() <= 0.35                      # le cap réel de chaque image, hors du feu
+    assert rapport[-1]["voulu_par_image"] == 1.0 and rapport[-1]["figees"] == 0
+    rendu = tc.lire(sortie).astype(np.float32)
+    assert len(rendu) == 25 and tc.lire(tmp_path / "ab.mp4").shape[2] == 2 * L
+    for k in (0, 12, 24):         # vitesse égale : l'image k est la vue exacte du cap k, le feu à sa place
+        m = tc.masque(params["boites"], float(k), f, L, H, 0.0, 1.6)
+        exacte = tc.vue(pano, float(k), f, L, H)
+        assert np.abs(rendu[k] - exacte)[m == 0].mean() < 4        # la pièce : la vue exacte (codec près)
+        coeur = m > 0.999
+        assert coeur.sum() > 50 and (rendu[k][coeur][:, 0] > 200).mean() > 0.8   # le vivant : H3 (rouge)
+
+
+@AVEC_FFMPEG
+@pytest.mark.parametrize("faite", [False, True])
+def test_une_coupe_annoncee_que_h3_n_a_pas_faite_reste_un_pan_continu(t3, tc, tmp_path, faite):
+    # v13c, 08/10 : coupe_h3 {vers 23.1, image 70}, H3 a filmé un pan continu ; remesuré depuis `vers`, le feu était
+    # recollé au mauvais cap (« la cheminée décroche »)
+    np = pytest.importorskip("numpy")
+    pano = _pano(np)
+    f = 904.0 * L / tc.VUE_L
+    n, j, saut = 40, 18, 16.0
+    vrais = np.linspace(0, 39, n) + (np.where(np.arange(n) > j, saut, 0.0) if faite else 0.0)
+    _video(np, tmp_path / "g.mp4", [tc.vue(pano, c, f, L, H).clip(0, 255).astype(np.uint8) for c in vrais])
+    coupe = {"vers": round(float(j + 1 + saut), 1), "image": j, "part": 0.45}
+    params = _params(tc, t3, [{"a": 0.0, "b": 20.0, "coupe_h3": coupe}, {"a": 20.0, "b": 39.0 + saut}],
+                     plan={"elements": []})
+    rapport = tc.composer(params, pano, pano, [tmp_path / "g.mp4"], tmp_path / "c.mp4", dire=lambda t: None)
+    g = rapport[0]
+    assert g["coupe_faite"] is faite and set(g["hypotheses"]) == {"coupe", "continu", "prevu"}
+    caps = np.array(g["caps"])
+    if faite:                     # le transitoire retiré, le cap remesuré après le saut
+        garde = np.r_[np.arange(j - t3.TRANSITOIRE), np.arange(j + t3.TRANSITOIRE + 1, n)]
+        assert len(caps) == len(garde) and np.abs(caps - vrais[garde]).max() <= 0.35
+    else:                         # rien de retiré, un seul plan à vitesse égale
+        assert len(caps) == n and np.abs(caps - vrais).max() <= 0.35
+        assert len(rapport[-1]["source"]) == n
+
+
+def test_le_script_du_decor_exact_porte_le_calcul_de_l_atelier_et_la_demande(t3, tc, tmp_path):
+    (tmp_path / "pano.png").write_bytes(b"\x89PNG peint")
+    (tmp_path / "pano_sans_personnage.png").write_bytes(b"\x89PNG vide")
+    etat = {"geometrie": {"fx_vue": 904.0}, "mesure": {"lacet": 13.0, "hauteur": 1.5},
+            "groupes": [{"clips": [{"a": 0, "b": 60}]}],
+            "plan": {"elements": [FEU, {"emprise": [1, 2, 1, 2], "hauteur": [0, 1], "description": "a sofa"}],
+                     "personnage": {"x": 1.0, "z": 2.0}},
+            "cartes": [{"nom": "leila", "personne": True, "a0": 20.0, "a1": 30.0}]}
+    script = t3.construire_composite(etat, tmp_path, [b"video1"], maison=True, delai_s=1800)
+    assert script.endswith("principal()\n") and "def composer(" in script and "__DEMANDE_B64__" not in script
+    d = json.loads(base64.b64decode(re.search(r'b64decode\("([A-Za-z0-9+/=]+)"\)', script).group(1)))
+    assert base64.b64decode(d["videos"][0]) == b"video1" and d["internet"] is False and d["delai_s"] == 1800
+    assert base64.b64decode(d["pano"]) == b"\x89PNG vide" and base64.b64decode(d["peint"]) == b"\x89PNG peint"
+    p = d["params"]
+    # le feu et le personnage collés depuis H3 ; le canapé, non ; le personnage par son masque, pas par sa boîte
+    assert len(p["boites"]) == 2 and len(p["boites_fixes"]) == 1 and p["secteur"] == [20.0, 30.0]
+    assert p["lacet"] == 13.0 and p["hauteur"] == 1.5 and p["transitoire"] == t3.TRANSITOIRE
+    assert t3.poids_composite(etat) == ["torchvision/hub/checkpoints/" + tc.MASKRCNN]
+    assert t3.poids_composite(dict(etat, cartes=[])) == []
+    assert tc.VUE_L == t3.VUE_L and tc.MARGE == t3.MARGE_ELEMENT
+    assert "posez" in tc.phrase_d_echec("MASKRCNN_ABSENT /poids/x") and tc.phrase_d_echec("autre") == ""
+
+
+def _composites(studio):
+    return [(c, x) for m, c, x in studio.appels if m == "POST" and c.endswith("/composite")]
+
+
+def test_un_tour_continu_passe_par_le_decor_exact_avant_la_finition(t3, tmp_path):
+    studio = FauxStudio()
+    etat, tour = _tour(t3, tmp_path, studio)
+    tour.derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert etat["faites"][-3:] == ["montage", "composite", "finition"]
+    chemins = [c for m, c, _x in studio.appels if m == "POST"]
+    assert chemins.index("/video-h3/montage") < chemins.index(_composites(studio)[0][0]) \
+        < chemins.index("/video-h3/finaliser")
+    assert _composites(studio)[0][0] == "/video-h3/fiches/%s/tour360/%s/composite" % ("a" * 12, etat["id"])
+    c = etat["composite"]
+    montage = next(j for j in reversed(etat["journal"]) if j["etape"] == "montage")["job"]
+    assert c["film_h3"] == montage and etat["film"] == c["job"] != montage
+    assert _finition(studio)[0][1]["job"] == c["job"]               # la 4K part du décor exact
+    etat["faites"].remove("composite")                            # une reprise ne le relance pas
+    tour.derouler()
+    assert len(_composites(studio)) == 1 and etat["film"] == c["job"] and etat["composite"]["film_h3"] == montage
+
+
+def test_un_tour_d_un_seul_groupe_a_aussi_son_decor_exact(t3, tmp_path):
+    studio = FauxStudio()
+    etat, tour = _tour(t3, tmp_path, studio)
+    etat.update(troncons=["b" * 32], groupes=[{"clips": [{"a": 0, "b": 60}]}])
+    tour.montage()
+    tour.composite()
+    assert etat["composite"]["film_h3"] == "b" * 32 and etat["film"] == etat["composite"]["job"]
+
+
+def test_une_coupe_franche_garde_le_montage_de_h3(t3, tmp_path):
+    studio = FauxStudio()
+    etat, tour = _tour(t3, tmp_path, studio)
+    etat.update(troncons=["b" * 32], film="b" * 32,
+                groupes=[{"clips": [{"a": 0, "b": 60, "coupe_h3": {"vers": 40, "image": 50}}]}])
+    tour.composite()
+    assert etat["film"] == "b" * 32 and not _composites(studio) and "composite" not in etat
+    assert etat["journal"][-1]["etape"] == "composite_saute"
+
+
+@pytest.mark.parametrize("panne", ["refus", "echec"])
+def test_un_decor_exact_en_echec_laisse_le_film_de_h3_et_le_tour_finit(t3, tmp_path, panne):
+    studio = FauxStudio()
+    etat, tour = _tour(t3, tmp_path, studio)
+    reel = studio.__call__
+
+    def composite_en_panne(methode, chemin, corps=None):
+        if chemin.endswith("/composite"):
+            if panne == "refus":
+                studio.appels.append((methode, chemin, corps))
+                return 409, {"detail": "Pas de carte ici."}
+            code, rendu = reel(methode, chemin, corps)
+            studio.jobs[rendu["id"]].update(status="failed", error="MASKRCNN_ABSENT")
+            return code, rendu
+        return reel(methode, chemin, corps)
+
+    tour.appel = composite_en_panne
+    tour.derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    c = etat["composite"]
+    assert ("409" if panne == "refus" else "MASKRCNN_ABSENT") in c["sans"] and etat["film"] == c["film_h3"]
+    assert _finition(studio)[0][1]["job"] == c["film_h3"]
+    assert any(j["etape"] == "composite_sans" for j in etat["journal"])
+    etat["faites"].remove("composite")          # reprise : l'échec n'est pas relancé
+    tour.derouler()
+    assert len(_composites(studio)) == 1 and etat["film"] == c["film_h3"]

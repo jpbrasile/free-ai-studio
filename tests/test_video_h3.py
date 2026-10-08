@@ -7917,3 +7917,117 @@ def test_la_page_propose_le_gros_plan_sous_un_clip_et_sous_un_tour(h3):
     assert "function grosPlanBloc(jid, lecteur, defaut)" in html and 'id="gros_plan_clip"' in html
     assert 'fetch("/video-h3/gros-plan"' in html and "Seconde du lecteur" in html
     assert "grosPlanBloc(t.film_id, v, t.personnage || {})" in html   # sous le film d'un tour
+
+
+def test_un_script_du_tour_chez_modal_rend_ses_fichiers_sous_leur_nom(h3, monkeypatch):
+    # v8, 08/10 : le ramassage Modal range « 0000-vue.png », le tour lisait « vue.png » -> KeyError, tour arrêté
+    monkeypatch.setattr(h3, "modal_configured", lambda: True)
+
+    def modal(j, code, gpu, internet, **kw):
+        sortie = h3.JOBS / j / "modal-output"
+        sortie.mkdir(parents=True, exist_ok=True)
+        (sortie / "0000-vue.png").write_bytes(b"vue")
+        (sortie / "0001-cartes__banc.png").write_bytes(b"banc")
+        return {"exit_code": 0, "stderr": "", "artifacts": [{"name": "0000-vue.png"}, {"name": "0001-cartes__banc.png"}]}
+    monkeypatch.setattr(h3, "modal_execute", modal)
+    rendus = h3._tour360_modal("tour360-essai", "print(1)", "La vue", "L4", 300, 8192, 2.0)
+    assert rendus == {"vue.png": b"vue", "cartes/banc.png": b"banc"}
+
+
+def _png_essai(tableau) -> bytes:
+    import io
+
+    from PIL import Image
+    b = io.BytesIO()
+    Image.fromarray(tableau).save(b, "PNG")
+    return b.getvalue()
+
+
+def test_le_personnage_se_colle_dans_le_studio_sans_carte(h3, monkeypatch, tmp_path):
+    # 08/10 : « coller » (NumPy seul) a pris 18 min chez Modal ; « vue » et « coller » tournent dans le Studio,
+    # chez Modal comme ici : ni modal_execute ni la file de la carte
+    import io
+
+    import numpy as np
+    from PIL import Image
+    monkeypatch.setattr(h3, "JOBS", tmp_path / "jobs")
+
+    def interdit(*a, **k):
+        raise AssertionError("aucune carte pour vue/coller")
+    monkeypatch.setattr(h3, "modal_execute", interdit)
+    monkeypatch.setattr(h3, "_tour360_modal", interdit)
+    monkeypatch.setattr(h3, "_tour360_ici", interdit)
+    pano = np.random.default_rng(0).integers(0, 255, (256, 512, 3), dtype=np.uint8)
+    vues = []
+
+    async def image(demande):
+        vue = np.asarray(Image.open(io.BytesIO(base64.b64decode(demande["image_reference"][0].split(",", 1)[1]))))
+        vues.append(vue)
+        peinte = vue.copy()
+        peinte[300:700, 600:760] = (0, 255, 0)      # le personnage ajouté au milieu de la vue
+        return "data:image/png;base64," + base64.b64encode(_png_essai(peinte)).decode()
+    monkeypatch.setattr(h3, "_image_du_studio", image)
+    for ou in ("modal", "maison"):
+        grand, info = h3._tour360_peindre(ou)(_png_essai(pano), 30.0, 700.0, "Leila assise", [])
+        assert vues[-1].shape == (h3.tour360.VUE_H, h3.tour360.VUE_L, 3)
+        assert np.asarray(Image.open(io.BytesIO(grand))).shape == pano.shape
+        assert abs(info["cap"] - 30.0) < 3 and info["demi"] > 0 and info["avant"] and info["apres"]
+    assert not list((tmp_path / "jobs").iterdir())     # le script portait le panorama : rien n'est gardé
+
+
+def test_un_script_du_tour_dans_le_studio_qui_echoue_arrete_le_tour_avec_son_erreur(h3, monkeypatch, tmp_path):
+    monkeypatch.setattr(h3, "JOBS", tmp_path / "jobs")
+    script = "import os, sys\nfrom pathlib import Path\n" \
+             "Path(os.environ['FREE_AI_OUTPUT_DIR'], 'a.txt').write_text('ok')\n"
+    assert h3._tour360_local("tour360-essai", script, "La vue") == {"a.txt": b"ok"}
+    with pytest.raises(h3.tour360.Arret, match="La vue a échoué : .*panorama illisible ici"):
+        h3._tour360_local("tour360-essai", "import sys\nprint('panorama illisible ici', file=sys.stderr)\n"
+                                           "sys.exit(4)\n", "La vue")
+    with pytest.raises(h3.tour360.Arret, match="n'a rien ajouté"):
+        h3._tour360_local("tour360-essai", "import sys\nprint('RIEN_AJOUTE vide', file=sys.stderr)\n"
+                                           "sys.exit(10)\n", "Le personnage dans le panorama")
+    with pytest.raises(h3.tour360.Arret, match="pas fini après 1 s"):
+        h3._tour360_local("tour360-essai", "import time\ntime.sleep(5)\n", "La vue", duree_s=1)
+
+
+def test_les_routes_d_etape_du_tour(h3, monkeypatch):
+    # 08/10, mode « controle » du tour 360° (PLAN_DEUX_MODES M2) : voir une étape, la valider, changer de mode
+    v, t3 = h3.video_h3, h3.tour360
+    fiche = v.fiche_creer("Salon", "un salon", "decor")
+    etat = t3.nouvel_etat(fiche, "modal", mode="controle")
+    etat.update(statut=t3.ETAPE_A_VALIDER, etape_a_valider="consigne", faites=["consigne"])
+    dossier = h3._tour360_dossier(fiche["id"], etat["id"])
+    dossier.mkdir(parents=True)
+    (dossier / "tour.json").write_text(json.dumps(etat), encoding="utf-8")
+    lances = []
+    monkeypatch.setattr(h3, "_garde_licence_h3", lambda: None)
+    monkeypatch.setattr(h3, "_tour360_lancer", lambda e: lances.append(e) or e)
+    c = TestClient(h3.app, base_url="http://127.0.0.1:8020")
+    cle = {"Authorization": "Bearer cle-sandbox-de-test"}
+    base = "/video-h3/fiches/%s/tour360/%s" % (fiche["id"], etat["id"])
+    r = c.get(base + "/etape/consigne", headers=cle)
+    assert r.status_code == 200 and r.json()["a_valider"] and r.json()["faite"] and r.json()["mode"] == "controle"
+    assert c.get(base + "/etape/inconnue", headers=cle).status_code == 404
+    assert c.get(base + "/etape/consigne").status_code in (401, 403)
+    r = c.post(base + "/etape/cartes/valider", headers=cle)
+    assert r.status_code == 409 and "n'attend pas" in r.json()["detail"]
+    assert not lances
+    r = c.post(base + "/etape/consigne/valider", headers=cle)
+    assert r.status_code == 200 and lances[-1]["validees"] == ["consigne"] and lances[-1]["statut"] == "en cours"
+    assert c.post(base + "/mode", headers=cle, json={"mode": "manuel"}).status_code == 400
+    r = c.post(base + "/mode", headers=cle, json={"mode": "auto"})
+    assert r.status_code == 200 and r.json()["mode"] == "auto"
+    assert lances[-1]["mode"] == "auto" and lances[-1]["statut"] == "en cours"   # il attendait : il repart
+
+
+def test_le_groupe_lie_recoit_le_latent_garde_par_le_groupe_precedent(h3, tmp_path):
+    # 08/10 : le groupe k prolonge le latent du travail du groupe k-1 (artefact), jamais un autre
+    jid = "d" * 32
+    h3.write_job(jid, {"id": jid, "status": "succeeded", "artifacts": []})
+    f = tmp_path / h3.tour360_chaine.LATENT_FICHIER
+    f.write_bytes(b"latent du groupe 1")
+    h3.write_job(jid, dict(h3.read_job(jid), artifacts=[h3.add_artifact(jid, f, "maison")]))
+    etat = {"troncons": [jid, None]}
+    assert h3._tour360_latent(etat, 1) == b"latent du groupe 1"
+    assert h3._tour360_latent(etat, 0) is None and h3._tour360_latent(etat, 2) is None
+    assert h3._tour360_latent({"troncons": [None]}, 1) is None

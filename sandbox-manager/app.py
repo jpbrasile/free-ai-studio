@@ -660,6 +660,28 @@ def maison_execute(jid: str, code: str, secondes: int | None = None, url: str | 
     return data
 
 
+# Cartes essayees l'une apres l'autre quand Modal n'en attribue pas (meme memoire ou plus).
+CARTES_DE_REPLI = {"L4": ("A10G", "L40S"), "A10G": ("L4", "L40S"), "L40S": ("A100-80GB", "H100"),
+                   "A100-40GB": ("A100-80GB", "H100"), "A100-80GB": ("H100",), "H100": ("A100-80GB",)}
+ATTENTE_CARTE_S = int(os.getenv("MODAL_ATTENTE_CARTE_SECONDS", "240"))
+
+
+def carte_attribuee(sb, delai_s: float) -> bool:
+    """Vrai quand la sandbox a demarre (une commande y repond) avant `delai_s` secondes. Une commande envoyee a une
+    sandbox en attente de carte attend avec elle : on la lance dans un fil et on ne l'attend qu'un temps."""
+    import threading
+    fait = threading.Event()
+
+    def sonde():
+        try:
+            sb.exec("true", timeout=30).wait()
+            fait.set()
+        except Exception:
+            log.exception("Modal : sonde de demarrage")
+    threading.Thread(target=sonde, daemon=True).start()
+    return fait.wait(delai_s)
+
+
 def modal_execute(
     jid: str,
     code: str,
@@ -784,20 +806,48 @@ def modal_execute(
         # A partir d'ici une machine est louee : le compteur encaissera le
         # temps passe, meme si la suite echoue.
         loue_depuis = time.time()
-        sb = modal.Sandbox.create(
-            "sleep",
-            str(sandbox_lifetime),
-            app=modal_app,
-            image=image,
-            timeout=sandbox_lifetime,
-            idle_timeout=idle_timeout,
-            cpu=cpu,
-            memory=memory,
-            gpu=gpu_name,
-            block_network=not internet,
-            volumes=volumes,
-            tags={"free-ai-studio-job": jid},
-        )
+        # Une sandbox sans carte libre reste en attente sans fin, et son delai ne court
+        # qu'une fois demarree (08/10 : sandbox L40S de Qwen en attente plus de 20 min,
+        # aucun conteneur, la premiere du meme tour servie en 79 s). Modal ne prend pas
+        # de liste de cartes pour une sandbox : on attend la carte un temps borne, puis
+        # on passe a la suivante de CARTES_DE_REPLI, puis on renonce.
+        cartes = [gpu_name] + list(CARTES_DE_REPLI.get(gpu_name or "", ())) if gpu_name else [None]
+        for rang, carte in enumerate(cartes):
+            if rang:
+                budget_modal.liberer(jid)
+                try:
+                    budget_modal.reserver(jid, usage or "video", carte, sandbox_lifetime, memory, coeurs=cpu,
+                                          quoi="Ce travail sur Modal")
+                except budget_modal.BudgetDepasse as exc:
+                    raise BackendUnavailable(str(exc)) from exc
+                gpu_name = carte
+                log.warning("Modal : pas de carte %s en %d s pour %s, essai sur %s",
+                            cartes[rang - 1], ATTENTE_CARTE_S, jid, carte)
+            sb = modal.Sandbox.create(
+                "sleep",
+                str(sandbox_lifetime),
+                app=modal_app,
+                image=image,
+                timeout=sandbox_lifetime,
+                idle_timeout=idle_timeout,
+                cpu=cpu,
+                memory=memory,
+                gpu=carte,
+                block_network=not internet,
+                volumes=volumes,
+                tags={"free-ai-studio-job": jid},
+            )
+            if carte is None or carte_attribuee(sb, ATTENTE_CARTE_S):
+                break
+            try:
+                sb.terminate(wait=False)
+            except Exception:
+                pass
+            sb = None
+        if sb is None:
+            loue_depuis = None          # aucune machine n'a demarre : la reserve est rendue
+            raise BackendUnavailable("Modal n'a attribué aucune carte (%s) en %d s chacune."
+                                     % (", ".join(cartes), ATTENTE_CARTE_S))
         sb.filesystem.make_directory("/tmp/free_ai_output")
         sb.filesystem.write_text(code, "/tmp/free_ai_job.py")
         proc = sb.exec(
@@ -7936,7 +7986,9 @@ def _tour360_modal(jid: str, code: str, quoi: str, gpu: str, duree_s: int, memoi
     for a in res.get("artifacts") or []:
         chemin = JOBS / jid / "modal-output" / str(a.get("name", ""))
         if not a.get("skipped") and chemin.is_file():
-            fichiers[chemin.name] = chemin.read_bytes()
+            # le ramassage Modal range « 0000-vue.png » (rang, puis « / » devenu « __ ») : le tour lit « vue.png »
+            # (v8, 08/10 : KeyError 'vue.png', le tour chez Modal n'avait jamais pu lire sa vue)
+            fichiers[re.sub(r"^\d{4}-", "", chemin.name).replace("__", "/")] = chemin.read_bytes()
     return fichiers
 
 
@@ -7982,21 +8034,46 @@ def _tour360_ici(jid: str, script: str, quoi: str, titre: str) -> dict:
     return {p.name: p.read_bytes() for p in sortie.iterdir() if p.is_file() and not p.is_symlink()}
 
 
+def _tour360_local(jid: str, script: str, quoi: str, duree_s: int = None) -> dict:
+    """Un script du tour sans carte (NumPy et Pillow seuls) dans un processus du Studio : {nom: octets} rendus.
+    08/10 : « coller » a pris 18 min chez Modal sur 4 cœurs pour un panorama de 13 Mo ; ici, quelques secondes."""
+    import sys   # ici et non en tête : PLAN.md renvoie à des numéros de ligne de ce fichier
+    duree_s = duree_s or tour360.DUREE_MESURE_S
+    dossier = JOBS / jid
+    sortie = dossier / "output"
+    sortie.mkdir(parents=True, exist_ok=True)
+    fichier = dossier / "script.py"
+    fichier.write_text(script, encoding="utf-8")
+    try:
+        try:
+            res = subprocess.run([sys.executable, str(fichier)], cwd=str(dossier), capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", timeout=duree_s,
+                                 env=dict(os.environ, FREE_AI_OUTPUT_DIR=str(sortie), PYTHONIOENCODING="utf-8"))
+        except subprocess.TimeoutExpired as exc:
+            raise tour360.Arret("%s n'était pas fini après %d s." % (quoi, duree_s)) from exc
+        if res.returncode != 0:
+            raise tour360.Arret(tour360.phrase_d_echec(res.stderr) or
+                                "%s a échoué : %s" % (quoi, (res.stderr or "")[-300:]))
+        return {p.relative_to(sortie).as_posix(): p.read_bytes() for p in sorted(sortie.rglob("*"))
+                if p.is_file() and not p.is_symlink()}
+    finally:
+        shutil.rmtree(dossier, ignore_errors=True)   # le script porte le panorama en base64 : rien n'est gardé
+
+
 def _tour360_peindre(ou: str):
     """`peindre` du tour (07/10) : la vue du panorama au cap du personnage (script « vue »), le personnage ajouté
     par l'image du Studio, puis seul ce qui a changé recollé dans le panorama (script « coller »)."""
     def calcul(script: str, quoi: str) -> dict:
-        jid = "tour360-personnage-" + uuid.uuid4().hex[:12]
-        if ou != "maison":
-            return _tour360_modal(jid, script, quoi, tour360.GPU_MESURE, tour360.DUREE_MESURE_S,
-                                  tour360.MEMOIRE_MESURE_MB, tour360.COEURS_MESURE)
-        return _tour360_ici(jid, script, quoi, "Tour 360° : personnage dans le panorama")
+        # « vue » et « coller » : NumPy seul, sans poids ; ni carte louée ni file de la carte, quel que soit `ou` (08/10)
+        return _tour360_local("tour360-personnage-" + uuid.uuid4().hex[:12], script, quoi)
 
     def qwen(vue: bytes, images: list, texte: str, boite, graine: int) -> bytes:
         """Le personnage peint par Qwen-Image 2.1 sous le masque `boite` de la vue (tour360.boite_personne)."""
         jid = "tour360-personnage-qwen-" + uuid.uuid4().hex[:12]
         masque = retouche_qwen.masque_rectangle(tour360.VUE_L, tour360.VUE_H, boite)
-        code = retouche_qwen.construire_script(vue, images, texte, graine, masque=masque, maison=ou == "maison")
+        # recadré autour du masque puis recollé : à 10 m le personnage fait 200 px de haut, peint sans tête (08/10)
+        code = retouche_qwen.construire_script(vue, images, texte, graine, masque=masque, maison=ou == "maison",
+                                               recadre=retouche_qwen.recadrage(boite, tour360.VUE_L, tour360.VUE_H))
         if ou == "maison":
             sortie = _tour360_ici(jid, code, "Le personnage peint par Qwen", "Tour 360° : personnage peint (Qwen)")
         else:
@@ -8008,7 +8085,9 @@ def _tour360_peindre(ou: str):
 
     def peindre(pano: bytes, cap: float, fx: float, texte: str, images: list, boite=None, graine: int = 11) -> tuple:
         vue = calcul(tour360.construire_incrustation("vue", pano, cap, fx), "La vue du personnage")["vue.png"]
+        zone = None
         if boite is not None:
+            zone = retouche_qwen.masque_rectangle(tour360.VUE_L, tour360.VUE_H, boite)
             try:
                 peinte = qwen(vue, images, texte, boite, graine)
             except tour360.Arret as exc:
@@ -8021,10 +8100,47 @@ def _tour360_peindre(ou: str):
             except HTTPException as exc:
                 raise ValueError(str(exc.detail)) from exc
             peinte = base64.b64decode(image.split(",", 1)[1])
-        sortie = calcul(tour360.construire_incrustation("coller", pano, cap, fx, peinte),
+        # la zone peinte par Qwen revient entière ; l'image du Studio, sans masque, est devinée par l'écart
+        sortie = calcul(tour360.construire_incrustation("coller", pano, cap, fx, peinte, zone),
                         "Le personnage dans le panorama")
         # la vue avant et après, pour que le tour fasse juger ce qui a changé (tour360.verdict_peinture)
         return sortie["pano.png"], dict(json.loads(sortie["ajout.json"]), avant=vue, apres=peinte)
+
+    def gros_plan(pano: bytes, cap: float, fx: float, boite, texte: str, images: list, graine: int,
+                  mode: str = "retouche") -> bytes:
+        """Le gros plan d'une coupe (tour360.Tour._gros_plan) : la vue de ce cap recadrée sur le haut du corps de la
+        personne (boîte `boite`), la pièce floutée, puis la personne repeinte de près par Qwen avec ses photos sous
+        un masque à sa largeur, à la taille des vues du tour. Sans masque, Qwen ajoutait la personne des photos à
+        côté de celle, floue, de la vue : deux fois elle, aux deux essais de v15 (08/10)."""
+        import io               # ici et non en tête : PLAN.md renvoie à des numéros de ligne de ce fichier
+        from PIL import Image, ImageFilter
+        vue = calcul(tour360.construire_incrustation("vue", pano, cap, fx), "La vue du gros plan")["vue.png"]
+        cadre, masque = tour360.cadre_gros_plan(boite)
+        tampon = io.BytesIO()
+        Image.open(io.BytesIO(vue)).convert("RGB").crop(cadre).resize(
+            (tour360.VUE_L, tour360.VUE_H), Image.LANCZOS).filter(ImageFilter.GaussianBlur(tour360.FLOU_GROS_PLAN)).save(
+            tampon, "PNG")
+        jid = "tour360-gros-plan-qwen-" + uuid.uuid4().hex[:12]
+        code = retouche_qwen.construire_script(
+            tampon.getvalue(), images, texte, graine, maison=ou == "maison",
+            # "references" : sans masque, la pièce vide (tour360.texte_gros_plan_refs)
+            masque=None if mode == "references" else retouche_qwen.masque_rectangle(
+                tour360.VUE_L, tour360.VUE_H, masque))
+        try:
+            if ou == "maison":
+                sortie = _tour360_ici(jid, code, "Le gros plan par Qwen", "Tour 360° : gros plan (Qwen)")
+            else:
+                sortie = _tour360_modal(jid, code, "Le gros plan par Qwen", retouche_qwen.GPU,
+                                        retouche_qwen.DUREE_MAX_S, retouche_qwen.MEMOIRE_MB, retouche_qwen.COEURS)
+        except tour360.Arret as exc:
+            raise ValueError(str(exc)) from exc
+        if "retouche.png" not in sortie:
+            raise ValueError("Qwen n'a rendu aucun gros plan.")
+        tampon = io.BytesIO()
+        Image.open(io.BytesIO(sortie["retouche.png"])).convert("RGB").resize(
+            (tour360.VUE_L, tour360.VUE_H), Image.LANCZOS).save(tampon, "PNG")
+        return tampon.getvalue()
+    peindre.gros_plan = gros_plan
     return peindre
 
 
@@ -8074,9 +8190,11 @@ def _tour360_personne(fid: str, tenue) -> dict:
 
 def _tour360_lancer(etat: dict) -> dict:
     ou = etat.get("ou") or "modal"
+    peintre = _tour360_peindre(ou)
     tour = tour360.Tour(etat, _tour360_dossier(etat["fiche"], etat["id"]), _film_auto_appel, _tour360_chat,
                         _tour360_panorama, mesure=lambda photo: _tour360_mesure(photo, ou),
-                        relecteur=_tour360_relecteur, personne=_tour360_personne, peindre=_tour360_peindre(ou))
+                        relecteur=_tour360_relecteur, personne=_tour360_personne, peindre=peintre,
+                        gros_plan=peintre.gros_plan)
     tour.ecrire()
     fil = threading.Thread(target=tour.derouler, daemon=True)
     _TOURS_360_FILS[etat["id"]] = fil
@@ -8104,7 +8222,8 @@ async def video_h3_tour360(fid: str, request: Request, authorization: Optional[s
         photo = video_h3.fiche_lieu_image(fid)
         etat = tour360.nouvel_etat(fiche, ou, corps.get("graine"), corps.get("pas"), corps.get("finition"),
                                      corps.get("camera"), personnage=corps.get("personnage"),
-                                     ref_image_size=corps.get("ref_image_size"))
+                                     ref_image_size=corps.get("ref_image_size"), apercu=corps.get("apercu") is True,
+                                     mode=corps.get("mode"))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     dossier = _tour360_dossier(fid, etat["id"])
@@ -8223,6 +8342,63 @@ def video_h3_tour360_plan_valider(fid: str, tid: str, authorization: Optional[st
     return _tour360_lancer(etat)
 
 
+def _tour360_etape_connue(nom: str):
+    if nom not in tour360.Tour.ETAPES:
+        raise HTTPException(404, "Étape inconnue : " + " / ".join(tour360.Tour.ETAPES) + ".")
+
+
+@app.get("/video-h3/fiches/{fid}/tour360/{tid}/etape/{nom}")
+def video_h3_tour360_etape(fid: str, tid: str, nom: str, authorization: Optional[str] = Header(default=None)):
+    """Mode « controle » (PLAN_DEUX_MODES) : où en est l'étape `nom` et ce qu'elle montre (`vues_etapes`)."""
+    _h3_ou_404()
+    auth(authorization)
+    _tour360_etape_connue(nom)
+    etat = _tour360_lire(fid, tid)
+    return {"nom": nom, "faite": nom in (etat.get("faites") or []), "validee": nom in (etat.get("validees") or []),
+            "a_valider": etat.get("statut") == tour360.ETAPE_A_VALIDER and etat.get("etape_a_valider") == nom,
+            "mode": etat.get("mode") or "auto", "vue": (etat.get("vues_etapes") or {}).get(nom)}
+
+
+@app.post("/video-h3/fiches/{fid}/tour360/{tid}/etape/{nom}/valider")
+def video_h3_tour360_etape_valider(fid: str, tid: str, nom: str,
+                                   authorization: Optional[str] = Header(default=None)):
+    """Le propriétaire garde l'étape qu'il a vue : le tour passe à la suivante."""
+    _h3_ou_404()
+    auth(authorization)
+    _garde_licence_h3()
+    _tour360_etape_connue(nom)
+    _tour360_libre(tid)
+    try:
+        etat = tour360.valider_etape(_tour360_lire(fid, tid), nom)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return _tour360_lancer(etat)
+
+
+@app.post("/video-h3/fiches/{fid}/tour360/{tid}/mode")
+async def video_h3_tour360_mode(fid: str, tid: str, request: Request,
+                                authorization: Optional[str] = Header(default=None)):
+    """{mode: auto | controle} : passer en automatique reprend un tour qui attendait une étape."""
+    _h3_ou_404()
+    auth(authorization)
+    _garde_licence_h3()
+    _tour360_libre(tid)
+    try:
+        corps = await request.json()
+    except ValueError:
+        corps = {}
+    etat = _tour360_lire(fid, tid)
+    attendait = etat.get("statut") == tour360.ETAPE_A_VALIDER
+    try:
+        etat = tour360.changer_mode(etat, (corps if isinstance(corps, dict) else {}).get("mode"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if attendait:
+        return _tour360_lancer(etat)
+    tour360.Tour(etat, _tour360_dossier(fid, tid), _film_auto_appel, _tour360_chat, _tour360_panorama).ecrire()
+    return _tour360_public(etat)
+
+
 @app.get("/video-h3/fiches/{fid}/tour360/{tid}/plan/{vue}.svg")
 def video_h3_tour360_plan_vue(fid: str, tid: str, vue: str, authorization: Optional[str] = Header(default=None)):
     """La vue de dessus du plan (« dessus »), ou ses arêtes vues par la caméra de la photo (« camera »), à poser
@@ -8237,6 +8413,24 @@ def video_h3_tour360_plan_vue(fid: str, tid: str, vue: str, authorization: Optio
     dessin = (tour360.plan_piece.svg_dessus if vue == "dessus" else tour360.plan_piece.svg_camera)(
         etat["plan"], etat["mesure"])
     return Response(dessin, media_type="image/svg+xml")
+
+
+def _tour360_latent(etat: dict, k: int) -> Optional[bytes]:
+    """Le latent gardé par le travail du groupe k-1 (artefact tour360_chaine.LATENT_FICHIER) ; None sans lui."""
+    rendus = etat.get("troncons") or []
+    if not 0 < k <= len(rendus) or not rendus[k - 1]:
+        return None
+    try:
+        arts = read_job(rendus[k - 1]).get("artifacts", [])
+    except Exception:
+        return None
+    for art in arts:
+        if str(art.get("name", "")).endswith(tour360_chaine.LATENT_FICHIER) and art.get("id") \
+                and not art.get("skipped"):
+            chemin = ART / art["path"]
+            if chemin.is_file() and not chemin.is_symlink():
+                return chemin.read_bytes()
+    return None
 
 
 @app.post("/video-h3/fiches/{fid}/tour360/{tid}/groupe/{k}")
@@ -8255,7 +8449,7 @@ def video_h3_tour360_groupe(fid: str, tid: str, k: int, authorization: Optional[
     except tour360.Arret as exc:
         raise HTTPException(409, "Groupe du tour impossible : %s" % exc) from exc
     try:
-        demande = tour360.demande_du_groupe(etat, _tour360_dossier(fid, tid), k, delai)
+        demande = tour360.demande_du_groupe(etat, _tour360_dossier(fid, tid), k, delai, _tour360_latent(etat, k))
     except (ValueError, OSError, KeyError) as exc:
         raise HTTPException(400, "Groupe du tour impossible : %s" % exc) from exc
     if ou == "modal":
@@ -8288,6 +8482,107 @@ def video_h3_tour360_groupe(fid: str, tid: str, k: int, authorization: Optional[
     threading.Thread(target=run_video_h3, args=(jid, tour360_chaine.construire_script(demande), None, 0, ou),
                      kwargs={"groupe": True}, daemon=True).start()
     return read_job(jid)
+
+
+@app.post("/video-h3/fiches/{fid}/tour360/{tid}/composite")
+def video_h3_tour360_composite(fid: str, tid: str, authorization: Optional[str] = Header(default=None)):
+    """M15 (08/10) : le décor exact d'un tour continu (tour360_composite), depuis les vidéos de ses groupes et ses
+    panoramas. Mask R-CNN veut torch, absent du Studio : ici, la carte de cet ordinateur par sa file (tour « ici ») ;
+    chez Modal sinon, une L4. Un nouveau film ; ceux de H3 restent tels quels."""
+    _h3_ou_404()
+    auth(authorization)
+    etat = _tour360_lire(fid, tid)
+    ou = etat.get("ou") or "modal"
+    groupes = etat.get("groupes") or []
+    if any(c.get("coupe_h3") for g in groupes for c in g["clips"]):
+        raise HTTPException(409, "Le décor exact ne se fait que sur un tour continu : ce tour a une coupe franche.")
+    videos = [_video_h3_octets(j) if j else None for j in etat.get("troncons") or []]
+    if not groupes or len(videos) != len(groupes) or not all(videos):
+        raise HTTPException(409, "Le décor exact attend la vidéo de chaque groupe du tour.")
+    if ou == "maison":
+        ici = h3_ici({"fichiers": tour360.poids_composite(etat)})
+        if not ici["possible"]:
+            raise HTTPException(409, ici["motif"].replace("de H3", "du détecteur de personnes (Mask R-CNN)")
+                                + " Rien n'est parti.")
+        delai = video_h3.MAISON_DUREE_MAX_S
+    else:
+        _modal_ou_refus()
+        try:
+            budget_modal.verifier("video", tour360.GPU_COMPOSITE, tour360.DUREE_COMPOSITE_S,
+                                  tour360.MEMOIRE_COMPOSITE_MB, quoi="Le décor exact du tour 360°",
+                                  coeurs=tour360.COEURS_COMPOSITE)
+        except budget_modal.BudgetDepasse as exc:
+            raise HTTPException(429, str(exc)) from exc
+        delai = tour360.DUREE_COMPOSITE_S
+    try:
+        code = tour360.construire_composite(etat, _tour360_dossier(fid, tid), [v.read_bytes() for v in videos],
+                                            maison=ou == "maison", delai_s=delai)
+    except (OSError, KeyError, ValueError) as exc:
+        raise HTTPException(400, "Décor exact impossible : %s" % exc) from exc
+    avant = (read_job(etat["film"]).get("video") or {}) if etat.get("film") else {}
+    jid = uuid.uuid4().hex
+    # « MiniMax H3 » en tête : le film entre dans la finition comme un clip du Studio (4K, 60 i/s, AV1)
+    resume = {"moteur": "MiniMax H3 (décor exact)", "mode": "composite", "mode_titre": "Tour 360° : décor exact",
+              "invite": "Tour 360° : %s, décor exact" % etat.get("nom", ""), "secondes": avant.get("secondes"),
+              "tour360": {"tour": tid, "composite": True, "groupes": list(etat["troncons"])}}
+    fiche = {"id": jid, "provider": ou, "title": "Free AI Studio décor exact", "gpu": True,
+             "internet": ou == "modal", "status": "queued", "created_at": time.time(), "artifacts": [],
+             "video": resume, "titre": resume["invite"][:60]}
+    if ou == "maison":
+        resume.update(carte="ici", cout_max_usd=0.0, prix_estime_usd=0.0)
+        fiche.update(machine="comfy", attente_carte=True, provider_effective="maison",
+                     attente_motif="En file pour la carte de cet ordinateur.")
+    write_job(jid, fiche)
+    threading.Thread(target=run_tour360_composite, args=(jid, code, ou), daemon=True).start()
+    return read_job(jid)
+
+
+def run_tour360_composite(jid: str, code: str, ou: str):
+    """Comme run_fluidifier (ici) ou run_video_h3 (chez Modal, encaissé même en échec) ; la phrase d'échec vient de
+    tour360_composite."""
+    if ou == "maison":
+        if not attendre_la_carte(jid):
+            return
+        try:
+            job = read_job(jid)
+            job.update({"status": "running", "started_at": time.time(), "provider_effective": "maison",
+                        "attente_carte": False, "file_position": None})
+            write_job(jid, job)
+            try:
+                finish_execution(jid, "maison", maison_execute(jid, code, secondes=video_h3.MAISON_DUREE_MAX_S,
+                                                               url=WORKER_COMFY_URL))
+            except BackendUnavailable as exc:
+                terminer_en_echec(jid, str(exc)[:1000])
+        finally:
+            file_carte.rendre(jid)
+    else:
+        debut = time.time()
+        job = read_job(jid)
+        job.update({"status": "running", "started_at": debut, "provider_effective": "modal"})
+        write_job(jid, job)
+        try:
+            # l'image de la mesure du tour (tour360.commandes, PAQUETS) : déjà construite chez Modal, torch compris
+            finish_execution(jid, "modal", modal_execute(
+                jid, code, True, True, gpu_type=tour360.GPU_COMPOSITE, timeout_s=tour360.DUREE_COMPOSITE_S,
+                memory_mb=tour360.MEMOIRE_COMPOSITE_MB, coeurs=tour360.COEURS_COMPOSITE, paquets=tour360.PAQUETS,
+                apt=video_h3.APT, commandes=tour360.commandes(), volume=video_h3.VOLUME,
+                point_de_montage=video_h3.POINT_DE_MONTAGE, usage=None))
+        except BackendUnavailable as exc:
+            terminer_en_echec(jid, str(exc)[:1000])
+        finally:
+            etat = budget_modal.consommer("video", tour360.GPU_COMPOSITE, time.time() - debut,
+                                          tour360.MEMOIRE_COMPOSITE_MB, coeurs=tour360.COEURS_COMPOSITE, cle=jid)
+            job = read_job(jid)
+            job["budget"] = etat
+            write_job(jid, job)
+    job = read_job(jid)
+    if job.get("status") == "succeeded" and not _video_h3_octets(jid):
+        terminer_en_echec(jid, "Le décor exact n'a rendu aucun film.")
+    elif job.get("status") == "failed" and not job.get("error"):
+        phrase = tour360.tc.phrase_d_echec(job.get("stderr", ""))
+        if phrase:
+            job["error"] = phrase
+            write_job(jid, job)
 
 
 DEFAUTS_PAR_PLAN = 3

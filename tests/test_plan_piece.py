@@ -66,6 +66,12 @@ def test_les_aretes_disent_ce_qu_est_chaque_chose(pp):
     grande = dict(pp.parties(_el("ch", "cheminee", [2.0, 3.0, 0.0, 3.0], [0.0, 4.5]), piece))
     assert grande["jambage_g"][5] == pytest.approx(1.6) and grande["hotte"][5] == 4.5
     assert "tablette" in dict(pp.parties(_el("ch", "cheminee", [2.0, 3.0, 0.0, 1.6], [0.0, 1.2]), piece))
+    # âtre en trou sombre entre les jambages (la cheminée du dos peinte en armoire, 07/10)
+    ch =_el("ch", "cheminee", [2.0, 3.0, 0.0, 3.0], [0.0, 4.5])
+    assert pp.trou(ch, piece) == pytest.approx({"mur": "x+", "a0": 0.25, "a1": 2.75, "bas": 0.0, "haut": 1.6})
+    assert pp.trou(_el("ch", "cheminee", [1.0, 2.0, 0.0, 3.0], [0.0, 4.5]), piece) is None      # loin du mur
+    sc = pp.scene_du_plan({"piece": piece, "plafond": 6.0, "elements": [baie, ch]}, _geo())
+    assert sc["ateres"] == [1] and len(sc["trous"]) == 2
 
 
 def test_le_plan_lu_est_corrige_plutot_que_refuse(pp):
@@ -280,6 +286,8 @@ def test_le_tour_propose_le_plan_attend_valider_puis_le_suit(t3, pp, tmp_path):
                  "largeur": 1.2, "profondeur": 0.35, "hauteur": 2.0}]})
         if consigne.startswith("You check the floor plan"):
             return '{"ok": true, "problemes": [], "plan": null}'
+        if consigne.startswith("Each image below is cut"):                 # chaque carte montre son élément
+            return json.dumps([{"present": True, "vu": "it"}] * len(images))
         assert "The owner asks: « ajoute une lampe »" in consigne
         plan = json.loads(consigne.split("\n")[1])
         plan["elements"].append(_el("lampe", "lampe", [2.4, 2.9, 4.4, 4.9], [0, 1.6], "a brass floor lamp"))
@@ -322,6 +330,7 @@ def test_le_tour_propose_le_plan_attend_valider_puis_le_suit(t3, pp, tmp_path):
     assert sum("FLOOR PLAN" in c for c in vus["chat"]) == 1
     assert sum(c.startswith("You check the floor plan") for c in vus["chat"]) == 1
     assert etat["plan_relecture"] == {"problemes": [], "corrige": False}
+    assert sum(c.startswith("Each image below is cut") for c in vus["chat"]) == 1     # cartes relues avant le tour
 
 
 def test_un_lieu_sans_photo_suit_le_meme_tour_et_se_peint_en_entier(t3, pp, tmp_path):
@@ -339,6 +348,8 @@ def test_un_lieu_sans_photo_suit_le_meme_tour_et_se_peint_en_entier(t3, pp, tmp_
                                     "largeur": 1.4, "profondeur": 1.4, "hauteur": 1.2},
                                    {"nom": "charrette", "genre": "objet", "description": "a wooden cart", "x": 0,
                                     "z": -4, "largeur": 1.2, "profondeur": 2.2, "hauteur": 1.3}]})
+        if consigne.startswith("Each image below is cut"):                 # chaque carte montre son élément
+            return json.dumps([{"present": True, "vu": "it"}] * len(images))
         assert consigne.startswith("You check the floor plan")
         return '{"ok": true, "problemes": [], "plan": null}'
 
@@ -628,7 +639,82 @@ def test_le_personnage_se_tient_devant_son_element_cote_camera_et_se_voit_au_pla
     geo = _geo()
     plan = _plan(pp, geo, _el("canape", "meuble", [-0.5, 0.5, 3.0, 3.8], [0.0, 0.8]))
     p = pp.place_personnage(plan, "canape")
-    assert p["x"] == pytest.approx(0.0, abs=0.01) and p["z"] == pytest.approx(3.0 - pp.PERSONNE_RECUL, abs=0.01)
+    # à côté de lui vu de la caméra, jamais devant (château, 07/10 : devant l'âtre, le feu a disparu) ; tout près
+    cap, demi = math.degrees(math.atan2(p["x"], p["z"])), math.degrees(math.atan2(pp.PERSONNE_RAYON, math.hypot(
+        p["x"], p["z"])))
+    assert abs(cap) - demi >= math.degrees(math.atan2(0.5, 3.8)) - 1e-6
+    assert pp._distance_boite(p["x"], p["z"], [-0.5, 0.5, 3.0, 3.8]) <= 1.5
     assert pp.place_personnage(plan, "piano") is None
     plan["personnage"] = dict(p, nom="Leila")
     assert ">Leila</text>" in pp.svg_dessus(plan, geo)
+
+
+def test_le_personnage_qui_marche_va_de_cote_sur_sol_libre(pp):
+    # 08/10, propriétaire : « fais la marcher pour voir » ; de côté vu de la caméra, dans le sens du tour
+    geo = _geo()
+    plan = _plan(pp, geo, _el("canape", "meuble", [-0.5, 0.5, 3.0, 3.8], [0.0, 0.8]))
+    depart = {"x": 0.0, "z": 2.4}
+    droite, gauche = pp.fin_marche(plan, depart, 1), pp.fin_marche(plan, depart, -1)
+    assert droite["x"] > 1.0 and abs(droite["z"] - 2.4) < 1e-6           # pièce x [-2, 3] : 2 m passent à droite
+    assert gauche["x"] < -0.7 and math.hypot(gauche["x"], gauche["z"] - 2.4) < 2.0    # le mur à x -2 la raccourcit
+    # un meuble posé au sol sur le trajet : un trajet plus court, ou aucun
+    plan2 = _plan(pp, geo, _el("canape", "meuble", [-0.5, 0.5, 3.0, 3.8], [0.0, 0.8]),
+                  _el("table", "table", [1.0, 1.6, 2.0, 2.8], [0.0, 0.7]))
+    court = pp.fin_marche(plan2, depart, 1)
+    assert court is None or court["x"] < 1.0 - pp.PERSONNE_RAYON + 1e-6
+    plan["personnage"] = dict(depart, nom="Leila", fin=droite)
+    assert 'stroke-dasharray="6 4"' in pp.svg_dessus(plan, geo)
+
+
+def test_le_personnage_ne_se_tient_jamais_dans_un_meuble_voisin(pp):
+    # château, 07/10 : devant la cheminée, le point le plus proche tombait dans le banc qui la longe ; le banc
+    # passait à travers la robe peinte
+    geo = dict(_geo(), piece=[-4.4, 4.6, -9.6, 20.8])
+    plan = _plan(pp, geo, _el("cheminee", "cheminee", [3.6, 4.6, 6.0, 9.0], [0.0, 4.5]),
+                 _el("banc", "chaise", [3.125, 3.475, 5.3, 13.9], [0.0, 0.45]),
+                 _el("tapis", "tapis", [2.0, 4.0, 4.0, 6.0], [0.0, 0.02]),
+                 _el("tableau", "tableau", [4.57, 4.6, 4.0, 6.0], [1.2, 2.4]))
+    p = pp.place_personnage(plan, "cheminee")
+    banc = next(e for e in plan["elements"] if e["nom"] == "banc")["emprise"]
+    assert pp._distance_boite(p["x"], p["z"], banc) >= pp.PERSONNE_RAYON
+    assert p["x"] <= 4.6 - pp.PERSONNE_RAYON and p["z"] < 6.0
+    # à côté de l'âtre vu de la caméra : le feu reste visible
+    assert math.degrees(math.atan2(p["x"], p["z"])) > math.degrees(math.atan2(4.6, 6.0))
+    # une peinture échouée à cette place (une torche au mur que le plan ignore, château v4) : une autre, à côté
+    cap = math.degrees(math.atan2(p["x"], p["z"]))
+    q = pp.place_personnage(plan, "cheminee", eviter=[cap])
+    assert q and abs(math.degrees(math.atan2(q["x"], q["z"])) - cap) >= 2 * math.degrees(
+        math.atan2(pp.PERSONNE_RAYON, math.hypot(q["x"], q["z"])))
+    assert pp._distance_boite(q["x"], q["z"], banc) >= pp.PERSONNE_RAYON
+    # 08/10 : places refusées l'une après l'autre, jamais derrière un meuble posé au sol vu de la caméra (château v6 :
+    # (3,8 ; 10,5) derrière le banc, peinte devant, le banc à travers la robe)
+    eviter = []
+    for _ in range(4):
+        r = pp.place_personnage(plan, "cheminee", eviter=eviter)
+        if r is None:
+            break
+        c, d = math.degrees(math.atan2(r["x"], r["z"])), math.hypot(r["x"], r["z"])
+        a0, a1, b0, b1 = banc
+        # la ligne caméra -> son milieu ne traverse pas le banc avant elle
+        assert not any(a0 <= r["x"] * t / 100 <= a1 and b0 <= r["z"] * t / 100 <= b1 for t in range(1, 95)), r
+        eviter.append(c)
+    assert pp._cache(3.8, 10.5, banc) and not pp._cache(2.1, 6.075, banc)
+    # un élément sur une estrade : on se tient sur l'estrade
+    plan2 = _plan(pp, geo, _el("dais", "escalier", [-3.0, 3.0, 14.4, 20.8], [0.0, 0.6]),
+                  _el("trone", "objet", [-0.5, 0.5, 19.5, 20.3], [0.6, 2.4]))
+    assert pp.place_personnage(plan2, "trone") is not None
+    # aucune place libre : None, jamais un point dans un meuble
+    geo3 = dict(_geo(), piece=[-3.0, 3.0, -1.0, 6.0])
+    plan3 = _plan(pp, geo3, _el("a", "meuble", [-1.0, 1.0, 3.0, 4.0], [0.0, 1.0]),
+                  _el("b", "meuble", [-3.0, 3.0, 1.0, 6.0], [0.0, 0.5]))
+    assert pp.place_personnage(plan3, "a") is None
+
+
+def test_carte_de_mur_nu_sans_ouverture(pp):
+    # château, 07/10 : « walls with tall arched window recesses » sur la carte d'un mur nu, H3 y a percé une fenêtre
+    t = ("Pale grey ashlar walls with tall arched window recesses, a floor of grey flagstones, and a high open "
+         "timber roof of dark oak arched braces")
+    m = pp.matiere_murs(t)
+    assert "window" not in m and "Pale grey ashlar walls" in m and "flagstones" in m and "arched braces" in m
+    assert pp.matiere_murs("Brick walls with two windows and a door, a concrete floor") == "Brick walls, a concrete floor"
+    assert pp.matiere_murs("Tall windows on every wall") == "plain walls"

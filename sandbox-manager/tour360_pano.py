@@ -363,6 +363,8 @@ def maquette(photo, geo, l=PANO_L, h=PANO_H, sc=None, photo_dos=None):
         t, ident = boite(vers_piece(d, geo), geo)
     gris = np.array([GRIS_FACE[i] for i in range(6)], np.float32)[np.minimum(ident, 5)]
     gris = np.where((ident >= 10) & (ident < 100), 0.35, gris)
+    for k in (sc or {}).get("ateres", []):      # l'âtre d'une cheminée : noir de suie, pas le jour d'une fenêtre
+        gris = np.where(ident == 10 + k, 0.1, gris)
     gris = np.where(ident >= 100, 0.55 + 0.05 * ((ident - 100) % 8 // 2), gris).astype(np.float32)
     gris = gris * (0.85 + 0.15 * np.clip(1 - np.log(t) / 3, 0, 1))
     base = np.repeat((gris * 255)[..., None], 3, -1)
@@ -472,11 +474,25 @@ def bande_changee(avant, apres, seuil=SEUIL_CHANGE, part=PART_BANDE):
     return masque, (g + d) / 2, (d - g) / 2
 
 
-def coller(pano, avant, apres, cap, fx):
-    """Le panorama avec ce que l'image du Studio a ajouté à la vue `avant` (devenue `apres`, même taille), et
-    {cap, demi} : le cap du milieu de l'ajout et sa demi-largeur, en degrés."""
+def zone_peinte(peint):
+    """(masque 0-1, colonne centrale, demi-largeur) de la zone `peint` (booléens de la vue) que le peintre a reçue."""
     import numpy as np
-    masque, milieu, demi = bande_changee(avant, apres)
+    colonnes = np.flatnonzero(peint.any(0))
+    if not len(colonnes):
+        raise ValueError("Rien n'a été ajouté à la vue.")
+    masque = flou((dilater(peint, 2) * 255).astype(np.uint8), 2).astype(np.float32) / 255
+    g, d = int(colonnes[0]), int(colonnes[-1])
+    return masque, (g + d) / 2, (d - g) / 2
+
+
+def coller(pano, avant, apres, cap, fx, peint=None):
+    """Le panorama avec ce que l'image du Studio a ajouté à la vue `avant` (devenue `apres`, même taille), et
+    {cap, demi} : le cap du milieu de l'ajout et sa demi-largeur, en degrés. `peint` (booléens de la vue) : la zone
+    que le peintre a reçue (masque de Qwen) ; elle revient entière. Sans elle, l'ajout est deviné par l'écart."""
+    import numpy as np
+    # 08/10 : deviné par l'écart, un personnage de la couleur de ce qu'il cache (robe vert sombre sur banc brun
+    # sombre) restait sous le seuil et le banc d'origine revenait à travers elle (robe « transparente », v7)
+    masque, milieu, demi = bande_changee(avant, apres) if peint is None else zone_peinte(peint)
     l, h = avant.shape[1], avant.shape[0]
     melange = avant * (1 - masque[..., None]) + apres * masque[..., None]
     u, v, dedans = vers_vue(pano.shape[1], pano.shape[0], cap, fx, l, h)
@@ -564,8 +580,9 @@ def principal():
             print("VUE", flush=True)
             return
         try:
+            peint = _taille(_lire_png(base64.b64decode(D["peint"])), VUE_L, VUE_H)[..., 0] > 127                 if D.get("peint") else None
             grand, info = coller(pano, avant, _taille(_lire_png(base64.b64decode(D["image"])), VUE_L, VUE_H),
-                                 D["cap"], D["fx"])
+                                 D["cap"], D["fx"], peint)
         except ValueError as exc:
             echouer(10, "RIEN_AJOUTE", exc)
         (OUT / "pano.png").write_bytes(_png(grand))
