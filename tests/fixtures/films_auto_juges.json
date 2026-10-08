@@ -1,0 +1,3207 @@
+{
+ "065bc96d509344099c351f110635681c": {
+  "titre": "Le phare",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "essais_maitre": 3
+  },
+  "statut": "arrete",
+  "journal": [
+   {
+    "le": 1791058868,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "6e75ddb13dbb47c98eec496db6d0f7a3",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar apparaît en double dans le même plan, visible à la fois à gauche et au centre.",
+     "Superposition anormale en transparence du décor intérieur précédent sur l'arrière-plan extérieur."
+    ]
+   },
+   {
+    "le": 1791059594,
+    "etape": "maitre",
+    "essai": 2,
+    "job": "9491276d9bef467db1c0d1ae6c1131f2",
+    "verdict": "defaut",
+    "defauts": [
+     "Une structure tentaculaire ou créature géante anormale apparaît et flotte dans le ciel à l'arrière-plan au-dessus de la mer."
+    ]
+   },
+   {
+    "le": 1791060317,
+    "etape": "maitre",
+    "essai": 3,
+    "job": "6c808b6507da4fd29ca58997a20a82ea",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar ne porte plus son bonnet noir, rompant la cohérence avec l'image de référence et le plan précédent."
+    ]
+   }
+  ],
+  "jugements": {
+   "6c808b6507da4fd29ca58997a20a82ea": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 7.5,
+      "quoi": "Oscar ne porte plus son bonnet noir, rompant la cohérence avec l'image de référence et le plan précédent.",
+      "cause": "video"
+     }
+    ]
+   },
+   "6e75ddb13dbb47c98eec496db6d0f7a3": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Oscar apparaît en double dans le même plan, visible à la fois à gauche et au centre.",
+      "cause": "video"
+     },
+     {
+      "t_s": 7.5,
+      "quoi": "Superposition anormale en transparence du décor intérieur précédent sur l'arrière-plan extérieur.",
+      "cause": "video"
+     }
+    ]
+   },
+   "9491276d9bef467db1c0d1ae6c1131f2": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 7.5,
+      "quoi": "Une structure tentaculaire ou créature géante anormale apparaît et flotte dans le ciel à l'arrière-plan au-dessus de la mer.",
+      "cause": "video"
+     }
+    ]
+   }
+  }
+ },
+ "07de220b828f418490d01fbf2ae912bb": {
+  "titre": "Le robot perdu",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "definition_maitre": "768p",
+   "essais_maitre": 3,
+   "sequences": 8,
+   "longueur_plan": 362
+  },
+  "statut": "en cours",
+  "journal": [
+   {
+    "le": 1791095491,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "978c2645cdc0459e8592f1dbd4cec238",
+    "verdict": "defaut",
+    "defauts": [
+     "La capsule qui tombait à droite saute brusquement au sol sur la gauche, avant d'alterner de position de manière incohérente entre la gauche et la droite.",
+     "L'apparence de Pixel n'est pas conforme à l'image de référence : il s'agit d'un robot blanc cubique de style pixel art au lieu d'un robot sphérique en métal aux yeux circulaires.",
+     "Pixel apparaît en double de part et d'autre de Leila dans les frames 16 à 18.",
+     "Le clip maître n'a pas fait la coupe du plan 2, 3 : rejouez-le avant de le déplier."
+    ]
+   },
+   {
+    "le": 1791096169,
+    "etape": "maitre",
+    "essai": 2,
+    "job": "b8ff363de7fe432b9a65d5c5ef4762af",
+    "verdict": "defaut",
+    "defauts": [
+     "Pixel n'est pas conforme à l'image de référence : il apparaît comme un robot blanc cubique au lieu d'un robot sphérique métallique.",
+     "Leila est présente en double exemplaire côte à côte au centre du plan.",
+     "Le clip maître n'a pas fait la coupe du plan 2, 3 : rejouez-le avant de le déplier."
+    ]
+   },
+   {
+    "le": 1791096833,
+    "etape": "maitre",
+    "essai": 3,
+    "job": "f970b321f16c4d6a871acb3a63f04774",
+    "verdict": "defaut",
+    "defauts": [
+     "L'apparence de Pixel n'est pas conforme à l'image de référence : il est représenté sous forme de robot cubique jaune de style voxel au lieu d'un robot sphérique métallique.",
+     "Le clip maître n'a pas fait la coupe du plan 2, 3 : rejouez-le avant de le déplier."
+    ]
+   },
+   {
+    "le": 1791097230,
+    "etape": "deplier",
+    "clips": [
+     "d021075192f941adb5e3b847155baf7f",
+     "6f77eb093a5747dc83ff04deed1a0e55",
+     "21f0bbce9bcd451195bedace2df0b736",
+     "8d69908a75824d00a21f3250ef3d3bca",
+     "584562ce4a844550b2dc090a8f89cdb6",
+     "e71b3a6da664417c92b868e2f5f7149b",
+     "ddd859e302b74849a22e25492d1f3c77",
+     "8e302507b203486dbc628211fe41e393"
+    ],
+    "cles": [
+     [
+      0,
+      44
+     ],
+     [
+      46,
+      88
+     ],
+     [
+      90,
+      132
+     ],
+     [
+      134,
+      177
+     ],
+     [
+      179,
+      222
+     ],
+     [
+      224,
+      267
+     ],
+     [
+      269,
+      312
+     ],
+     [
+      314,
+      361
+     ]
+    ]
+   },
+   {
+    "le": 1791097905,
+    "etape": "clip",
+    "plan": 1,
+    "job": "d021075192f941adb5e3b847155baf7f",
+    "verdict": "defaut",
+    "defauts": [
+     "Un homme non mentionné apparaît soudainement dans le jardin derrière la capsule sans entrer dans le cadre."
+    ]
+   },
+   {
+    "le": 1791099134,
+    "etape": "clip_rejoue",
+    "plan": 1,
+    "job": "cf67b8a18eae4890b962e887602134e6",
+    "verdict": "defaut",
+    "defauts": [
+     "La capsule argentée est déjà présente au sol à droite dès l'image 1, puis une seconde capsule tombe du ciel (images 4 à 7), créant un dédoublement anormal de l'objet.",
+     "Une capsule argentée est déjà posée au sol sur l'herbe à droite, alors qu'une seconde capsule tombe du ciel aux images 2 et 3, créant un dédoublement."
+    ]
+   },
+   {
+    "le": 1791099160,
+    "etape": "clip",
+    "plan": 2,
+    "job": "6f77eb093a5747dc83ff04deed1a0e55",
+    "verdict": "defaut",
+    "defauts": [
+     "Leila se téléporte brusquement vers la gauche du plan, réinitialisant sa marche dans un mouvement de boucle non naturel.",
+     "Apparition d'un double de Leila sur la droite de la capsule, agissant en double tout au long du plan."
+    ]
+   },
+   {
+    "le": 1791099734,
+    "etape": "deplier",
+    "clips": [
+     "a849a5b8ad714293b71c919ee957a5b2",
+     "2a08b2f8424b4e5fbef76bc7ce34135c",
+     "a32c212aecdb4e4ea69f4fdc3109be47",
+     "8073c88b216b47158cdb8ab4dfba5891",
+     "dd8fe1fe6e994f66816fe1769cdf977b",
+     "4fd0a65189114cdca5ce738349e83f6b",
+     "af451384570e43ce8c6dd4023cbbd113",
+     "b3487ba893f64913be7931e9df9dd4cf"
+    ],
+    "cles": [
+     [
+      0,
+      44
+     ],
+     [
+      46,
+      88
+     ],
+     [
+      90,
+      132
+     ],
+     [
+      134,
+      177
+     ],
+     [
+      179,
+      222
+     ],
+     [
+      224,
+      267
+     ],
+     [
+      269,
+      312
+     ],
+     [
+      314,
+      361
+     ]
+    ],
+    "retouches": {
+     "1": "retouchée (1 fiches), contrôle ok au dessin 2",
+     "2": "retouchée (1 fiches), fautes restantes : Leila's pose and facing direction are completely changed from hunched and moving rightward to standing upright and facing front.",
+     "3": "retouchée (2 fiches), fautes restantes : Pixel does not match his reference design and remains the blocky figure from image 1.",
+     "4": "retouchée (2 fiches), fautes restantes : The circular containers at the bottom left and bottom right from image 1 are missing in image 2.",
+     "5": "retouchée (2 fiches), fautes restantes : Pixel does not match the reference design in shape, material, or features.",
+     "6": "retouchée (2 fiches), fautes restantes : Pixel's face does not match the reference photo, lacking the mouth grille and having a unified oval eye socket instead of separate eye fixtures.",
+     "7": "retouchée (2 fiches), contrôle ok au dessin 2",
+     "8": "retouchée (1 fiches), fautes restantes : Leila does not match her reference photo, retaining the original character's hair color and facial features. ; The starry sky background is altered with dark smudges and distortions."
+    }
+   },
+   {
+    "le": 1791100188,
+    "etape": "deplier",
+    "clips": [
+     "1ad918d58be34804bb8ba7bb50b54812",
+     "1be61e7b96de4a71bc4ec0be09388835",
+     "1324cc179f4345dc8b01e4ae7fd36c46",
+     "3bb8707830df4c38b2b0136ea04852e8",
+     "729f6414a195433981344c57da5486e5",
+     "802af3cfac904d03a05a45e8007748e6",
+     "76cf445ee8d845fd915a462532bbd2f9",
+     "b5ffb637063d4f51bced36d8e5222730"
+    ],
+    "cles": [
+     [
+      0,
+      44
+     ],
+     [
+      46,
+      88
+     ],
+     [
+      90,
+      132
+     ],
+     [
+      134,
+      177
+     ],
+     [
+      179,
+      222
+     ],
+     [
+      224,
+      267
+     ],
+     [
+      269,
+      312
+     ],
+     [
+      314,
+      361
+     ]
+    ],
+    "retouches": {
+     "1": "retouchée (1 fiches), contrôle ok au dessin 1",
+     "2": "retouchée (1 fiches), fautes restantes : Leila's pose, size, and framing do not match image 1, where she is leaning forward and cropped at the top.",
+     "3": "retouchée (2 fiches), fautes restantes : Leila does not match her reference photo, having blonde hair instead of brown hair.",
+     "4": "image du maître gardée : L'image du Studio a refusé : Google a refuse la demande d'image (HTTP 503).",
+     "5": "image du maître gardée : L'image du Studio a refusé : Google a refuse la demande d'image (HTTP 503).",
+     "6": "retouchée (2 fiches), fautes restantes : Pixel does not match the reference photo in shape, material, or design.",
+     "7": "retouchée (2 fiches), fautes restantes : Pixel is turned to the left instead of facing the UFO. ; A mountain has been added on the right horizon.",
+     "8": "retouchée (1 fiches), contrôle ok au dessin 1"
+    }
+   },
+   {
+    "le": 1791100719,
+    "etape": "deplier",
+    "clips": [
+     "855de9eb1ebb40d5ad78c97ea5411635",
+     "64393678ed9142adb0010efb4b1f52f5",
+     "d2ffa27e0687446a9638b4b5b95782dc",
+     "194df83d76a640d1842dc2a84d0ae9d0",
+     "cd86b083837244e49397f33b107ae11d",
+     "28d80f69098949199bcd6e1ff1086cea",
+     "b3dd3108d7e14ef5b4af9b49ad5f1d66",
+     "5a80046f389f45f8898bc70364a7950b"
+    ],
+    "cles": [
+     [
+      0,
+      44
+     ],
+     [
+      46,
+      88
+     ],
+     [
+      90,
+      132
+     ],
+     [
+      134,
+      177
+     ],
+     [
+      179,
+      222
+     ],
+     [
+      224,
+      267
+     ],
+     [
+      269,
+      312
+     ],
+     [
+      314,
+      361
+     ]
+    ],
+    "retouches": {
+     "1": "retouchée (1 fiches), contrôle ok au dessin 3",
+     "2": "retouchée (1 fiches), fautes restantes : Leila's posture does not match Image 1, where the character leans forward and is cropped at the top.",
+     "3": "retouchée (2 fiches), fautes restantes : Leila's hair color in image 2 is blonde instead of brown as shown in reference image 3. ; Leila's head is turned more toward profile in image 2, changing her pose compared to image 1.",
+     "4": "retouchée (2 fiches), fautes restantes : Leila does not match her reference photo. ; Pixel faces toward the camera instead of looking toward Leila as in image 1.",
+     "5": "retouchée (2 fiches), fautes restantes : The light beam emitted by Pixel originates from its eyes instead of its chest as seen in image 1.",
+     "6": "retouchée (2 fiches), fautes restantes : Pixel is facing forward toward the camera instead of facing left as in image 1. ; Pixel is missing the legs that were present in image 1.",
+     "7": "retouchée (2 fiches), fautes restantes : Pixel faces forward toward the camera instead of facing away toward the spaceship. ; The beam of light from Leila's flashlight is missing.",
+     "8": "retouchée (1 fiches), contrôle ok au dessin 2"
+    }
+   },
+   {
+    "le": 1791101137,
+    "etape": "deplier",
+    "clips": [
+     "15b3ace20dd843de9052fb7d65710763",
+     "5a58c42b8439452385f9cab7399620a8",
+     "febd8e20f76049aa897dde2d14b1944a",
+     "eb0a4429010b46a3ab05cd6baa37abe6",
+     "04725dfc5e0c4228b8de49f687aa0ec9",
+     "8317f6bed03147ed9a863ffe5d1f16fc",
+     "656665abcbe9481fa030e04255b7ecb6",
+     "cd16fcc4031b4154a508dec7c0002359"
+    ],
+    "cles": [
+     [
+      0,
+      44
+     ],
+     [
+      46,
+      88
+     ],
+     [
+      90,
+      132
+     ],
+     [
+      134,
+      177
+     ],
+     [
+      179,
+      222
+     ],
+     [
+      224,
+      267
+     ],
+     [
+      269,
+      312
+     ],
+     [
+      314,
+      361
+     ]
+    ],
+    "retouches": {
+     "1": "retouchée (1 fiches), contrôle ok au dessin 1",
+     "2": "retouchée (1 fiches), fautes restantes : Leila's posture is more upright than the leaning pose in image 1, altering her head height and position relative to the frame.",
+     "3": "retouchée (2 fiches), fautes restantes : Pixel is posing upright and facing Leila instead of lying down tilted inside the capsule as in image 1.",
+     "4": "retouchée (2 fiches), fautes restantes : Pixel is significantly larger and positioned differently than in image 1. ; Pixel is facing forward toward the camera instead of facing Leila.",
+     "5": "retouchée (2 fiches), fautes restantes : Pixel is facing forward toward the camera instead of facing left toward Leila as in image 1.",
+     "6": "retouchée (2 fiches), fautes restantes : Pixel faces forward toward the camera instead of looking to the left as in image 1.",
+     "7": "retouchée (2 fiches), fautes restantes : Pixel has been moved to the right instead of standing near the center. ; Pixel is facing forward toward the camera instead of facing away toward the UFO.",
+     "8": "retouchée (1 fiches), contrôle ok au dessin 3"
+    },
+    "departs": {
+     "1": "8f6ba51eb4001b2d3cffcc20",
+     "2": "e92aa05869d9f9aeed275954",
+     "3": "d8e408f2d9ac2d209d21e4f5",
+     "4": "13e66f8901640bd8ddb63712",
+     "5": "21288bab1d6116af536ee3dd",
+     "6": "3ff4c2a89871d2d2a5f27584",
+     "7": "cd7f037cc385534a16526331",
+     "8": "8aff696b5346d04d217121f9"
+    }
+   },
+   {
+    "le": 1791101972,
+    "etape": "clip",
+    "plan": 1,
+    "job": "15b3ace20dd843de9052fb7d65710763",
+    "verdict": "defaut",
+    "defauts": [
+     "Leila se téléporte brutalement vers la droite d'une image à l'autre tout en conservant la même pose statique."
+    ]
+   },
+   {
+    "le": 1791103258,
+    "etape": "clip_rejoue",
+    "plan": 1,
+    "job": "c0210db1725e4d6590fd32efe9a45634",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791103281,
+    "etape": "clip",
+    "plan": 2,
+    "job": "5a58c42b8439452385f9cab7399620a8",
+    "verdict": "defaut",
+    "defauts": [
+     "Un double de Leila apparaît en arrière-plan et persiste sur plusieurs images."
+    ]
+   },
+   {
+    "le": 1791104800,
+    "etape": "clip_rejoue",
+    "plan": 2,
+    "job": "98a2a26ad04c477e840b32c7a84f4e8e",
+    "verdict": "defaut",
+    "defauts": [
+     "Leila se téléporte à sa position initiale et répète sa marche en boucle.",
+     "Aucune réplique écrite ; le clip dit : « Oh no. »."
+    ]
+   },
+   {
+    "le": 1791104834,
+    "etape": "clip",
+    "plan": 3,
+    "job": "febd8e20f76049aa897dde2d14b1944a",
+    "verdict": "defaut",
+    "defauts": [
+     "Pixel est redressé et éveillé dans la capsule au lieu d'être allongé et endormi."
+    ]
+   },
+   {
+    "le": 1791106070,
+    "etape": "clip_rejoue",
+    "plan": 3,
+    "job": "29d60cec003c49099c52ffcdc3a6be2e",
+    "verdict": "defaut",
+    "defauts": [
+     "La vidéo alterne à chaque image entre deux scènes distinctes (l'une avec la capsule ouverte, l'autre avec la tête du robot seule), provoquant un scintillement majeur.",
+     "Pixel apparaît sur la pelouse au lieu d'être dans la capsule, puis disparaît complètement après l'image 4.",
+     "La capsule s'est dédoublée et apparaît en deux exemplaires côte à côte jusqu'à l'image 9."
+    ]
+   },
+   {
+    "le": 1791106088,
+    "etape": "clip",
+    "plan": 4,
+    "job": "eb0a4429010b46a3ab05cd6baa37abe6",
+    "verdict": "defaut",
+    "defauts": [
+     "Une double exposition anormale apparaît avec la superposition fantôme d'un autre plan par-dessus la scène.",
+     "Un double partiel de Leila (torse et jambes) apparaît anormalement sur le côté droit du plan jusqu'à l'image 6.",
+     "Un second visage apparaît en double juste derrière la tête de Leila.",
+     "Aucune réplique écrite ; le clip dit : « The meeting will be held on the morning of the 7th of January, what's the schedule? Here. And the window? Oh, Lara. Jeez, like all of these videos. »."
+    ]
+   },
+   {
+    "le": 1791107318,
+    "etape": "clip_rejoue",
+    "plan": 4,
+    "job": "96809f3555db4a27936a95638f6dbe99",
+    "verdict": "defaut",
+    "defauts": [
+     "L'apparence de Pixel ne correspond pas à l'image de référence (robot cubique et anguleux au lieu d'une tête sphérique métallique).",
+     "Leila est présente en double dans le cadre (une version en arrière-plan et une seconde au premier plan à droite).",
+     "Aucune réplique écrite ; le clip dit : « I'm gonna have to pay my rent, yeah, that could save my life in town. I'm just an Elkhorn. Oh, okay, I'll just buy it. »."
+    ]
+   },
+   {
+    "le": 1791107333,
+    "etape": "clip",
+    "plan": 5,
+    "job": "04725dfc5e0c4228b8de49f687aa0ec9",
+    "verdict": "defaut",
+    "defauts": [
+     "Apparition en surimpression de doubles géants et transparents de Leila et Pixel au premier plan.",
+     "Dédoublement des personnages : Leila et Pixel apparaissent au premier plan alors qu'ils sont toujours visibles en arrière-plan.",
+     "Aucune réplique écrite ; le clip dit : « I Don't guess and you still agree with your internal join our I Is his tail egg I Siri »."
+    ]
+   }
+  ],
+  "jugements": {
+   "04725dfc5e0c4228b8de49f687aa0ec9": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.88,
+      "quoi": "Apparition en surimpression de doubles géants et transparents de Leila et Pixel au premier plan.",
+      "cause": "video"
+     },
+     {
+      "t_s": 1.0,
+      "quoi": "Dédoublement des personnages : Leila et Pixel apparaissent au premier plan alors qu'ils sont toujours visibles en arrière-plan.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « I Don't guess and you still agree with your internal join our I Is his tail egg I Siri »."
+     }
+    ]
+   },
+   "15b3ace20dd843de9052fb7d65710763": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.12,
+      "quoi": "Leila se téléporte brutalement vers la droite d'une image à l'autre tout en conservant la même pose statique.",
+      "cause": "video"
+     }
+    ]
+   },
+   "29d60cec003c49099c52ffcdc3a6be2e": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.12,
+      "quoi": "La vidéo alterne à chaque image entre deux scènes distinctes (l'une avec la capsule ouverte, l'autre avec la tête du robot seule), provoquant un scintillement majeur.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.5,
+      "quoi": "Pixel apparaît sur la pelouse au lieu d'être dans la capsule, puis disparaît complètement après l'image 4.",
+      "cause": "video"
+     },
+     {
+      "t_s": 2.5,
+      "quoi": "La capsule s'est dédoublée et apparaît en deux exemplaires côte à côte jusqu'à l'image 9.",
+      "cause": "video"
+     }
+    ]
+   },
+   "5a58c42b8439452385f9cab7399620a8": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 3.5,
+      "quoi": "Un double de Leila apparaît en arrière-plan et persiste sur plusieurs images.",
+      "cause": "video"
+     }
+    ]
+   },
+   "6f77eb093a5747dc83ff04deed1a0e55": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "Leila se téléporte brusquement vers la gauche du plan, réinitialisant sa marche dans un mouvement de boucle non naturel.",
+      "cause": "video"
+     },
+     {
+      "t_s": 1.5,
+      "quoi": "Apparition d'un double de Leila sur la droite de la capsule, agissant en double tout au long du plan.",
+      "cause": "video"
+     }
+    ]
+   },
+   "96809f3555db4a27936a95638f6dbe99": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "L'apparence de Pixel ne correspond pas à l'image de référence (robot cubique et anguleux au lieu d'une tête sphérique métallique).",
+      "cause": "video"
+     },
+     {
+      "t_s": 4.0,
+      "quoi": "Leila est présente en double dans le cadre (une version en arrière-plan et une seconde au premier plan à droite).",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « I'm gonna have to pay my rent, yeah, that could save my life in town. I'm just an Elkhorn. Oh, okay, I'll just buy it. »."
+     }
+    ]
+   },
+   "978c2645cdc0459e8592f1dbd4cec238": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "La capsule qui tombait à droite saute brusquement au sol sur la gauche, avant d'alterner de position de manière incohérente entre la gauche et la droite.",
+      "cause": "video"
+     },
+     {
+      "t_s": 3.5,
+      "quoi": "L'apparence de Pixel n'est pas conforme à l'image de référence : il s'agit d'un robot blanc cubique de style pixel art au lieu d'un robot sphérique en métal aux yeux circulaires.",
+      "cause": "video"
+     },
+     {
+      "t_s": 7.5,
+      "quoi": "Pixel apparaît en double de part et d'autre de Leila dans les frames 16 à 18.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Le clip maître n'a pas fait la coupe du plan 2, 3 : rejouez-le avant de le déplier.",
+      "cause": "video"
+     }
+    ]
+   },
+   "98a2a26ad04c477e840b32c7a84f4e8e": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "Leila se téléporte à sa position initiale et répète sa marche en boucle.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « Oh no. »."
+     }
+    ]
+   },
+   "b8ff363de7fe432b9a65d5c5ef4762af": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 3.5,
+      "quoi": "Pixel n'est pas conforme à l'image de référence : il apparaît comme un robot blanc cubique au lieu d'un robot sphérique métallique.",
+      "cause": "video"
+     },
+     {
+      "t_s": 7.5,
+      "quoi": "Leila est présente en double exemplaire côte à côte au centre du plan.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Le clip maître n'a pas fait la coupe du plan 2, 3 : rejouez-le avant de le déplier.",
+      "cause": "video"
+     }
+    ]
+   },
+   "c0210db1725e4d6590fd32efe9a45634": {
+    "verdict": "ok",
+    "defauts": []
+   },
+   "cf67b8a18eae4890b962e887602134e6": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "La capsule argentée est déjà présente au sol à droite dès l'image 1, puis une seconde capsule tombe du ciel (images 4 à 7), créant un dédoublement anormal de l'objet.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Une capsule argentée est déjà posée au sol sur l'herbe à droite, alors qu'une seconde capsule tombe du ciel aux images 2 et 3, créant un dédoublement.",
+      "cause": "video"
+     }
+    ]
+   },
+   "d021075192f941adb5e3b847155baf7f": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 3.5,
+      "quoi": "Un homme non mentionné apparaît soudainement dans le jardin derrière la capsule sans entrer dans le cadre.",
+      "cause": "video"
+     }
+    ]
+   },
+   "eb0a4429010b46a3ab05cd6baa37abe6": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 1.25,
+      "quoi": "Une double exposition anormale apparaît avec la superposition fantôme d'un autre plan par-dessus la scène.",
+      "cause": "video"
+     },
+     {
+      "t_s": 1.5,
+      "quoi": "Un double partiel de Leila (torse et jambes) apparaît anormalement sur le côté droit du plan jusqu'à l'image 6.",
+      "cause": "video"
+     },
+     {
+      "t_s": 8.0,
+      "quoi": "Un second visage apparaît en double juste derrière la tête de Leila.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « The meeting will be held on the morning of the 7th of January, what's the schedule? Here. And the window? Oh, Lara. Jeez, like all of these videos. »."
+     }
+    ]
+   },
+   "f970b321f16c4d6a871acb3a63f04774": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 3.0,
+      "quoi": "L'apparence de Pixel n'est pas conforme à l'image de référence : il est représenté sous forme de robot cubique jaune de style voxel au lieu d'un robot sphérique métallique.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Le clip maître n'a pas fait la coupe du plan 2, 3 : rejouez-le avant de le déplier.",
+      "cause": "video"
+     }
+    ]
+   },
+   "febd8e20f76049aa897dde2d14b1944a": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Pixel est redressé et éveillé dans la capsule au lieu d'être allongé et endormi.",
+      "cause": "video"
+     }
+    ]
+   }
+  }
+ },
+ "11dc48511b1f4a749f97e9a312bcc34a": {
+  "titre": "Le phare",
+  "reglages": {
+   "plans_max": 2,
+   "longueur_maitre": 124,
+   "definition": "480p",
+   "essais_maitre": 1
+  },
+  "statut": "arrete",
+  "journal": [
+   {
+    "le": 1791052851,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "8d702c84ab5a45ce862e6d74cef01f39",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791052852,
+    "etape": "deplier",
+    "clips": [
+     "976c9df572cf4ee5886e609d138ef140",
+     "8648539b1a34468e9824bc96f9b8309c"
+    ],
+    "cles": [
+     [
+      0,
+      62
+     ],
+     [
+      62,
+      123
+     ]
+    ]
+   },
+   {
+    "le": 1791052970,
+    "etape": "clip",
+    "job": "976c9df572cf4ee5886e609d138ef140",
+    "verdict": "defaut"
+   },
+   {
+    "le": 1791053110,
+    "etape": "clip",
+    "job": "8648539b1a34468e9824bc96f9b8309c",
+    "verdict": "defaut"
+   },
+   {
+    "le": 1791053111,
+    "etape": "montage",
+    "job": "01e3974da02c4317be859ce4a71df2a2"
+   }
+  ],
+  "jugements": {
+   "8648539b1a34468e9824bc96f9b8309c": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 1.0,
+      "quoi": "Oscar n'a pas frotté d'allumette contre le mur avant d'allumer la lanterne.",
+      "cause": "video"
+     }
+    ]
+   },
+   "8d702c84ab5a45ce862e6d74cef01f39": {
+    "verdict": "ok",
+    "defauts": []
+   },
+   "976c9df572cf4ee5886e609d138ef140": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 4.0,
+      "quoi": "Oscar ne s'arrête pas pour faire face vers la gauche ; il continue d'avancer vers la droite.",
+      "cause": "video"
+     }
+    ]
+   }
+  }
+ },
+ "14a0994b494640f5b49c36b19745a56a": {
+  "titre": "Le phare",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "definition_maitre": "480p",
+   "essais_maitre": 3
+  },
+  "statut": "fini",
+  "journal": [
+   {
+    "le": 1791067088,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "0b14ec5d168742ac933da57dffd5d7fb",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791067089,
+    "etape": "deplier",
+    "clips": [
+     "de27ad52d8b049c89b31d09426bb05d6",
+     "0a0c402e1a94476592ca8a87ed13121b",
+     "e217cd5b5ebe4f5180f561e2c5553fc4"
+    ],
+    "cles": [
+     [
+      0,
+      114
+     ],
+     [
+      116,
+      227
+     ],
+     [
+      229,
+      361
+     ]
+    ]
+   },
+   {
+    "le": 1791067273,
+    "etape": "clip",
+    "plan": 1,
+    "job": "de27ad52d8b049c89b31d09426bb05d6",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791067438,
+    "etape": "clip",
+    "plan": 2,
+    "job": "0a0c402e1a94476592ca8a87ed13121b",
+    "verdict": "defaut",
+    "defauts": [
+     "Le bateau au centre se transforme brusquement, voyant sa structure et ses mâts changer d'apparence de manière anormale."
+    ]
+   },
+   {
+    "le": 1791067784,
+    "etape": "clip_rejoue",
+    "plan": 2,
+    "job": "a8725f16cfd448959959d6ebeeae8f1b",
+    "verdict": "defaut",
+    "defauts": [
+     "Le bateau au centre change brusquement d'échelle et grossit anormalement avant de rétrécir soudainement à l'image 10."
+    ]
+   },
+   {
+    "le": 1791067793,
+    "etape": "clip",
+    "plan": 3,
+    "job": "e217cd5b5ebe4f5180f561e2c5553fc4",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791067798,
+    "etape": "montage",
+    "job": "72a2a1544af94bd1883c6fafbbee80ca"
+   }
+  ],
+  "jugements": {
+   "0a0c402e1a94476592ca8a87ed13121b": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 1.12,
+      "quoi": "Le bateau au centre se transforme brusquement, voyant sa structure et ses mâts changer d'apparence de manière anormale.",
+      "cause": "video"
+     }
+    ]
+   },
+   "0b14ec5d168742ac933da57dffd5d7fb": {
+    "verdict": "ok",
+    "defauts": []
+   },
+   "a8725f16cfd448959959d6ebeeae8f1b": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.75,
+      "quoi": "Le bateau au centre change brusquement d'échelle et grossit anormalement avant de rétrécir soudainement à l'image 10.",
+      "cause": "video"
+     }
+    ]
+   },
+   "de27ad52d8b049c89b31d09426bb05d6": {
+    "verdict": "ok",
+    "defauts": []
+   },
+   "e217cd5b5ebe4f5180f561e2c5553fc4": {
+    "verdict": "ok",
+    "defauts": []
+   }
+  }
+ },
+ "2f0f6242e49e4a72bbe4e1689547d267": {
+  "titre": "Le phare",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "definition_maitre": "480p",
+   "essais_maitre": 3
+  },
+  "statut": "fini",
+  "journal": [
+   {
+    "le": 1791061347,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "0e810d5b14ad44d29f15b5289783a255",
+    "verdict": "defaut",
+    "defauts": [
+     "Superposition fantôme anormale du plan précédent (escalier et visage d'Oscar en double exposition) et de branchages sombres sur la scène maritime.",
+     "Le clip maître n'a pas fait la coupe du plan 2 : rejouez-le avant de le déplier."
+    ]
+   },
+   {
+    "le": 1791061562,
+    "etape": "maitre",
+    "essai": 2,
+    "job": "c5c815337f4d4b19b4992b2e026d9c46",
+    "verdict": "defaut",
+    "defauts": [
+     "Apparition anormale de visages fantômes d'Oscar superposés dans le ciel, se transformant en duplications multiples et collages incohérents du personnage sur les images suivantes.",
+     "Le clip maître n'a pas fait la coupe du plan 2 : rejouez-le avant de le déplier."
+    ]
+   },
+   {
+    "le": 1791061776,
+    "etape": "maitre",
+    "essai": 3,
+    "job": "4d66ae39fe1743669187676d5d5e2494",
+    "verdict": "defaut",
+    "defauts": [
+     "Des visages d'Oscar en double et du texte déformé apparaissent incrustés de manière anormale dans le ciel en arrière-plan."
+    ]
+   },
+   {
+    "le": 1791061778,
+    "etape": "deplier",
+    "clips": [
+     "780e71d9cb3d4366a60332c63e9e456b",
+     "291f04dd928a4379b13412cbd8b9aa71",
+     "69ea417ec59b4f318c59654f4d7ac398"
+    ],
+    "cles": [
+     [
+      0,
+      120
+     ],
+     [
+      122,
+      228
+     ],
+     [
+      230,
+      361
+     ]
+    ]
+   },
+   {
+    "le": 1791061963,
+    "etape": "clip",
+    "plan": 1,
+    "job": "780e71d9cb3d4366a60332c63e9e456b",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar descend l'escalier en colimaçon au lieu de le monter en direction du palier et de la lanterne.",
+     "Oscar ne monte pas les marches de l'escalier en colimaçon, il marche au sol à côté pour rejoindre la lanterne."
+    ]
+   },
+   {
+    "le": 1791062321,
+    "etape": "clip_rejoue",
+    "plan": 1,
+    "job": "6662def7318d497c893667f7e6133c70",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar ne monte pas l'escalier en colimaçon, il marche au sol à côté."
+    ]
+   },
+   {
+    "le": 1791062332,
+    "etape": "clip",
+    "plan": 2,
+    "job": "291f04dd928a4379b13412cbd8b9aa71",
+    "verdict": "defaut",
+    "defauts": [
+     "Trois bustes semi-transparents d'Oscar flottent dans le ciel avec du texte parasite au centre de l'image.",
+     "Trois apparitions semi-transparentes du visage d'Oscar ainsi que du texte parasite s'affichent en arrière-plan dans le ciel tout au long du plan.",
+     "Aucune réplique écrite ; le clip dit : « Hi everyone, how are you? There's no need to say anything. »."
+    ]
+   },
+   {
+    "le": 1791062690,
+    "etape": "clip_rejoue",
+    "plan": 2,
+    "job": "edf29440cc9d4d48bf0039a2f9e62519",
+    "verdict": "defaut",
+    "defauts": [
+     "Trois apparitions géantes et translucides d'Oscar ainsi que du texte incohérent s'affichent en surimpression dans le ciel.",
+     "Trois bustes géants d'Oscar ainsi que du texte parasite apparaissent dans le ciel en arrière-plan.",
+     "Aucune réplique écrite ; le clip dit : « What can I tell us coaches play what sale all right my name is Erbis »."
+    ]
+   },
+   {
+    "le": 1791062700,
+    "etape": "clip",
+    "plan": 3,
+    "job": "69ea417ec59b4f318c59654f4d7ac398",
+    "verdict": "defaut",
+    "defauts": [
+     "Des incrustations fantomatiques et semi-transparentes du visage d'Oscar apparaissent en double dans le ciel en arrière-plan.",
+     "Des doubles semi-transparents du personnage flottent dans le ciel en arrière-plan tout au long de la séquence."
+    ]
+   },
+   {
+    "le": 1791062878,
+    "etape": "clip_rejoue",
+    "plan": 3,
+    "job": "514975a77c2f4a08a0c7c1bb38dcaabf",
+    "verdict": "defaut",
+    "defauts": [
+     "Des silhouettes semi-transparentes d'Oscar apparaissent en surimpression dans le ciel en arrière-plan.",
+     "Deux apparitions translucides en double d'Oscar sont incrustées dans le ciel en arrière-plan."
+    ]
+   },
+   {
+    "le": 1791062884,
+    "etape": "montage",
+    "job": "34db8908b4dc49068a59d06a517aabbc"
+   }
+  ],
+  "jugements": {
+   "0e810d5b14ad44d29f15b5289783a255": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 5.5,
+      "quoi": "Superposition fantôme anormale du plan précédent (escalier et visage d'Oscar en double exposition) et de branchages sombres sur la scène maritime.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Le clip maître n'a pas fait la coupe du plan 2 : rejouez-le avant de le déplier.",
+      "cause": "video"
+     }
+    ]
+   },
+   "291f04dd928a4379b13412cbd8b9aa71": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Trois bustes semi-transparents d'Oscar flottent dans le ciel avec du texte parasite au centre de l'image.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Trois apparitions semi-transparentes du visage d'Oscar ainsi que du texte parasite s'affichent en arrière-plan dans le ciel tout au long du plan.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « Hi everyone, how are you? There's no need to say anything. »."
+     }
+    ]
+   },
+   "4d66ae39fe1743669187676d5d5e2494": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 5.0,
+      "quoi": "Des visages d'Oscar en double et du texte déformé apparaissent incrustés de manière anormale dans le ciel en arrière-plan.",
+      "cause": "video"
+     }
+    ]
+   },
+   "514975a77c2f4a08a0c7c1bb38dcaabf": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Des silhouettes semi-transparentes d'Oscar apparaissent en surimpression dans le ciel en arrière-plan.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Deux apparitions translucides en double d'Oscar sont incrustées dans le ciel en arrière-plan.",
+      "cause": "video"
+     }
+    ]
+   },
+   "6662def7318d497c893667f7e6133c70": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 1.0,
+      "quoi": "Oscar ne monte pas l'escalier en colimaçon, il marche au sol à côté.",
+      "cause": "video"
+     }
+    ]
+   },
+   "69ea417ec59b4f318c59654f4d7ac398": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Des incrustations fantomatiques et semi-transparentes du visage d'Oscar apparaissent en double dans le ciel en arrière-plan.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Des doubles semi-transparents du personnage flottent dans le ciel en arrière-plan tout au long de la séquence.",
+      "cause": "video"
+     }
+    ]
+   },
+   "780e71d9cb3d4366a60332c63e9e456b": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "Oscar descend l'escalier en colimaçon au lieu de le monter en direction du palier et de la lanterne.",
+      "cause": "video"
+     },
+     {
+      "t_s": 2.0,
+      "quoi": "Oscar ne monte pas les marches de l'escalier en colimaçon, il marche au sol à côté pour rejoindre la lanterne.",
+      "cause": "video"
+     }
+    ]
+   },
+   "c5c815337f4d4b19b4992b2e026d9c46": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 2.5,
+      "quoi": "Apparition anormale de visages fantômes d'Oscar superposés dans le ciel, se transformant en duplications multiples et collages incohérents du personnage sur les images suivantes.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Le clip maître n'a pas fait la coupe du plan 2 : rejouez-le avant de le déplier.",
+      "cause": "video"
+     }
+    ]
+   },
+   "edf29440cc9d4d48bf0039a2f9e62519": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Trois apparitions géantes et translucides d'Oscar ainsi que du texte incohérent s'affichent en surimpression dans le ciel.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Trois bustes géants d'Oscar ainsi que du texte parasite apparaissent dans le ciel en arrière-plan.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « What can I tell us coaches play what sale all right my name is Erbis »."
+     }
+    ]
+   }
+  }
+ },
+ "4075e1b30f0e4c7da3ed8702d961145b": {
+  "titre": "Le robot perdu",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "definition_maitre": "768p",
+   "essais_maitre": 3,
+   "sequences": 8
+  },
+  "statut": "en cours",
+  "journal": [
+   {
+    "le": 1791082944,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "18f80a8dc4154bf6ab829f58cf8a45e1",
+    "verdict": "defaut",
+    "defauts": [
+     "Leila disparaît brutalement du premier plan gauche pour réapparaître au milieu du jardin, avant de se retéléporter vers la gauche à l'image 25.",
+     "Le clip maître n'a pas fait la coupe du plan 2 : rejouez-le avant de le déplier."
+    ],
+    "sequence": 1
+   },
+   {
+    "le": 1791083591,
+    "etape": "maitre",
+    "essai": 2,
+    "job": "a091507817764dabaa2acbbf83a19ce2",
+    "verdict": "defaut",
+    "defauts": [
+     "Coupure de caméra non prévue vers un plan rapproché au sol, rompant le plan large statique et faisant disparaître Leila.",
+     "Aucune réplique écrite ; le clip dit : « Få fram en kål på en kål. »."
+    ],
+    "sequence": 1
+   },
+   {
+    "le": 1791084251,
+    "etape": "maitre",
+    "essai": 3,
+    "job": "13033afb6aee49d99c3b2996450f2aab",
+    "verdict": "defaut",
+    "defauts": [
+     "Changement de plan non planifié et faux raccord : la caméra coupe brusquement vers un nouveau cadrage où Leila et la capsule changent de position de manière discontinue, brisant le plan statique continu spécifié."
+    ],
+    "sequence": 1
+   }
+  ],
+  "jugements": {
+   "13033afb6aee49d99c3b2996450f2aab": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 9.0,
+      "quoi": "Changement de plan non planifié et faux raccord : la caméra coupe brusquement vers un nouveau cadrage où Leila et la capsule changent de position de manière discontinue, brisant le plan statique continu spécifié.",
+      "cause": "video"
+     }
+    ]
+   },
+   "18f80a8dc4154bf6ab829f58cf8a45e1": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 10.5,
+      "quoi": "Leila disparaît brutalement du premier plan gauche pour réapparaître au milieu du jardin, avant de se retéléporter vers la gauche à l'image 25.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Le clip maître n'a pas fait la coupe du plan 2 : rejouez-le avant de le déplier.",
+      "cause": "video"
+     }
+    ]
+   },
+   "a091507817764dabaa2acbbf83a19ce2": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 2.5,
+      "quoi": "Coupure de caméra non prévue vers un plan rapproché au sol, rompant le plan large statique et faisant disparaître Leila.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « Få fram en kål på en kål. »."
+     }
+    ]
+   }
+  }
+ },
+ "4c343455f7b9470888caea79758ecc45": {
+  "titre": "Le robot perdu",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "definition_maitre": "768p",
+   "essais_maitre": 3,
+   "sequences": 8,
+   "longueur_plan": 362
+  },
+  "statut": "arrete",
+  "journal": [],
+  "jugements": {}
+ },
+ "4cf19f25d3bb4f7caeae099935621abd": {
+  "titre": "Le phare",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "essais_maitre": 3
+  },
+  "statut": "arrete",
+  "journal": [
+   {
+    "le": 1791056157,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "a65eacacdc554a6a98edb98bc42c55e0",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar saute brusquement vers la droite au lieu d'avancer progressivement.",
+     "Oscar apparaît dédoublé : deux occurrences identiques du personnage sont présentes simultanément sur et près de l'escalier."
+    ]
+   },
+   {
+    "le": 1791056936,
+    "etape": "maitre",
+    "essai": 2,
+    "job": "a68742ba857747e288c5f9476e5fd04c",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar saute brusquement du côté droit vers le côté gauche du cadre entre les images 4 et 5.",
+     "Oscar apparaît dédoublé, un second personnage identique marchant à ses côtés.",
+     "Superposition parasite en transparence du plan intérieur et de la silhouette d'Oscar par-dessus la scène marine."
+    ]
+   },
+   {
+    "le": 1791057660,
+    "etape": "maitre",
+    "essai": 3,
+    "job": "9d4551f5abb1412b93c8f78634082d86",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar saute brusquement du centre de la pièce vers la gauche près de la fenêtre, répétant son déplacement."
+    ]
+   }
+  ],
+  "jugements": {
+   "9d4551f5abb1412b93c8f78634082d86": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "Oscar saute brusquement du centre de la pièce vers la gauche près de la fenêtre, répétant son déplacement.",
+      "cause": "video"
+     }
+    ]
+   },
+   "a65eacacdc554a6a98edb98bc42c55e0": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.12,
+      "quoi": "Oscar saute brusquement vers la droite au lieu d'avancer progressivement.",
+      "cause": "video"
+     },
+     {
+      "t_s": 3.5,
+      "quoi": "Oscar apparaît dédoublé : deux occurrences identiques du personnage sont présentes simultanément sur et près de l'escalier.",
+      "cause": "video"
+     }
+    ]
+   },
+   "a68742ba857747e288c5f9476e5fd04c": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "Oscar saute brusquement du côté droit vers le côté gauche du cadre entre les images 4 et 5.",
+      "cause": "video"
+     },
+     {
+      "t_s": 1.5,
+      "quoi": "Oscar apparaît dédoublé, un second personnage identique marchant à ses côtés.",
+      "cause": "video"
+     },
+     {
+      "t_s": 8.0,
+      "quoi": "Superposition parasite en transparence du plan intérieur et de la silhouette d'Oscar par-dessus la scène marine.",
+      "cause": "video"
+     }
+    ]
+   }
+  }
+ },
+ "51dc4f2017d2473f83ecc26c230fa2a8": {
+  "titre": "Le phare",
+  "reglages": {
+   "plans_max": 2,
+   "longueur_maitre": 124,
+   "definition": "480p",
+   "essais_maitre": 1
+  },
+  "statut": "fini",
+  "journal": [
+   {
+    "le": 1791054408,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "0913e506854944be9cc9bd1d7f0268e4",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar ne monte pas l'escalier et n'allume pas la lanterne avant la coupe.",
+     "Importants artefacts visuels noirs en forme d'arches au-dessus du bateau de pêche."
+    ]
+   },
+   {
+    "le": 1791054410,
+    "etape": "deplier",
+    "clips": [
+     "1859cf7c9a784d2a9001d38b652c9b7c",
+     "4c78e011ab524f839f8926fb8cea198d"
+    ],
+    "cles": [
+     [
+      0,
+      61
+     ],
+     [
+      63,
+      123
+     ]
+    ]
+   },
+   {
+    "le": 1791054536,
+    "etape": "clip",
+    "plan": 1,
+    "job": "1859cf7c9a784d2a9001d38b652c9b7c",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar n'atteint jamais le haut de l'escalier et n'allume pas la lanterne ; la majorité des actions prévues par le texte ne sont pas réalisées."
+    ]
+   },
+   {
+    "le": 1791054765,
+    "etape": "clip_rejoue",
+    "plan": 1,
+    "job": "d68fe9d8a2dd4f7d8579ca4d6d46163c",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar ne monte pas l'escalier jusqu'au sommet et n'actionne pas l'interrupteur ; la lanterne ne s'allume jamais."
+    ]
+   },
+   {
+    "le": 1791054780,
+    "etape": "clip",
+    "plan": 2,
+    "job": "4c78e011ab524f839f8926fb8cea198d",
+    "verdict": "defaut",
+    "defauts": [
+     "Des artefacts visuels en forme de grandes arches sombres apparaissent au-dessus du bateau de pêche et persistent tout au long du plan."
+    ]
+   },
+   {
+    "le": 1791054901,
+    "etape": "clip_rejoue",
+    "plan": 2,
+    "job": "79c5981634534728b32db63158b14e00",
+    "verdict": "defaut",
+    "defauts": [
+     "Saut brutal entre les images 1 et 2 : le phare s'allume instantanément et le bateau se téléporte dans le faisceau lumineux, suivi de l'apparition d'arches anormales au-dessus du bateau.",
+     "Des arches et traînées graphiques anormales apparaissent au-dessus du bateau de pêche dans le ciel."
+    ]
+   },
+   {
+    "le": 1791054902,
+    "etape": "montage",
+    "job": "a649f70355bb43ed992d01b446bbc25b"
+   }
+  ],
+  "jugements": {
+   "0913e506854944be9cc9bd1d7f0268e4": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 2.0,
+      "quoi": "Oscar ne monte pas l'escalier et n'allume pas la lanterne avant la coupe.",
+      "cause": "texte"
+     },
+     {
+      "t_s": 2.5,
+      "quoi": "Importants artefacts visuels noirs en forme d'arches au-dessus du bateau de pêche.",
+      "cause": "video"
+     }
+    ]
+   },
+   "1859cf7c9a784d2a9001d38b652c9b7c": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 4.5,
+      "quoi": "Oscar n'atteint jamais le haut de l'escalier et n'allume pas la lanterne ; la majorité des actions prévues par le texte ne sont pas réalisées.",
+      "cause": "video"
+     }
+    ]
+   },
+   "4c78e011ab524f839f8926fb8cea198d": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 1.0,
+      "quoi": "Des artefacts visuels en forme de grandes arches sombres apparaissent au-dessus du bateau de pêche et persistent tout au long du plan.",
+      "cause": "video"
+     }
+    ]
+   },
+   "79c5981634534728b32db63158b14e00": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.12,
+      "quoi": "Saut brutal entre les images 1 et 2 : le phare s'allume instantanément et le bateau se téléporte dans le faisceau lumineux, suivi de l'apparition d'arches anormales au-dessus du bateau.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.5,
+      "quoi": "Des arches et traînées graphiques anormales apparaissent au-dessus du bateau de pêche dans le ciel.",
+      "cause": "video"
+     }
+    ]
+   },
+   "d68fe9d8a2dd4f7d8579ca4d6d46163c": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 4.5,
+      "quoi": "Oscar ne monte pas l'escalier jusqu'au sommet et n'actionne pas l'interrupteur ; la lanterne ne s'allume jamais.",
+      "cause": "video"
+     }
+    ]
+   }
+  }
+ },
+ "594d9946be584441ba28e8cc0ea811cb": {
+  "titre": "Le robot perdu",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "definition_maitre": "768p",
+   "essais_maitre": 3,
+   "sequences": 8
+  },
+  "statut": "en cours",
+  "journal": [],
+  "jugements": {}
+ },
+ "661320250521489facaf554a5abe6171": {
+  "titre": "Le robot perdu",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "definition_maitre": "768p",
+   "essais_maitre": 3,
+   "sequences": 8,
+   "longueur_plan": 362
+  },
+  "statut": "en cours",
+  "journal": [
+   {
+    "le": 1791109659,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "1b3da5597b9c4976ade4ce3070283966",
+    "verdict": "defaut",
+    "defauts": [
+     "Une parcelle d'herbe circulaire apparaît soudainement sur le bitume sous la capsule.",
+     "L'apparence de Pixel n'est pas conforme à l'image de référence, présentant un visage à écran noir au lieu d'une tête mécanique métallique sphérique."
+    ]
+   },
+   {
+    "le": 1791110993,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "7b0ec7ce21894a91b9e4f7e95b456f60",
+    "verdict": "defaut",
+    "defauts": [
+     "La capsule argentée flotte et s'arrête en plein air à gauche de Leila au lieu de tomber sur l'herbe.",
+     "Une image du plan 4 montrant le robot sur le patio apparaît prématurément avant la fin du plan 2 et le déroulement du plan 3."
+    ]
+   },
+   {
+    "le": 1791111675,
+    "etape": "maitre",
+    "essai": 2,
+    "job": "6cdf56f783344445a2f63a82badb20e1",
+    "verdict": "defaut",
+    "defauts": [
+     "La capsule saute brusquement vers le centre et vers le haut avant de repartir vers la gauche à l'image 7, brisant sa trajectoire de chute.",
+     "L'apparence de Pixel n'est pas conforme à l'image de référence : il possède des oreilles ou antennes proéminentes et des yeux ovales lumineux différents du modèle mécanique d'origine.",
+     "Pixel disparaît brusquement du plan entre les images 24 et 26 sans raison."
+    ]
+   },
+   {
+    "le": 1791112339,
+    "etape": "maitre",
+    "essai": 3,
+    "job": "03e535f566974e8d8ed5c0767bc89f59",
+    "verdict": "defaut",
+    "defauts": [
+     "Apparition soudaine de végétation (fleurs au premier plan, pelouse à l'arrière) et de la capsule argentée qui n'existaient pas sur les images précédentes.",
+     "L'action du premier plan se déroule dans une rue urbaine bitumée au lieu du jardin avec pelouse requis par le texte."
+    ]
+   },
+   {
+    "le": 1791113185,
+    "etape": "deplier",
+    "clips": [
+     "0d87dd80dc924dfb9626b7e5172b231e",
+     "3e1c304219bb4c39902d5d36dfdc07df",
+     "156cb61b70fe42f9aa830480dfa315a1",
+     "7e7cc9e5fa014f47b1556a84aac20960",
+     "0241255b9e2540ce9929df4211e0f81c",
+     "ce70c0d54fcb48bf8af2638e5d04ba73",
+     "d8553f38c6b545349495911c60273736",
+     "dca64be7c369422ca818e887ce543bbf"
+    ],
+    "cles": [
+     [
+      0,
+      44
+     ],
+     [
+      46,
+      86
+     ],
+     [
+      88,
+      130
+     ],
+     [
+      132,
+      173
+     ],
+     [
+      175,
+      222
+     ],
+     [
+      224,
+      271
+     ],
+     [
+      273,
+      317
+     ],
+     [
+      319,
+      361
+     ]
+    ],
+    "retouches": {
+     "1": "retouchée par l'image du Studio (1 fiches, dessin 1), fautes restantes : Leila appears duplicated and distorted, hovering over herself.",
+     "2": "retouchée par l'image du Studio (1 fiches, dessin 3), fautes restantes : Leila is tilting her head down and looking in a different direction than in image 1.",
+     "3": "retouchée par l'image du Studio (2 fiches, dessin 1), fautes restantes : Pixel does not match his reference design, shape, and metallic material from image 4.",
+     "4": "retouchée par l'image du Studio (1 fiches, dessin 1), fautes restantes : Pixel is added to image 2 while not present in image 1.",
+     "5": "retouchée par l'image du Studio (2 fiches, dessin 1), fautes restantes : A metallic cylinder object has been added on the grass at the bottom left of image 2. ; Pixel does not match his reference photo, retaining the original head and face design instead of the spherical camera-eyed head.",
+     "6": "retouchée par l'image du Studio (1 fiches, dessin 1), fautes restantes : A silver capsule-shaped object was added on the grass to the left of Leila.",
+     "7": "retouchée par l'image du Studio (2 fiches, dessin 1), fautes restantes : Pixel does not match the reference photo's head shape, features, and mechanical design.",
+     "8": "retouchée par l'image du Studio (1 fiches), contrôle ok au dessin 1"
+    },
+    "departs": {
+     "1": "3d496af989e4164c788916c0",
+     "2": "34d6c4bfb0deabfaedf7bf89",
+     "3": "f2593f1fc3bc5325fe7ddcf3",
+     "4": "a8947d9e51a961b56d9d84c1",
+     "5": "69b5bf3efaf35d2c15b2a670",
+     "6": "4c3702f25d39080c98915b96",
+     "7": "3b004040b5d1942c90bf2011",
+     "8": "d1bb093a56a979b910e2e294"
+    }
+   },
+   {
+    "le": 1791113851,
+    "etape": "clip",
+    "plan": 1,
+    "job": "0d87dd80dc924dfb9626b7e5172b231e",
+    "verdict": "defaut",
+    "defauts": [
+     "D'épaisses branches de saule apparaissent brusquement en haut du cadre sans transition.",
+     "Leila rétrécit et s'enfonce dans le sol jusqu'à disparaître totalement du cadre."
+    ]
+   },
+   {
+    "le": 1791115149,
+    "etape": "clip_rejoue",
+    "plan": 1,
+    "job": "bef774e31dc34d77be2e62e62bfd7e65",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791115164,
+    "etape": "clip",
+    "plan": 2,
+    "job": "3e1c304219bb4c39902d5d36dfdc07df",
+    "verdict": "defaut",
+    "defauts": [
+     "Un second couvercle apparaît sur la capsule alors que le premier est déjà ouvert sur le côté, suivi d'une multiplication anormale de couvercles autour de l'objet."
+    ]
+   },
+   {
+    "le": 1791116453,
+    "etape": "clip_rejoue",
+    "plan": 2,
+    "job": "64c924b88c2e428188e61b0b39b58098",
+    "verdict": "defaut",
+    "defauts": [
+     "Le couvercle de la capsule flotte en l'air à gauche sans être soutenu ni manipulé.",
+     "Un second couvercle identique apparaît à droite et flotte également dans le vide, créant un dédoublement de l'objet."
+    ]
+   },
+   {
+    "le": 1791116487,
+    "etape": "clip",
+    "plan": 3,
+    "job": "156cb61b70fe42f9aa830480dfa315a1",
+    "verdict": "defaut",
+    "defauts": [
+     "Pixel n'est pas conforme à l'image de référence (écran numérique noir au lieu d'une tête sphérique métallique aux objectifs mécaniques) et reste éveillé et redressé au lieu d'être allongé endormi."
+    ]
+   },
+   {
+    "le": 1791117744,
+    "etape": "clip_rejoue",
+    "plan": 3,
+    "job": "b0246f9fb4fd41eb8244dd8696f48a9c",
+    "verdict": "defaut",
+    "defauts": [
+     "Leila et la capsule se téléportent brutalement à un autre endroit du jardin d'une image à l'autre, changeant continuellement de position.",
+     "Pixel n'est pas conforme à son image de référence (visage avec écran noir et yeux numériques au lieu d'une tête entièrement métallique avec yeux mécaniques) et il est éveillé au lieu de dormir.",
+     "Coupe brutale au sein du plan, passant instantanément d'un plan large au sol à une vue plongeante."
+    ]
+   },
+   {
+    "le": 1791117762,
+    "etape": "clip",
+    "plan": 4,
+    "job": "7e7cc9e5fa014f47b1556a84aac20960",
+    "verdict": "defaut",
+    "defauts": [
+     "Pixel est visible en double dans la scène avec un second robot présent à droite.",
+     "Apparition d'un second robot miniature sur la droite non mentionné dans le texte."
+    ]
+   },
+   {
+    "le": 1791118995,
+    "etape": "clip_rejoue",
+    "plan": 4,
+    "job": "da09918a69044e17a1ba58fbfea1e3c9",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791119017,
+    "etape": "clip",
+    "plan": 5,
+    "job": "0241255b9e2540ce9929df4211e0f81c",
+    "verdict": "defaut",
+    "defauts": [
+     "Apparition d'un fondu enchaîné parasite créant une double exposition des personnages et un changement brutal de décor.",
+     "Coupure brutale de plan : transition immédiate d'un plan large extérieur à un plan moyen cadré sur la vitre, faisant disparaître le ciel étoilé.",
+     "Aucune réplique écrite ; le clip dit : « Help me. I'm sorry, my friend. I'm sorry. I'm sorry for what you did to me. It's okay. I'm sorry. »."
+    ]
+   },
+   {
+    "le": 1791120273,
+    "etape": "clip_rejoue",
+    "plan": 5,
+    "job": "852a70fe83824b0b80304e0fa25964a8",
+    "verdict": "defaut",
+    "defauts": [
+     "La lune apparaît soudainement dans le ciel puis traverse l'arrière-plan à une vitesse anormale de manière répétée."
+    ]
+   },
+   {
+    "le": 1791120297,
+    "etape": "clip",
+    "plan": 6,
+    "job": "ce70c0d54fcb48bf8af2638e5d04ba73",
+    "verdict": "defaut",
+    "defauts": [
+     "Une lampe torche flotte dans les airs au-dessus de l'herbe sur la gauche de l'image, apparaissant en double.",
+     "La lampe torche est allumée alors qu'elle devrait être éteinte.",
+     "Changement de plan brutal (cut) vers un gros plan au sein d'un plan unique."
+    ]
+   },
+   {
+    "le": 1791121541,
+    "etape": "clip_rejoue",
+    "plan": 6,
+    "job": "360111ccd0034c9ab49369ffe4e7c087",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791121559,
+    "etape": "clip",
+    "plan": 7,
+    "job": "d8553f38c6b545349495911c60273736",
+    "verdict": "defaut",
+    "defauts": [
+     "L'apparence du robot Pixel ne correspond pas à l'image de référence (présence d'antennes lumineuses et écran au lieu d'une sphère métallique avec objectifs).",
+     "Aucune réplique écrite ; le clip dit : « What does Diary see? Hello? A slang humor, that's all it is. »."
+    ]
+   },
+   {
+    "le": 1791122790,
+    "etape": "clip_rejoue",
+    "plan": 7,
+    "job": "318a542a9f1e467988d21c74cf86074b",
+    "verdict": "defaut",
+    "defauts": [
+     "Dédoublement du robot Pixel, présent à la fois à gauche et à droite de Leila.",
+     "Leila disparaît du centre de l'image tandis que le décor change brutalement et qu'un troisième robot apparaît.",
+     "Aucune réplique écrite ; le clip dit : « The most important thing in the world is the food that we eat. The most important thing »."
+    ]
+   },
+   {
+    "le": 1791122813,
+    "etape": "clip",
+    "plan": 8,
+    "job": "dca64be7c369422ca818e887ce543bbf",
+    "verdict": "defaut",
+    "defauts": [
+     "L'étoile filante recommence sa traversée du ciel alors que le mouvement précédent était terminé.",
+     "Leila regarde déjà vers le ciel dès le début au lieu d'être tournée vers la droite et de lever la tête après le passage de l'étoile filante."
+    ]
+   },
+   {
+    "le": 1791123460,
+    "etape": "clip_rejoue",
+    "plan": 8,
+    "job": "fa7fd7cd8f354087bbf49c672ebc58ad",
+    "verdict": "defaut",
+    "defauts": [
+     "L'étoile filante réapparaît à gauche et répète sa traversée en boucle au lieu de disparaître.",
+     "Des rideaux et un encadrement de baie vitrée apparaissent et se referment sur la scène, masquant le ciel étoilé et modifiant complètement le décor extérieur prévu."
+    ]
+   },
+   {
+    "le": 1791123554,
+    "etape": "montage",
+    "job": "0b5305259c774fed97a57b26a7306055"
+   }
+  ],
+  "jugements": {
+   "0241255b9e2540ce9929df4211e0f81c": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.25,
+      "quoi": "Apparition d'un fondu enchaîné parasite créant une double exposition des personnages et un changement brutal de décor.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.5,
+      "quoi": "Coupure brutale de plan : transition immédiate d'un plan large extérieur à un plan moyen cadré sur la vitre, faisant disparaître le ciel étoilé.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « Help me. I'm sorry, my friend. I'm sorry. I'm sorry for what you did to me. It's okay. I'm sorry. »."
+     }
+    ]
+   },
+   "03e535f566974e8d8ed5c0767bc89f59": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "Apparition soudaine de végétation (fleurs au premier plan, pelouse à l'arrière) et de la capsule argentée qui n'existaient pas sur les images précédentes.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "L'action du premier plan se déroule dans une rue urbaine bitumée au lieu du jardin avec pelouse requis par le texte.",
+      "cause": "video"
+     }
+    ]
+   },
+   "0d87dd80dc924dfb9626b7e5172b231e": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 3.0,
+      "quoi": "D'épaisses branches de saule apparaissent brusquement en haut du cadre sans transition.",
+      "cause": "video"
+     },
+     {
+      "t_s": 6.0,
+      "quoi": "Leila rétrécit et s'enfonce dans le sol jusqu'à disparaître totalement du cadre.",
+      "cause": "video"
+     }
+    ]
+   },
+   "156cb61b70fe42f9aa830480dfa315a1": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Pixel n'est pas conforme à l'image de référence (écran numérique noir au lieu d'une tête sphérique métallique aux objectifs mécaniques) et reste éveillé et redressé au lieu d'être allongé endormi.",
+      "cause": "video"
+     }
+    ]
+   },
+   "1b3da5597b9c4976ade4ce3070283966": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.75,
+      "quoi": "Une parcelle d'herbe circulaire apparaît soudainement sur le bitume sous la capsule.",
+      "cause": "video"
+     },
+     {
+      "t_s": 4.5,
+      "quoi": "L'apparence de Pixel n'est pas conforme à l'image de référence, présentant un visage à écran noir au lieu d'une tête mécanique métallique sphérique.",
+      "cause": "video"
+     }
+    ]
+   },
+   "318a542a9f1e467988d21c74cf86074b": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 5.5,
+      "quoi": "Dédoublement du robot Pixel, présent à la fois à gauche et à droite de Leila.",
+      "cause": "video"
+     },
+     {
+      "t_s": 6.5,
+      "quoi": "Leila disparaît du centre de l'image tandis que le décor change brutalement et qu'un troisième robot apparaît.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « The most important thing in the world is the food that we eat. The most important thing »."
+     }
+    ]
+   },
+   "360111ccd0034c9ab49369ffe4e7c087": {
+    "verdict": "ok",
+    "defauts": []
+   },
+   "3e1c304219bb4c39902d5d36dfdc07df": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 10.5,
+      "quoi": "Un second couvercle apparaît sur la capsule alors que le premier est déjà ouvert sur le côté, suivi d'une multiplication anormale de couvercles autour de l'objet.",
+      "cause": "video"
+     }
+    ]
+   },
+   "64c924b88c2e428188e61b0b39b58098": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 10.5,
+      "quoi": "Le couvercle de la capsule flotte en l'air à gauche sans être soutenu ni manipulé.",
+      "cause": "video"
+     },
+     {
+      "t_s": 12.0,
+      "quoi": "Un second couvercle identique apparaît à droite et flotte également dans le vide, créant un dédoublement de l'objet.",
+      "cause": "video"
+     }
+    ]
+   },
+   "6cdf56f783344445a2f63a82badb20e1": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.62,
+      "quoi": "La capsule saute brusquement vers le centre et vers le haut avant de repartir vers la gauche à l'image 7, brisant sa trajectoire de chute.",
+      "cause": "video"
+     },
+     {
+      "t_s": 3.0,
+      "quoi": "L'apparence de Pixel n'est pas conforme à l'image de référence : il possède des oreilles ou antennes proéminentes et des yeux ovales lumineux différents du modèle mécanique d'origine.",
+      "cause": "video"
+     },
+     {
+      "t_s": 12.0,
+      "quoi": "Pixel disparaît brusquement du plan entre les images 24 et 26 sans raison.",
+      "cause": "video"
+     }
+    ]
+   },
+   "7b0ec7ce21894a91b9e4f7e95b456f60": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "La capsule argentée flotte et s'arrête en plein air à gauche de Leila au lieu de tomber sur l'herbe.",
+      "cause": "video"
+     },
+     {
+      "t_s": 3.5,
+      "quoi": "Une image du plan 4 montrant le robot sur le patio apparaît prématurément avant la fin du plan 2 et le déroulement du plan 3.",
+      "cause": "video"
+     }
+    ]
+   },
+   "7e7cc9e5fa014f47b1556a84aac20960": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Pixel est visible en double dans la scène avec un second robot présent à droite.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Apparition d'un second robot miniature sur la droite non mentionné dans le texte.",
+      "cause": "video"
+     }
+    ]
+   },
+   "852a70fe83824b0b80304e0fa25964a8": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 7.5,
+      "quoi": "La lune apparaît soudainement dans le ciel puis traverse l'arrière-plan à une vitesse anormale de manière répétée.",
+      "cause": "video"
+     }
+    ]
+   },
+   "b0246f9fb4fd41eb8244dd8696f48a9c": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.12,
+      "quoi": "Leila et la capsule se téléportent brutalement à un autre endroit du jardin d'une image à l'autre, changeant continuellement de position.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Pixel n'est pas conforme à son image de référence (visage avec écran noir et yeux numériques au lieu d'une tête entièrement métallique avec yeux mécaniques) et il est éveillé au lieu de dormir.",
+      "cause": "video"
+     },
+     {
+      "t_s": 4.5,
+      "quoi": "Coupe brutale au sein du plan, passant instantanément d'un plan large au sol à une vue plongeante.",
+      "cause": "video"
+     }
+    ]
+   },
+   "bef774e31dc34d77be2e62e62bfd7e65": {
+    "verdict": "ok",
+    "defauts": []
+   },
+   "ce70c0d54fcb48bf8af2638e5d04ba73": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Une lampe torche flotte dans les airs au-dessus de l'herbe sur la gauche de l'image, apparaissant en double.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "La lampe torche est allumée alors qu'elle devrait être éteinte.",
+      "cause": "video"
+     },
+     {
+      "t_s": 6.0,
+      "quoi": "Changement de plan brutal (cut) vers un gros plan au sein d'un plan unique.",
+      "cause": "texte"
+     }
+    ]
+   },
+   "d8553f38c6b545349495911c60273736": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "L'apparence du robot Pixel ne correspond pas à l'image de référence (présence d'antennes lumineuses et écran au lieu d'une sphère métallique avec objectifs).",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « What does Diary see? Hello? A slang humor, that's all it is. »."
+     }
+    ]
+   },
+   "da09918a69044e17a1ba58fbfea1e3c9": {
+    "verdict": "ok",
+    "defauts": []
+   },
+   "dca64be7c369422ca818e887ce543bbf": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "L'étoile filante recommence sa traversée du ciel alors que le mouvement précédent était terminé.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Leila regarde déjà vers le ciel dès le début au lieu d'être tournée vers la droite et de lever la tête après le passage de l'étoile filante.",
+      "cause": "video"
+     }
+    ]
+   },
+   "fa7fd7cd8f354087bbf49c672ebc58ad": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "L'étoile filante réapparaît à gauche et répète sa traversée en boucle au lieu de disparaître.",
+      "cause": "video"
+     },
+     {
+      "t_s": 2.0,
+      "quoi": "Des rideaux et un encadrement de baie vitrée apparaissent et se referment sur la scène, masquant le ciel étoilé et modifiant complètement le décor extérieur prévu.",
+      "cause": "video"
+     }
+    ]
+   }
+  }
+ },
+ "a8ce953270da4ae3b67dd6afb5894157": {
+  "titre": "Le phare",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "definition_maitre": "480p",
+   "essais_maitre": 3
+  },
+  "statut": "fini",
+  "journal": [
+   {
+    "le": 1791065103,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "dc28db1ea6ca478bb9347b08bae9323e",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791065105,
+    "etape": "deplier",
+    "clips": [
+     "24f04c069b6b4250bded40a4fb057cc5",
+     "eba36e23982f49c0918dc1fd30db2bad",
+     "b0e085da0def49a3b07267f1bbb1ee01"
+    ],
+    "cles": [
+     [
+      0,
+      113
+     ],
+     [
+      115,
+      232
+     ],
+     [
+      234,
+      361
+     ]
+    ]
+   },
+   {
+    "le": 1791065333,
+    "etape": "clip",
+    "plan": 1,
+    "job": "24f04c069b6b4250bded40a4fb057cc5",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar saute instantanément du bas des marches vers le milieu de l'escalier entre les images 1 et 2.",
+     "La lanterne posée près de l'ouverture voûtée disparaît, et la grande lanterne projetant un faisceau lumineux demandée par le texte n'apparaît pas."
+    ]
+   },
+   {
+    "le": 1791065657,
+    "etape": "clip_rejoue",
+    "plan": 1,
+    "job": "4fd80a301b4b4228b93c95235af9e80d",
+    "verdict": "defaut",
+    "defauts": [
+     "Oscar se téléporte en bas des escaliers et recommence son ascension en boucle."
+    ]
+   },
+   {
+    "le": 1791065672,
+    "etape": "clip",
+    "plan": 2,
+    "job": "eba36e23982f49c0918dc1fd30db2bad",
+    "verdict": "defaut",
+    "defauts": [
+     "Le bateau se téléporte brutalement de la droite vers la gauche de l'écran, un saut qui se répète également entre les images 8 et 9."
+    ]
+   },
+   {
+    "le": 1791066019,
+    "etape": "clip_rejoue",
+    "plan": 2,
+    "job": "e70b6be98abb4466872624ae319866de",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791066030,
+    "etape": "clip",
+    "plan": 3,
+    "job": "b0e085da0def49a3b07267f1bbb1ee01",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791066036,
+    "etape": "montage",
+    "job": "4eb1079f092b4e7c825738669e609d4b"
+   }
+  ],
+  "jugements": {
+   "24f04c069b6b4250bded40a4fb057cc5": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.12,
+      "quoi": "Oscar saute instantanément du bas des marches vers le milieu de l'escalier entre les images 1 et 2.",
+      "cause": "video"
+     },
+     {
+      "t_s": 3.0,
+      "quoi": "La lanterne posée près de l'ouverture voûtée disparaît, et la grande lanterne projetant un faisceau lumineux demandée par le texte n'apparaît pas.",
+      "cause": "video"
+     }
+    ]
+   },
+   "4fd80a301b4b4228b93c95235af9e80d": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "Oscar se téléporte en bas des escaliers et recommence son ascension en boucle.",
+      "cause": "video"
+     }
+    ]
+   },
+   "b0e085da0def49a3b07267f1bbb1ee01": {
+    "verdict": "ok",
+    "defauts": []
+   },
+   "dc28db1ea6ca478bb9347b08bae9323e": {
+    "verdict": "ok",
+    "defauts": []
+   },
+   "e70b6be98abb4466872624ae319866de": {
+    "verdict": "ok",
+    "defauts": []
+   },
+   "eba36e23982f49c0918dc1fd30db2bad": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 2.0,
+      "quoi": "Le bateau se téléporte brutalement de la droite vers la gauche de l'écran, un saut qui se répète également entre les images 8 et 9.",
+      "cause": "video"
+     }
+    ]
+   }
+  }
+ },
+ "ab1c68aaa0ae49458a1be41efdc16701": {
+  "titre": "Le robot perdu",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "definition_maitre": "768p",
+   "essais_maitre": 3,
+   "sequences": 8
+  },
+  "statut": "en cours",
+  "journal": [
+   {
+    "le": 1791085599,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "7373ecc1655c4cc48c230c8411e44a95",
+    "verdict": "defaut",
+    "defauts": [
+     "Une coupe franche intervient alors que la description demandait une transition continue sans coupure.",
+     "La capsule réapparaît subitement à gauche après s'être posée à droite, puis glisse sur l'herbe de façon non physique."
+    ],
+    "sequence": 1
+   },
+   {
+    "le": 1791086303,
+    "etape": "maitre",
+    "essai": 2,
+    "job": "3680f3a5a6a048a7a9c7abff2ed29e84",
+    "verdict": "defaut",
+    "defauts": [
+     "Des tiges de bambou apparaissent soudainement au premier plan et clignotent/sautent d'un côté à l'autre sans continuité physique.",
+     "Une capsule géante apparaît soudainement au premier plan avant de se téléporter en petite taille en haut à droite à l'image suivante."
+    ],
+    "sequence": 1
+   },
+   {
+    "le": 1791086951,
+    "etape": "maitre",
+    "essai": 3,
+    "job": "17af192902164585a65460938c93ed1d",
+    "verdict": "defaut",
+    "defauts": [
+     "Apparition en surimpression semi-transparente d'un plan rapproché de Leila, créant un dédoublement non sollicité avec sa silhouette visible au fond."
+    ],
+    "sequence": 1
+   }
+  ],
+  "jugements": {
+   "17af192902164585a65460938c93ed1d": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 3.5,
+      "quoi": "Apparition en surimpression semi-transparente d'un plan rapproché de Leila, créant un dédoublement non sollicité avec sa silhouette visible au fond.",
+      "cause": "video"
+     }
+    ]
+   },
+   "3680f3a5a6a048a7a9c7abff2ed29e84": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.5,
+      "quoi": "Des tiges de bambou apparaissent soudainement au premier plan et clignotent/sautent d'un côté à l'autre sans continuité physique.",
+      "cause": "video"
+     },
+     {
+      "t_s": 8.0,
+      "quoi": "Une capsule géante apparaît soudainement au premier plan avant de se téléporter en petite taille en haut à droite à l'image suivante.",
+      "cause": "video"
+     }
+    ]
+   },
+   "7373ecc1655c4cc48c230c8411e44a95": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 8.0,
+      "quoi": "Une coupe franche intervient alors que la description demandait une transition continue sans coupure.",
+      "cause": "video"
+     },
+     {
+      "t_s": 12.0,
+      "quoi": "La capsule réapparaît subitement à gauche après s'être posée à droite, puis glisse sur l'herbe de façon non physique.",
+      "cause": "video"
+     }
+    ]
+   }
+  }
+ },
+ "d3e2bf9a299d464bb02f72a558ff43db": {
+  "titre": "Le robot perdu",
+  "reglages": {
+   "plans_max": 8,
+   "longueur_maitre": 362,
+   "definition": "768p",
+   "definition_maitre": "768p",
+   "essais_maitre": 3,
+   "sequences": 8,
+   "longueur_plan": 362
+  },
+  "statut": "en cours",
+  "journal": [
+   {
+    "le": 1791127997,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "73b915f07e8d4a18a1a49dae58fe5ad5",
+    "verdict": "defaut",
+    "defauts": [
+     "Le clip maître n'a pas fait la coupe du plan 8 : rejouez-le avant de le déplier."
+    ]
+   },
+   {
+    "le": 1791128708,
+    "etape": "maitre",
+    "essai": 2,
+    "job": "8e0af9889c40434cae6dc31ff2d9f91b",
+    "verdict": "defaut",
+    "defauts": [
+     "Le clip maître n'a pas fait la coupe du plan 8 : rejouez-le avant de le déplier."
+    ]
+   },
+   {
+    "le": 1791129416,
+    "etape": "maitre",
+    "essai": 3,
+    "job": "bccd6fe6213d48ea82a3f51295a415d5",
+    "verdict": "defaut",
+    "defauts": [
+     "L'apparence du robot Pixel n'est pas conforme à l'image de référence : sa tête comporte deux antennes lumineuses absentes de la référence.",
+     "Le clip maître n'a pas fait la coupe du plan 7, 8 : rejouez-le avant de le déplier."
+    ]
+   },
+   {
+    "le": 1791130367,
+    "etape": "deplier",
+    "clips": [
+     "9c644bf911f24e19b41ce8c3904a5a7c",
+     "ec180f9cb26c461eaea1f8bcc2cf9196",
+     "5f3b2e16bc3a409a8ef07423bc38d340",
+     "fe78c301083c43d1aade4bcd8868f709",
+     "0ada54684d22411893b3dec92bb0a600",
+     "67e6c0febf9a43cab3ed43f95c04964d",
+     "269a5e3762f84d338cbb2002781cd5ad",
+     "68635c3422894a1f9ecf38cdc4e27fbe"
+    ],
+    "cles": [
+     [
+      0,
+      45
+     ],
+     [
+      47,
+      88
+     ],
+     [
+      90,
+      132
+     ],
+     [
+      134,
+      179
+     ],
+     [
+      181,
+      226
+     ],
+     [
+      228,
+      275
+     ],
+     [
+      277,
+      317
+     ],
+     [
+      317,
+      361
+     ]
+    ],
+    "retouches": {
+     "1": "retouchée par l'image du Studio (1 fiches, dessin 1), fautes restantes : Leila does not match her reference photo, as the face from image 1 remains unchanged.",
+     "2": "retouchée par l'image du Studio (1 fiches, dessin 1), fautes restantes : Leila's face in image 2 does not match her reference photo.",
+     "3": "retouchée par l'image du Studio (2 fiches, dessin 1), fautes restantes : Leila's face does not match reference image 3. ; Pixel does not match reference image 4 in design, shape, and face details. ; Pixel's pose and head position are altered compared to image 1.",
+     "4": "retouchée par l'image du Studio (2 fiches, dessin 3), fautes restantes : Pixel does not match his reference design, retaining the head shape and antenna from image 1.",
+     "5": "retouchée par l'image du Studio (2 fiches, dessin 3), fautes restantes : Pixel does not match his reference design from image 4.",
+     "6": "retouchée par l'image du Studio (2 fiches, dessin 1), fautes restantes : Pixel does not match the reference photo, lacking the spherical metallic head and camera lens eyes.",
+     "7": "retouchée par l'image du Studio (2 fiches, dessin 3), fautes restantes : Pixel does not match his reference design from image 4.",
+     "8": "retouchée par l'image du Studio (1 fiches, dessin 1), fautes restantes : The flying robot's pose and head position are changed compared to image 1."
+    },
+    "departs": {
+     "1": "3057c0b6072b8e0a1dd301fb",
+     "2": "826e50dffe03a909a61b4554",
+     "3": "02341b149fa7b1cc71f5eee4",
+     "4": "0b128ef981823098ed4d751a",
+     "5": "546c3e92a8f12f75b20e6bbb",
+     "6": "ca0619f9e80127fb2b614095",
+     "7": "7d2b02578e7deadb076294c2",
+     "8": "2cd9f635ec414e9fa0abf7fa"
+    },
+    "continus": [
+     8
+    ]
+   },
+   {
+    "le": 1791131016,
+    "etape": "clip",
+    "plan": 1,
+    "job": "9c644bf911f24e19b41ce8c3904a5a7c",
+    "verdict": "defaut",
+    "defauts": [
+     "Saut brutal de cadrage et de décor : passage instantané d'un plan large en extérieur à un plan rapproché devant une clôture."
+    ]
+   },
+   {
+    "le": 1791132299,
+    "etape": "clip_rejoue",
+    "plan": 1,
+    "job": "ed7652f41fd34573a89266a32b2aabe4",
+    "verdict": "defaut",
+    "defauts": [
+     "Leila change brusquement de position dans le jardin d'une image à l'autre."
+    ]
+   },
+   {
+    "le": 1791132317,
+    "etape": "clip",
+    "plan": 2,
+    "job": "ec180f9cb26c461eaea1f8bcc2cf9196",
+    "verdict": "defaut",
+    "defauts": [
+     "La capsule argentée s'enfonce dans le sol et disparaît complètement du premier plan sans raison avant de réapparaître plus tard.",
+     "Le couvercle de la capsule se dédouble en plusieurs demi-sphères qui lévitent de part et d'autre de manière incohérente."
+    ]
+   },
+   {
+    "le": 1791133558,
+    "etape": "clip_rejoue",
+    "plan": 2,
+    "job": "a7693e380d3043c38ac17b3ab861676f",
+    "verdict": "defaut",
+    "defauts": [
+     "Leila ne marche pas de l'arrière-plan vers le premier plan ; elle reste immobile derrière la capsule dès le début."
+    ]
+   },
+   {
+    "le": 1791133578,
+    "etape": "clip",
+    "plan": 3,
+    "job": "5f3b2e16bc3a409a8ef07423bc38d340",
+    "verdict": "defaut",
+    "defauts": [
+     "Aucune réplique écrite ; le clip dit : « I don't know what else we could make compared to her. We're kinder than you do. I-I'd have told her it mattered it. Lattice? I used Moonlight Pathshaker. »."
+    ]
+   },
+   {
+    "le": 1791134856,
+    "etape": "clip_rejoue",
+    "plan": 3,
+    "job": "df23aeafa6044e96ace7905981c7a612",
+    "verdict": "defaut",
+    "defauts": [
+     "Une sphère robotique en double apparaît fixée dans le battant gauche du couvercle pendant que le robot émerge de la capsule, avant de disparaître soudainement à l'image 6.",
+     "Un changement de plan brutal se produit et la capsule disparaît du décor.",
+     "Aucune réplique écrite ; le clip dit : « YET ARE THE HALF »."
+    ]
+   },
+   {
+    "le": 1791134879,
+    "etape": "clip",
+    "plan": 4,
+    "job": "fe78c301083c43d1aade4bcd8868f709",
+    "verdict": "defaut",
+    "defauts": [
+     "Un double de Leila apparaît sur la gauche, créant un clone non sollicité visible jusqu'à la fin."
+    ]
+   },
+   {
+    "le": 1791136113,
+    "etape": "clip_rejoue",
+    "plan": 4,
+    "job": "48b9a62daf514629858680a6a6bad8d6",
+    "verdict": "defaut",
+    "defauts": [
+     "L'apparence de Pixel ne respecte pas l'image de référence : il possède un visage avec un écran noir numérique et une antenne, au lieu d'une tête entièrement métallique avec des yeux mécaniques intégrés."
+    ]
+   },
+   {
+    "le": 1791136131,
+    "etape": "clip",
+    "plan": 5,
+    "job": "0ada54684d22411893b3dec92bb0a600",
+    "verdict": "defaut",
+    "defauts": [
+     "Dès le début, Leila et Pixel se font déjà face au lieu de faire face à l'horizon, puis ils se tournent vers la caméra au lieu de se tourner l'un vers l'autre.",
+     "Aucune réplique écrite ; le clip dit : « Girls, it's one way. Likely West. How do we have a decent girl? »."
+    ]
+   },
+   {
+    "le": 1791137369,
+    "etape": "clip_rejoue",
+    "plan": 5,
+    "job": "88766b21ab8a42f8a2882c5e4d2e26d1",
+    "verdict": "defaut",
+    "defauts": [
+     "L'action demandée n'est pas respectée : les personnages se font face au lieu de regarder l'horizon puis de se tourner.",
+     "Un deuxième robot Pixel identique apparaît à droite, créant un dédoublement non prévu.",
+     "Un visage géant flottant apparaît au centre de la scène sans justification."
+    ]
+   },
+   {
+    "le": 1791137389,
+    "etape": "clip",
+    "plan": 6,
+    "job": "67e6c0febf9a43cab3ed43f95c04964d",
+    "verdict": "defaut",
+    "defauts": [
+     "La lampe torche est déjà allumée au sol dès le départ et émet ensuite un faisceau continu au lieu d'être initialement éteinte puis d'émettre des flashs."
+    ]
+   },
+   {
+    "le": 1791138672,
+    "etape": "clip_rejoue",
+    "plan": 6,
+    "job": "928bb8b752ae46d7a6a99718c24e7ccb",
+    "verdict": "defaut",
+    "defauts": [
+     "Le robot Pixel apparaît en double : il est présent debout à droite, et une réplique de sa tête/corps métallique est posée au sol entre les deux personnages.",
+     "La lampe torche est déjà allumée dès le début et éclaire Pixel, au lieu d'être éteinte avant d'être pointée vers le ciel.",
+     "Aucune réplique écrite ; le clip dit : « Hello everyone, I am the author of the book, The The »."
+    ]
+   },
+   {
+    "le": 1791138688,
+    "etape": "clip",
+    "plan": 7,
+    "job": "269a5e3762f84d338cbb2002781cd5ad",
+    "verdict": "defaut",
+    "defauts": [
+     "Pixel ne saute pas et ne s'envole pas dans les airs comme décrit, restant au sol jusqu'à la fin.",
+     "Aucune réplique écrite ; le clip dit : « Pucka? Gate! Rolmas! Man, ain't that the way it are. Rolmas ain't the way we've backed. The crime in this gate, point it, it will be more illiterate and barred. Okay, so... »."
+    ]
+   },
+   {
+    "le": 1791139972,
+    "etape": "clip_rejoue",
+    "plan": 7,
+    "job": "8cefb447fffe48f7881cff41874057c0",
+    "verdict": "defaut",
+    "defauts": [
+     "Le robot Pixel apparaît en double dans la même scène, avec deux exemplaires visibles simultanément de part et d'autre ou autour de Leila."
+    ]
+   },
+   {
+    "le": 1791139994,
+    "etape": "clip",
+    "plan": 8,
+    "job": "68635c3422894a1f9ecf38cdc4e27fbe",
+    "verdict": "defaut",
+    "defauts": [
+     "Le robot Pixel flotte anormalement dans le ciel avant de disparaître du cadre.",
+     "Leila et l'ensemble du décor sautent brusquement de la droite vers la gauche de l'écran.",
+     "Un corps robotique blanc apparaît en haut à gauche puis disparaît brutalement dès l'image 2.",
+     "Leila n'est pas cohérente avec l'image de référence, apparaissant sous les traits d'une jeune enfant."
+    ]
+   }
+  ],
+  "jugements": {
+   "0ada54684d22411893b3dec92bb0a600": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Dès le début, Leila et Pixel se font déjà face au lieu de faire face à l'horizon, puis ils se tournent vers la caméra au lieu de se tourner l'un vers l'autre.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « Girls, it's one way. Likely West. How do we have a decent girl? »."
+     }
+    ]
+   },
+   "269a5e3762f84d338cbb2002781cd5ad": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 12.0,
+      "quoi": "Pixel ne saute pas et ne s'envole pas dans les airs comme décrit, restant au sol jusqu'à la fin.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « Pucka? Gate! Rolmas! Man, ain't that the way it are. Rolmas ain't the way we've backed. The crime in this gate, point it, it will be more illiterate and barred. Okay, so... »."
+     }
+    ]
+   },
+   "48b9a62daf514629858680a6a6bad8d6": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "L'apparence de Pixel ne respecte pas l'image de référence : il possède un visage avec un écran noir numérique et une antenne, au lieu d'une tête entièrement métallique avec des yeux mécaniques intégrés.",
+      "cause": "video"
+     }
+    ]
+   },
+   "5f3b2e16bc3a409a8ef07423bc38d340": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « I don't know what else we could make compared to her. We're kinder than you do. I-I'd have told her it mattered it. Lattice? I used Moonlight Pathshaker. »."
+     }
+    ]
+   },
+   "67e6c0febf9a43cab3ed43f95c04964d": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "La lampe torche est déjà allumée au sol dès le départ et émet ensuite un faisceau continu au lieu d'être initialement éteinte puis d'émettre des flashs.",
+      "cause": "video"
+     }
+    ]
+   },
+   "68635c3422894a1f9ecf38cdc4e27fbe": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Le robot Pixel flotte anormalement dans le ciel avant de disparaître du cadre.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.5,
+      "quoi": "Leila et l'ensemble du décor sautent brusquement de la droite vers la gauche de l'écran.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Un corps robotique blanc apparaît en haut à gauche puis disparaît brutalement dès l'image 2.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Leila n'est pas cohérente avec l'image de référence, apparaissant sous les traits d'une jeune enfant.",
+      "cause": "video"
+     }
+    ]
+   },
+   "73b915f07e8d4a18a1a49dae58fe5ad5": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Le clip maître n'a pas fait la coupe du plan 8 : rejouez-le avant de le déplier.",
+      "cause": "video"
+     }
+    ]
+   },
+   "88766b21ab8a42f8a2882c5e4d2e26d1": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "L'action demandée n'est pas respectée : les personnages se font face au lieu de regarder l'horizon puis de se tourner.",
+      "cause": "video"
+     },
+     {
+      "t_s": 3.0,
+      "quoi": "Un deuxième robot Pixel identique apparaît à droite, créant un dédoublement non prévu.",
+      "cause": "video"
+     },
+     {
+      "t_s": 3.5,
+      "quoi": "Un visage géant flottant apparaît au centre de la scène sans justification.",
+      "cause": "video"
+     }
+    ]
+   },
+   "8cefb447fffe48f7881cff41874057c0": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 5.0,
+      "quoi": "Le robot Pixel apparaît en double dans la même scène, avec deux exemplaires visibles simultanément de part et d'autre ou autour de Leila.",
+      "cause": "video"
+     }
+    ]
+   },
+   "8e0af9889c40434cae6dc31ff2d9f91b": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Le clip maître n'a pas fait la coupe du plan 8 : rejouez-le avant de le déplier.",
+      "cause": "video"
+     }
+    ]
+   },
+   "928bb8b752ae46d7a6a99718c24e7ccb": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Le robot Pixel apparaît en double : il est présent debout à droite, et une réplique de sa tête/corps métallique est posée au sol entre les deux personnages.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "La lampe torche est déjà allumée dès le début et éclaire Pixel, au lieu d'être éteinte avant d'être pointée vers le ciel.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « Hello everyone, I am the author of the book, The The »."
+     }
+    ]
+   },
+   "9c644bf911f24e19b41ce8c3904a5a7c": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.12,
+      "quoi": "Saut brutal de cadrage et de décor : passage instantané d'un plan large en extérieur à un plan rapproché devant une clôture.",
+      "cause": "video"
+     }
+    ]
+   },
+   "a7693e380d3043c38ac17b3ab861676f": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Leila ne marche pas de l'arrière-plan vers le premier plan ; elle reste immobile derrière la capsule dès le début.",
+      "cause": "video"
+     }
+    ]
+   },
+   "bccd6fe6213d48ea82a3f51295a415d5": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 3.0,
+      "quoi": "L'apparence du robot Pixel n'est pas conforme à l'image de référence : sa tête comporte deux antennes lumineuses absentes de la référence.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Le clip maître n'a pas fait la coupe du plan 7, 8 : rejouez-le avant de le déplier.",
+      "cause": "video"
+     }
+    ]
+   },
+   "df23aeafa6044e96ace7905981c7a612": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Une sphère robotique en double apparaît fixée dans le battant gauche du couvercle pendant que le robot émerge de la capsule, avant de disparaître soudainement à l'image 6.",
+      "cause": "video"
+     },
+     {
+      "t_s": 12.0,
+      "quoi": "Un changement de plan brutal se produit et la capsule disparaît du décor.",
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Aucune réplique écrite ; le clip dit : « YET ARE THE HALF »."
+     }
+    ]
+   },
+   "ec180f9cb26c461eaea1f8bcc2cf9196": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 3.5,
+      "quoi": "La capsule argentée s'enfonce dans le sol et disparaît complètement du premier plan sans raison avant de réapparaître plus tard.",
+      "cause": "video"
+     },
+     {
+      "t_s": 12.5,
+      "quoi": "Le couvercle de la capsule se dédouble en plusieurs demi-sphères qui lévitent de part et d'autre de manière incohérente.",
+      "cause": "video"
+     }
+    ]
+   },
+   "ed7652f41fd34573a89266a32b2aabe4": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.12,
+      "quoi": "Leila change brusquement de position dans le jardin d'une image à l'autre.",
+      "cause": "video"
+     }
+    ]
+   },
+   "fe78c301083c43d1aade4bcd8868f709": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 5.0,
+      "quoi": "Un double de Leila apparaît sur la gauche, créant un clone non sollicité visible jusqu'à la fin.",
+      "cause": "video"
+     }
+    ]
+   }
+  }
+ },
+ "e3e0b6bc23194abaa8f2e0b07469246d": {
+  "titre": "Le robot perdu",
+  "reglages": {
+   "plans_max": 2,
+   "longueur_maitre": 124,
+   "definition": "480p",
+   "definition_maitre": "480p",
+   "essais_maitre": 1,
+   "sequences": 2
+  },
+  "statut": "fini",
+  "journal": [
+   {
+    "le": 1791081575,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "d16f80b58b2a4a56ae276b296e66fe64",
+    "verdict": "defaut",
+    "defauts": [
+     "L'apparence de Pixel n'est pas conforme à l'image de référence ; il apparaît sous la forme d'une tête cubique jaune pixélisée au lieu d'un robot sphérique en métal argenté."
+    ],
+    "sequence": 1
+   },
+   {
+    "le": 1791081775,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "95259c8f3c7d4486ae75993ca8803522",
+    "verdict": "defaut",
+    "defauts": [
+     "L'apparence de Pixel n'est pas respectée : il apparaît sous la forme d'un cube jaune avec des bras au lieu du robot sphérique métallique de référence."
+    ],
+    "sequence": 2
+   },
+   {
+    "le": 1791081776,
+    "etape": "montage",
+    "job": "9eafac0d105f4df58549907146491347"
+   }
+  ],
+  "jugements": {
+   "95259c8f3c7d4486ae75993ca8803522": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 2.5,
+      "quoi": "L'apparence de Pixel n'est pas respectée : il apparaît sous la forme d'un cube jaune avec des bras au lieu du robot sphérique métallique de référence.",
+      "cause": "video"
+     }
+    ]
+   },
+   "d16f80b58b2a4a56ae276b296e66fe64": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 3.0,
+      "quoi": "L'apparence de Pixel n'est pas conforme à l'image de référence ; il apparaît sous la forme d'une tête cubique jaune pixélisée au lieu d'un robot sphérique en métal argenté.",
+      "cause": "video"
+     }
+    ]
+   }
+  }
+ },
+ "eb1712859bf84052914f5f6d9fe0cc67": {
+  "titre": "Le phare, routage (08/10)",
+  "reglages": {
+   "plans_max": 2,
+   "longueur_maitre": 124,
+   "definition": "480p",
+   "definition_maitre": "480p",
+   "essais_maitre": 1,
+   "routage": true
+  },
+  "statut": "en cours",
+  "journal": [
+   {
+    "le": 1791473969,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "e610774652f647a9a1bbf6563b3078de",
+    "verdict": "defaut",
+    "defauts": [
+     "Le personnage apparaît en double : deux femmes identiques portant chacune une lanterne sont présentes simultanément sur l'escalier.",
+     "Le personnage présent est une jeune femme brune au lieu du vieux gardien de phare montré dans l'image de référence."
+    ]
+   },
+   {
+    "le": 1791474040,
+    "etape": "deplier",
+    "clips": [
+     "05169655ca344f7ab05ebed2541e4629",
+     "cf58ee8a022146929825bd5fa4a1db8c"
+    ],
+    "cles": [
+     [
+      0,
+      62
+     ],
+     [
+      62,
+      123
+     ]
+    ],
+    "retouches": {
+     "1": "aucun personnage nommé : image du maître",
+     "2": "aucun personnage nommé : image du maître"
+    },
+    "departs": {
+     "1": "d90662bd296761f09a034777",
+     "2": "f1b29af371c86e16e2cbfb68"
+    },
+    "continus": null
+   },
+   {
+    "le": 1791474260,
+    "etape": "clip",
+    "plan": 1,
+    "job": "05169655ca344f7ab05ebed2541e4629",
+    "verdict": "defaut",
+    "defauts": [
+     "Le personnage dans la vidéo est une jeune femme brune au lieu du vieux gardien de phare barbu fourni en référence.",
+     "Le personnage se téléporte subitement au bas de l'escalier, recommençant la montée.",
+     "L'image s'éclaircit de 30 % en cours de plan (de 28 à 37) : halo ou lumière qui bave, la prise a dérapé."
+    ]
+   },
+   {
+    "le": 1791474556,
+    "etape": "clip_rejoue",
+    "plan": 1,
+    "job": "9c1d99edced845a1b9e26db59210c0b8",
+    "verdict": "defaut",
+    "defauts": [
+     "Le personnage visible est une jeune femme au lieu du vieux gardien de phare montré dans l'image de référence.",
+     "L'image s'éclaircit de 30 % en cours de plan (de 28 à 37) : halo ou lumière qui bave, la prise a dérapé."
+    ],
+    "causes": [
+     "video"
+    ]
+   },
+   {
+    "le": 1791474647,
+    "etape": "clip",
+    "plan": 2,
+    "job": "cf58ee8a022146929825bd5fa4a1db8c",
+    "verdict": "defaut",
+    "defauts": [
+     "Le personnage présent est une jeune femme au lieu du vieux gardien de phare de l'image de référence."
+    ],
+    "coupe_s": 0.5
+   },
+   {
+    "le": 1791474654,
+    "etape": "montage",
+    "job": "65430eff94bd4a4ba7c435d88fe47a12",
+    "muets": [],
+    "lieux": [
+     "lighthouse-staircase",
+     "lighthouse-staircase"
+    ],
+    "coupes": {
+     "cf58ee8a022146929825bd5fa4a1db8c": 0.5
+    },
+    "fond": {
+     "lieux": [
+      {
+       "lieu": "lighthouse-staircase",
+       "clips": [
+        1,
+        2
+       ],
+       "fond": [
+        0.0,
+        2.3
+       ],
+       "fond_db": -39.6,
+       "porte_db": [
+        -33.2,
+        -33.6
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "jugements": {
+   "05169655ca344f7ab05ebed2541e4629": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Le personnage dans la vidéo est une jeune femme brune au lieu du vieux gardien de phare barbu fourni en référence.",
+      "pas": 0.5,
+      "cause": "video"
+     },
+     {
+      "t_s": 2.0,
+      "quoi": "Le personnage se téléporte subitement au bas de l'escalier, recommençant la montée.",
+      "pas": 0.5,
+      "cause": "texte"
+     },
+     {
+      "t_s": 4.5,
+      "cause": "video",
+      "quoi": "L'image s'éclaircit de 30 % en cours de plan (de 28 à 37) : halo ou lumière qui bave, la prise a dérapé."
+     }
+    ]
+   },
+   "9c1d99edced845a1b9e26db59210c0b8": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Le personnage visible est une jeune femme au lieu du vieux gardien de phare montré dans l'image de référence.",
+      "pas": 0.5,
+      "cause": "video"
+     },
+     {
+      "t_s": 4.8,
+      "cause": "video",
+      "quoi": "L'image s'éclaircit de 30 % en cours de plan (de 28 à 37) : halo ou lumière qui bave, la prise a dérapé."
+     }
+    ]
+   },
+   "cf58ee8a022146929825bd5fa4a1db8c": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Le personnage présent est une jeune femme au lieu du vieux gardien de phare de l'image de référence.",
+      "pas": 0.5,
+      "cause": "video"
+     }
+    ]
+   },
+   "e610774652f647a9a1bbf6563b3078de": {
+    "verdict": "defaut",
+    "defauts": [
+     {
+      "t_s": 0.0,
+      "quoi": "Le personnage apparaît en double : deux femmes identiques portant chacune une lanterne sont présentes simultanément sur l'escalier.",
+      "pas": 0.125,
+      "cause": "video"
+     },
+     {
+      "t_s": 0.0,
+      "quoi": "Le personnage présent est une jeune femme brune au lieu du vieux gardien de phare montré dans l'image de référence.",
+      "pas": 0.5,
+      "cause": "video"
+     }
+    ]
+   }
+  }
+ }
+}

@@ -1,6 +1,7 @@
 """Le film automatique (03/10/2026) : d'un texte simple au film fini, par les routes du Studio."""
 import importlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -48,8 +49,12 @@ class FauxStudio:
         if chemin.endswith("/juger"):
             if self.verdicts_maitre and "deplier" not in " ".join(c for _m, c, _x in self.appels):
                 v = self.verdicts_maitre.pop(0)
+                if isinstance(v, dict):   # un verdict complet
+                    return 200, v
                 return 200, {"verdict": v, "defauts": [] if v == "ok" else [{"quoi": "deux fillettes"}]}
             v = self.verdicts_clips.pop(0) if self.verdicts_clips else "ok"
+            if isinstance(v, dict):   # un verdict complet (instants, causes)
+                return 200, v
             if v == "halo":
                 return 200, {"verdict": "defaut", "defauts": [{"quoi": HALO}]}
             return 200, {"verdict": v, "defauts": [] if v == "ok" else [{"quoi": "geste manquant"}]}
@@ -58,7 +63,9 @@ class FauxStudio:
                 return 409, {"detail": "Le clip maître n'a pas fait la coupe du plan 2 : rejouez-le avant de le déplier."}
             if corps.get("plans"):
                 return 200, {"clips": [self.job()["id"]], "cles": [[62, 123]], "plans": corps["plans"]}
-            n = max(2, len(next(x for _m, c, x in reversed(self.appels) if c == "/video-h3/maitre")["plans"]))
+            # un film repris à « deplier » n'a pas tourné son maître ici
+            maitre = next((x for _m, c, x in reversed(self.appels) if c == "/video-h3/maitre"), {"plans": []})
+            n = max(2, len(maitre["plans"]))
             return 200, {"clips": [self.job()["id"] for _k in range(n)], "cles": [[0, 60], [62, 123]]}
         if chemin == "/video-h3/finaliser":
             # Comme le Studio : le film 4K est un autre travail, nommé par la finalisation.
@@ -327,14 +334,14 @@ def test_l_essai_a_blanc_va_du_texte_au_film_par_les_routes_du_studio(fa, tmp_pa
     assert routes[:4] == ["/video-h3/fiches", "/video-h3/fiches/f00000000002/images/face",
                           "/video-h3/fiches/f00000000002/planche", "/video-h3/scenario/decouper"]
     corps = dict((c, x) for m, c, x in studio.appels if m == "POST")
-    # Essai à blanc : deux plans, maître de 124 images en 480p, sur la carte d'ici ; musique chez Modal.
+    # Essai à blanc : deux plans, maître de 124 images en 480p, sur la carte d'ici.
     assert len(corps["/video-h3/maitre"]["plans"]) == 2
     assert corps["/video-h3/maitre"]["longueur_maitre"] == 124 and corps["/video-h3/maitre"]["ou"] == "maison"
-    assert corps["/chanson/creer"]["ou"] == "modal" and corps["/chanson/creer"]["lora"] is True
-    assert corps["/video-h3/finaliser"] == {"job": etat["film_monte"], "echelle": "4k", "ou": "maison"}
-    assert corps["/video-h3/musique"]["film"] == etat["film_4k"] and etat["film"]
-    assert studio.jobs[etat["film_4k"]].get("finalisation") is None   # le film, pas la finalisation
-    assert etat["faites"] == list(fa.Film.ETAPES)
+    # Itération MVP (08/10) : ni 4K ni musique ; le film monté est le résultat.
+    assert not {"/chanson/creer", "/video-h3/finaliser", "/video-h3/musique"} & set(routes)
+    assert etat["film"] == etat["film_monte"] and "film_4k" not in etat
+    assert etat["faites"] == [e for e in fa.Film.ETAPES if e not in fa.Film.SANS_ESSAI]
+    assert [j["etape"] for j in etat["journal"]].count("agrandir_saute") == 1
     assert json.loads((tmp_path / (etat["id"] + ".json")).read_text(encoding="utf-8"))["statut"] == "fini"
 
 
@@ -480,3 +487,364 @@ def test_un_maitre_qui_ne_se_deplie_pas_laisse_la_place_au_suivant(fa, tmp_path)
     film.deplier = aucun
     film.derouler()
     assert etat["statut"] == "arrete" and "Aucun clip maître ne se déplie" in etat["erreur"]
+
+
+def _verdict(*fautes, pas=0.125):
+    """Un verdict « defaut » du juge, vu au pas du second regard : (t_s, quoi, cause) par faute, vue sur sa seule
+    image (fin = t_s), ou (t_s, fin_s, quoi, cause), fin_s None quand le juge n'a pas dit sa fin."""
+    defauts = []
+    for f in fautes:
+        t, fin, q, c = f if len(f) == 4 else (f[0], f[0], f[1], f[2])
+        defauts.append(dict({"t_s": t, "pas": pas, "quoi": q, "cause": c}, **({"fin_s": fin} if fin is not None else {})))
+    return {"verdict": "defaut", "defauts": defauts}
+
+
+# Le plan 2 du film eb1712859bf8 (08/10) : faux de bout en bout, cité une fois, à sa première image.
+FEMME = "Le personnage dans la vidéo est une jeune femme brune au lieu du vieux gardien de phare barbu fourni en référence."
+
+
+def test_coupe_utile_ne_coupe_que_jusqu_a_la_fin_dite_de_chaque_faute(fa):
+    """dsh3-14, 08/10 : la coupe va jusqu'à la fin que le juge donne à la faute, plus un pas ; sans fin, rien."""
+    def juge(*fautes, pas=0.125):
+        return dict(_verdict(*fautes, pas=pas), details=_verdict(*fautes, pas=pas)["defauts"])
+    assert fa.coupe_utile(juge((0.0, "saut", "video"), pas=0.5)) == {"coupe_s": 0.5}
+    assert fa.coupe_utile(juge((0.5, "saut", "video"), pas=0.5)) == {"coupe_s": 0.0}
+    assert fa.coupe_utile(juge((0.0, 0.125, "saut", "video"))) == {"coupe_s": 0.25}   # images 1 à 2
+    assert fa.coupe_utile(juge((0.0, "saut", "video"), (0.25, "flou", "image"))) == {"coupe_s": 0.5}
+    # sans fin dite : le juge cite une faute de tout le plan à sa première image
+    assert fa.coupe_utile(juge((0.0, None, "saut", "video"))) == {"coupe_s": 0.0}
+    # une faute de personnage (faux, en double) n'est jamais coupable, même avec sa fin
+    assert fa.coupe_utile(juge((0.0, "Personnage : deux gardiens à la fois", "video"))) == {"coupe_s": 0.0}
+    assert fa.coupe_utile(juge((0.0, FEMME, "video"), pas=0.5)) == {"coupe_s": 0.0}
+    # une faute de tout le clip, sans instant, sans pas, ou un verdict « ok » : rien à couper
+    assert fa.coupe_utile(juge((0.0, HALO, "video"))) == {"coupe_s": 0.0}
+    assert fa.coupe_utile({"verdict": "defaut", "details": [{"quoi": "saut", "pas": 0.125}]}) == {"coupe_s": 0.0}
+    assert fa.coupe_utile({"verdict": "defaut", "details": [{"t_s": 0.0, "fin_s": 0.0, "quoi": "saut"}]}) == \
+        {"coupe_s": 0.0}
+    assert fa.coupe_utile({"verdict": "ok", "details": []}) == {"coupe_s": 0.0}
+
+
+def test_routage_le_plan_2_du_film_du_phare_n_est_plus_garde_coupe(fa, tmp_path):
+    """Film eb1712859bf8, 08/10 : le plan 2, une jeune femme au lieu du gardien, coupé 0,5 s et monté."""
+    studio = FauxStudio(verdicts_clips=("ok", {"verdict": "defaut", "defauts": [
+        {"t_s": 0.0, "pas": 0.5, "quoi": FEMME, "cause": "video"}]}, "ok"))
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True, routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert not etat["clips"][1].get("coupe_s")
+    assert [x.get("plans") for m, c, x in studio.appels if c.endswith("/deplier")] == [None, [2]]
+    assert "coupes" not in next(x for m, c, x in studio.appels if c == "/video-h3/montage")
+
+
+def test_route_fautes_selon_la_cause(fa):
+    details = [{"quoi": "geste manquant", "cause": "texte"}, {"quoi": "deux fillettes", "cause": "image"},
+               {"quoi": "sans cause"}, {"quoi": "main fondue", "cause": "video"}, {"quoi": HALO, "cause": "image"}]
+    assert fa.route_fautes(details) == (["deux fillettes", "sans cause"], ["geste manquant"])
+
+
+def test_routage_un_plan_fautif_dans_son_debut_est_garde_coupe_sans_rejeu(fa, tmp_path):
+    studio = FauxStudio(verdicts_clips=("ok", _verdict((0.25, "saut d'image", "video"))))   # 0,25 + 0,125
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True, routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert [x.get("plans") for m, c, x in studio.appels if c.endswith("/deplier")] == [None]
+    assert etat["clips"][1]["coupe_s"] == 0.5
+    montage = next(x for m, c, x in studio.appels if c == "/video-h3/montage")
+    assert montage["coupes"] == {etat["clips"][1]["job"]: 0.5}
+
+
+def test_routage_texte_va_aux_corrections_image_aux_remarques_video_nulle_part(fa, tmp_path):
+    studio = FauxStudio(verdicts_clips=(
+        _verdict((2.0, "geste manquant", "texte"), (3.0, "deux fillettes", "image"), (4.0, "main fondue", "video")),
+        "ok", "ok"))
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True, routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    rejeu = [x for m, c, x in studio.appels if c.endswith("/deplier")][1]
+    assert rejeu["plans"] == [1] and rejeu["remarques"] == {"1": ["deux fillettes"]}
+    assert rejeu["corrections"] == {"1": ["geste manquant"]}
+    assert etat["clips"][0]["verdict"] == "ok"
+
+
+def test_routage_une_faute_video_seule_rejoue_sans_remarque_ni_correction(fa, tmp_path):
+    studio = FauxStudio(verdicts_clips=(_verdict((3.0, "main fondue", "video")), "ok", "ok"))
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True, routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    rejeu = [x for m, c, x in studio.appels if c.endswith("/deplier")][1]
+    assert rejeu["remarques"] == {"1": []} and "corrections" not in rejeu
+
+
+def test_routage_la_meme_raison_deux_fois_arrete_les_rejeux(fa, tmp_path, monkeypatch):
+    monkeypatch.setattr(fa, "ESSAIS_PLAN", 3)   # à 2 essais (le réglage du 08/10), la garde ne change rien
+    meme = _verdict((3.0, "main fondue", "video"))
+    studio = FauxStudio(verdicts_clips=(meme, meme, meme, "ok"))
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True, routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert etat["clips"][0]["essais"] == 2 < fa.ESSAIS_PLAN
+    assert any(j["etape"] == "meme_refus" and j.get("plan") == 1 for j in etat["journal"])
+
+
+def test_routage_le_maitre_refuse_deux_fois_pour_la_meme_raison_n_est_plus_rejoue(fa, tmp_path):
+    studio = FauxStudio(verdicts_maitre=("defaut", "defaut", "defaut"))
+    etat = fa.nouvel_etat("Oscar allume le phare.", routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert len(etat["maitres"]) == 2
+    assert any(j["etape"] == "meme_refus" and j.get("maitre") for j in etat["journal"])
+    # sans routage, rien ne change : trois essais
+    studio = FauxStudio(verdicts_maitre=("defaut", "defaut", "defaut"))
+    etat = fa.nouvel_etat("Oscar allume le phare.")
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert len(etat["maitres"]) == 3
+
+
+def test_routage_une_faute_de_personnage_qui_survit_a_un_rejeu_video_passe_image(fa, tmp_path, monkeypatch):
+    """dsh3-14, 08/10 (film eb1712859bf8, plan 1) : la graine neuve n'a rien changé à la jeune femme."""
+    monkeypatch.setattr(fa, "ESSAIS_PLAN", 3)
+    faux = {"verdict": "defaut", "defauts": [{"t_s": 0.0, "pas": 0.5, "quoi": FEMME, "cause": "video"}]}
+    studio = FauxStudio(verdicts_clips=(faux, faux, "ok", "ok"))
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True, routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    rejeux = [x for m, c, x in studio.appels if c.endswith("/deplier")][1:]
+    # 1er rejeu : « video », graine neuve seule ; elle survit : au 2e, elle va à la retouche de l'image de départ
+    assert rejeux[0]["remarques"] == {"1": []} and rejeux[1]["remarques"] == {"1": [FEMME]}
+    assert any(j["etape"] == "cause_reclassee" and j["plan"] == 1 for j in etat["journal"])
+
+
+def test_routage_une_faute_de_personnage_venue_du_maitre_est_dite_sans_rejeu(fa, tmp_path):
+    """dsh3-14, 08/10 (film eb1712859bf8) : le maître avait déjà la jeune femme ; les plans partent de son image
+    (« aucun personnage nommé : image du maître ») : rejouer le plan n'y change rien."""
+    maitre = {"verdict": "defaut", "defauts": [{"t_s": 1.0, "quoi": "Le personnage présent est une jeune femme au "
+                                                                  "lieu du vieux gardien."}]}
+    faux = {"verdict": "defaut", "defauts": [{"t_s": 0.0, "pas": 0.5, "quoi": FEMME, "cause": "video"}]}
+    base = FauxStudio(verdicts_maitre=(maitre,), verdicts_clips=(faux, "ok"))
+
+    def studio(methode, chemin, corps=None):
+        code, rendu = base(methode, chemin, corps)
+        if chemin.endswith("/deplier") and code == 200:
+            rendu = dict(rendu, retouches={"1": "aucun personnage nommé : image du maître",
+                                           "2": "aucun personnage nommé : image du maître"})
+        return code, rendu
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True, routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert [x.get("plans") for m, c, x in base.appels if c.endswith("/deplier")] == [None]   # aucun rejeu
+    amont = [j for j in etat["journal"] if j["etape"] == "cause_amont"]
+    assert [(j["plan"], j["cause_amont"]) for j in amont] == [(1, "maitre")] and etat["clips"][0]["cause_amont"]
+
+
+# Les films auto enregistrés du Studio (/config/h3-films-auto) et le jugement de chacun de leurs travaux, tels quels
+# (08/10, demande du propriétaire : vérifier le juge et le routage sur les journaux réels, sans carte).
+# Écarts de raccord mesurés le 08/10 sur les vidéos de ces travaux (montage.ecart_de_raccord : dernière image du plan
+# k, première du plan k+1, gris 160x90), par les 8 premiers caractères des deux travaux.
+RACCORDS_MESURES = {("05169655", "cf58ee8a"): 1.73, ("9c1d99ed", "cf58ee8a"): 1.61,
+                    ("269a5e37", "68635c34"): 14.27, ("8cefb447", "68635c34"): 14.51}
+FILMS_JUGES = json.loads((Path(__file__).parent / "fixtures" / "films_auto_juges.json").read_text(encoding="utf-8"))
+
+
+def rejouer_routage(fa, tmp_path, fid, film=None):
+    """Film._deplies_par_cause sur un film enregistré : chaque jugement est celui du travail réel ; un rejeu que le
+    film n'a pas fait reçoit le dernier jugement réel de son plan (H3 refait la même chose)."""
+    f = FILMS_JUGES[fid]
+    j = {e["etape"]: e for e in f["journal"] if e["etape"] in ("maitre", "deplier")}
+    plans = {}
+    for e in f["journal"]:
+        if e["etape"] in ("clip", "clip_rejoue"):
+            plans.setdefault(e["plan"], []).append(e["job"])
+    jugements, faits, n = dict(f["jugements"]), {k: 0 for k in plans}, [0]
+
+    def studio(methode, chemin, corps=None):
+        if methode == "GET":
+            return 200, {"id": chemin.split("/")[-1], "status": "succeeded"}
+        if chemin == "/video-h3/raccord":
+            cle = (corps["avant"][:8], corps["apres"][:8])
+            return (200, {"ecart": RACCORDS_MESURES[cle]}) if cle in RACCORDS_MESURES else (404, {"detail": "?"})
+        if chemin.endswith("/juger"):
+            return 200, jugements[chemin.split("/")[-2]]
+        if chemin.endswith("/deplier"):
+            k = corps["plans"][0]
+            faits[k] += 1
+            reels = plans[k]
+            if faits[k] < len(reels):
+                return 200, {"clips": [reels[faits[k]]]}
+            n[0] += 1
+            jid = "rejeu%027d" % n[0]
+            jugements[jid] = jugements[reels[-1]]
+            return 200, {"clips": [jid]}
+        return 404, {"detail": chemin}
+    etat = fa.nouvel_etat("Rejeu du film %s." % fid, essai=True, routage=True)
+    etat["clips"] = [{"job": plans[k][0]} for k in sorted(plans)]
+    cles = j["deplier"].get("cles") or []
+    for k, c in enumerate(etat["clips"]):
+        if 0 < k < len(cles) and cles[k][0] == cles[k - 1][1]:
+            c["suite"] = True
+    m = {"job": j["maitre"]["job"], "verdict": j["maitre"]["verdict"],
+         "defauts": jugements[j["maitre"]["job"]]["defauts"]}
+    film = film or fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None)
+    film._deplies_par_cause(m, j["deplier"].get("retouches") or {})
+    film._raccords()
+    return etat
+
+
+def test_le_film_du_phare_rejoue_sur_son_journal_reel(fa, tmp_path):
+    """Film eb1712859bf8 (08/10, 24 min pour 2 clips) : le maître montrait déjà une jeune femme en double au lieu
+    du gardien, les plans partaient de son image (aucun personnage nommé), et le plan 2, faux de bout en bout, était
+    gardé coupé de 0,5 s."""
+    etat = rejouer_routage(fa, tmp_path, "eb1712859bf84052914f5f6d9fe0cc67")
+    un, deux = etat["clips"]
+    assert not deux.get("coupe_s") and not un.get("coupe_s")
+    assert [(e["plan"], e["cause_amont"]) for e in etat["journal"] if e["etape"] == "cause_amont"] == \
+        [(1, "maitre"), (2, "maitre")]
+    # plan 1 (personnage + téléportation + halo) rejoué une fois, texte réécrit pour la téléportation ; la jeune
+    # femme y survit à la graine neuve : reclassée « image », pour la retouche du rejeu suivant
+    rejeux = [e for e in etat["journal"] if e["etape"] == "clip_rejoue"]
+    assert [e["plan"] for e in rejeux] == [1]
+    assert [e["plan"] for e in etat["journal"] if e["etape"] == "cause_reclassee"] == [1]
+    # plan 2 : la seule faute vient du maître ; pas de rejeu pour rien
+    assert deux["essais"] == 1
+    # « glitch vers 5 s » : le plan 2 est une suite (clés (0, 62), (62, 123)), jamais coupé ; son raccord est vérifié
+    assert deux["suite"] and not un.get("suite")
+    assert [(e["plan"], e["ecart"]) for e in etat["journal"] if e["etape"].startswith("raccord")] == [
+        (2, RACCORDS_MESURES[(un["job"][:8], "cf58ee8a")])]
+    assert [e["etape"] for e in etat["journal"] if e["etape"].startswith("raccord")] == ["raccord"]
+
+
+def test_le_raccord_casse_du_robot_perdu_est_dit_avant_le_montage(fa, tmp_path):
+    """« Le robot perdu » (d3e2bf9a299d), plans 7-8 : l'image de départ du plan 8 retouchée (le robot déplacé), écart
+    14,27 à la jonction ; aucun premier essai ne raccorde mieux : dit, et gardé."""
+    etat = rejouer_routage(fa, tmp_path, "d3e2bf9a299d464bb02f72a558ff43db")
+    casses = [e for e in etat["journal"] if e["etape"] == "raccord_casse"]
+    assert [(e["plan"], e["ecart"]) for e in casses] == [(8, RACCORDS_MESURES[(etat["clips"][6]["job"][:8], "68635c34")])]
+    assert "raccord_origine" not in [e["etape"] for e in etat["journal"]]
+
+
+def test_aucun_film_enregistre_n_est_coupe_sans_la_fin_de_ses_fautes(fa, tmp_path):
+    """Les jugements enregistrés avant le 08/10 ne disent pas la fin d'une faute : rien n'y est coupable, et le
+    routage (route_fautes, _rang) les lit tous."""
+    vus = 0
+    for fid, f in FILMS_JUGES.items():
+        for jid, ju in f["jugements"].items():
+            details = [{k: x[k] for k in ("t_s", "fin_s", "pas", "quoi", "cause") if k in x} for x in ju["defauts"]]
+            c = {"verdict": ju["verdict"], "defauts": [x.get("quoi") for x in details], "details": details}
+            assert fa.coupe_utile(c) == {"coupe_s": 0.0}, (fid, jid)
+            fa.route_fautes(details)
+            fa._rang(dict(c, coupe_s=0.0))
+            vus += 1
+    assert vus >= 90
+
+
+def test_hors_essai_le_film_a_toujours_sa_4k_et_sa_musique(fa, tmp_path):
+    studio = FauxStudio()
+    etat = fa.nouvel_etat("Oscar allume le phare. Un bateau rentre au port.")
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    corps = dict((c, x) for m, c, x in studio.appels if m == "POST")
+    assert corps["/chanson/creer"]["ou"] == "modal" and corps["/chanson/creer"]["lora"] is True
+    assert corps["/video-h3/finaliser"] == {"job": etat["film_monte"], "echelle": "4k", "ou": "maison"}
+    assert corps["/video-h3/musique"]["film"] == etat["film_4k"] and etat["film"] != etat["film_monte"]
+    assert studio.jobs[etat["film_4k"]].get("finalisation") is None   # le film, pas la finalisation
+    assert etat["faites"] == list(fa.Film.ETAPES)
+    assert "agrandir_saute" not in [j["etape"] for j in etat["journal"]]
+
+
+def test_l_essai_ne_redemande_ni_le_decoupage_ni_l_image_de_depart(fa, tmp_path):
+    """Itération MVP (08/10, 24 min pour 2 clips) : un 502 du découpage arrête l'essai ; les règles de l'image de
+    départ du maître sont notées et le tournage forcé suit, sans redemande."""
+    class Rate(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/scenario/decouper":
+                self.appels.append((methode, chemin, corps))
+                return 502, {"detail": "Le découpage a inventé ou changé une réplique : réessayez."}
+            return super().__call__(methode, chemin, corps)
+    studio = Rate()
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "arrete" and "502" in etat["erreur"]
+    assert [c for m, c, _x in studio.appels].count("/video-h3/scenario/decouper") == 1
+
+    class Depart(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/maitre" and not corps.get("forcer"):
+                self.appels.append((methode, chemin, json.loads(json.dumps(corps))))
+                return 409, {"detail": "Règles non suivies : plan 1, règle 2 : L'image de départ montre une rue."}
+            return super().__call__(methode, chemin, corps)
+    studio = Depart()
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert [x["forcer"] for m, c, x in studio.appels if c == "/video-h3/maitre"] == [False, True]
+    etapes = [j["etape"] for j in etat["journal"]]
+    assert etapes.count("maitre_depart_regles_ignorees") == 1 and "maitre_depart_refuse" not in etapes
+
+
+def test_un_film_repris_d_une_etape_ne_refait_pas_l_avant(fa, tmp_path):
+    """Itération MVP (08/10) : repartir du maître de eb1712 pour régler le routage, sans découpage ni maître."""
+    source = fa.nouvel_etat("Oscar allume le phare. Un bateau rentre au port.", essai=True)
+    fa.Film(source, tmp_path, FauxStudio(), chat, dormir=lambda s: None).derouler()
+    assert source["statut"] == "fini", source["erreur"]
+    avant = json.dumps(source, sort_keys=True)
+
+    etat = fa.reprendre_de(source, "maitre", routage=True)
+    assert json.dumps(source, sort_keys=True) == avant   # la source est intacte
+    assert etat["id"] != source["id"] and etat["repris_de"] == {"film": source["id"], "etape": "maitre"}
+    assert etat["faites"] == ["personnages", "decoupage"] and etat["reglages"]["routage"] is True
+    assert not {"maitres", "clips", "film_monte", "film"} & set(etat) and etat["plans"] == source["plans"]
+    studio = FauxStudio()
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    routes = [c for m, c, _x in studio.appels if m == "POST"]
+    assert "/video-h3/scenario/decouper" not in routes and "/video-h3/fiches" not in routes
+    assert routes.count("/video-h3/maitre") == 1
+    assert [j["etape"] for j in etat["journal"]].count("repris") == 1
+
+    etat = fa.reprendre_de(source, "deplier")
+    assert "routage" not in etat["reglages"] and etat["maitre"] == source["maitre"]
+    studio = FauxStudio()
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    routes = [c for m, c, _x in studio.appels if m == "POST"]
+    assert "/video-h3/maitre" not in routes and any(c.endswith("/deplier") for c in routes)
+
+    with pytest.raises(ValueError, match="inconnue"):
+        fa.reprendre_de(source, "agrandir")
+    with pytest.raises(ValueError, match="étapes d'avant"):
+        fa.reprendre_de(dict(source, faites=["personnages"]), "deplier")
+
+
+def test_une_suite_n_est_jamais_coupee(fa):
+    """Film eb1712, « glitch vers 5 s » : la coupe du début d'une suite retire le mouvement qui raccorde."""
+    v = _verdict((0.0, 0.125, "Un éclair blanc.", "video"))
+    c = dict(v, details=v["defauts"])
+    assert fa.coupe_utile(c)["coupe_s"] > 0
+    assert fa.coupe_utile(c, suite=True) == {"coupe_s": 0.0}
+
+
+def _film_raccords(fa, tmp_path, ecarts, origine_a=None):
+    """Deux plans, le second une suite, le premier rejoué ; `ecarts` : {(avant, apres) : écart}."""
+    def studio(methode, chemin, corps=None):
+        return 200, {"ecart": ecarts[(corps["avant"], corps["apres"])]}
+    etat = fa.nouvel_etat("Oscar monte.", essai=True, routage=True)
+    o = origine_a or {"job": "a1", "verdict": "defaut", "defauts": ["Un éclair."], "details": []}
+    etat["clips"] = [{"job": "a2", "verdict": "defaut", "defauts": ["Un éclair."], "details": [], "origine": o},
+                     {"job": "b1", "suite": True, "verdict": "ok", "defauts": [], "details": [],
+                      "origine": {"job": "b1", "verdict": "ok", "defauts": [], "details": []}}]
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None)._raccords()
+    return etat
+
+
+def test_une_jonction_cassee_reprend_le_premier_essai_qui_raccorde(fa, tmp_path):
+    etat = _film_raccords(fa, tmp_path, {("a2", "b1"): 14.3, ("a1", "b1"): 1.7})
+    assert [e["etape"] for e in etat["journal"] if e["etape"].startswith("raccord")] == ["raccord_casse",
+                                                                                         "raccord_origine"]
+    assert [c["job"] for c in etat["clips"]] == ["a1", "b1"]
+    # un premier essai avec une faute d'identité n'est jamais repris : la jonction reste cassée, et dite
+    faux = {"job": "a1", "verdict": "defaut", "defauts": ["Personnage : une jeune femme au lieu du gardien."],
+            "details": []}
+    etat = _film_raccords(fa, tmp_path, {("a2", "b1"): 14.3, ("a1", "b1"): 1.7}, origine_a=faux)
+    assert [e["etape"] for e in etat["journal"] if e["etape"].startswith("raccord")] == ["raccord_casse"]
+    assert [c["job"] for c in etat["clips"]] == ["a2", "b1"]
+    # sous le seuil : vérifié, rien ne change
+    etat = _film_raccords(fa, tmp_path, {("a2", "b1"): 1.6})
+    assert [(e["etape"], e["ecart"]) for e in etat["journal"] if e["etape"].startswith("raccord")] == [("raccord", 1.6)]

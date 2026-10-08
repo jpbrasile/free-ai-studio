@@ -3639,10 +3639,10 @@ def consigne_jugement(noms: list, texte: str = "", raccord: int = 0, depuis_s: f
             # 29/09 (« améliorer les mains ») : le juge ne les regardait pas.
             + " Look at the hands: report a hand clearly deformed (extra, missing or merged fingers, a hand "
             "melting into an object) that a viewer would notice." + avant + voulu
-            + " " + PAS_UN_DEFAUT + MAJEUR +
+            + " " + PAS_UN_DEFAUT + MAJEUR + PERSONNAGE_DIT +
             "Answer in French, JSON only: {\"verdict\": \"ok\" or \"defaut\", "
-            "\"defauts\": [{\"image\": frame number, \"quoi\": \"what is wrong\""
-            + (", \"cause\": \"texte\" or \"video\"" if texte.strip() else "") + "}]}.")
+            "\"defauts\": [{\"image\": frame number, " + IMAGE_FIN + "\"quoi\": \"what is wrong\""
+            + (", \"cause\": \"texte\", \"image\" or \"video\"" if texte.strip() else "") + "}]}.")
 
 
 # La cause d'un défaut (29/09, remarque du propriétaire : « tout défaut vient d'un
@@ -3651,7 +3651,23 @@ def consigne_jugement(noms: list, texte: str = "", raccord: int = 0, depuis_s: f
 # rien : ce défaut-là se rejoue (autre graine) sans toucher au texte.
 CAUSE = (" For each problem, give its cause: \"texte\" when the shot's text asks for it, allows it, or is vague "
          "about it (a movement without its surface or its end, an action told again, something not placed); "
+         "\"image\" when the start or reference picture already shows the fault; "
          "\"video\" when the text is clear and right and the video does not follow it.")
+# « image » (08/10) : le film auto envoie ces fautes à la retouche de l'image de départ, celles du texte à la
+# réécriture du plan, celles de la vidéo à une graine neuve seule (film_auto.Film.deplier, `routage`).
+CAUSES = ("texte", "image", "video")
+# La fin de chaque faute (08/10, film eb1712859bf8) : le juge cite une faute qui dure tout le plan une seule fois, à sa
+# première image ; « vue à t_s » ne dit pas qu'elle a cessé à l'image suivante. Sans fin dite, pas de coupe
+# (film_auto.coupe_utile).
+IMAGE_FIN = ("\"image_fin\": the last frame number where it is still seen (the last frame of the sheet if it lasts "
+             "to the end), ")
+# Une faute de personnage (un autre que celui de ses images, ou deux fois à la fois) dure le plan : jamais coupable,
+# et la graine seule ne la répare pas (même film : la même jeune femme à la place du gardien après un rejeu).
+PERSONNAGE_DIT = ("Begin \"quoi\" with \"Personnage :\" when a character is not the one of its reference "
+                  "pictures, or is shown twice at the same time. ")
+# « au lieu d » est large (« tenu à gauche au lieu de droite ») : un faux positif rend seulement la faute non coupable
+# et la reclasse « image » au rejeu, le côté prudent ; à resserrer si les journaux en montrent (dsh3-14, 08/10).
+PERSONNAGE_FAUX = re.compile(r"^Personnage\s*:|au lieu d[eu']|en double|dédoubl|identiques", re.IGNORECASE)
 
 # Le second regard, serré, sur le début du plan (29/09) : sur la planche à 0,5 s, le
 # juge a dit « ok » au plan 3 v3 ; à 0,25 s puis zoomé à 1/8 s, l'agent a vu un
@@ -3679,9 +3695,9 @@ def consigne_debut(noms: list, texte: str = "") -> str:
             "Report only what you clearly see: an object seen twice at once, an object that repeats a movement "
             "the text says is already over, an object that bounces or stops in mid-air instead of on a surface, "
             "an object that moves without anything moving it, a character that jumps to another place or pose "
-            "between two neighbouring frames. " + PAS_UN_DEFAUT.rstrip() + voulu + " " + MAJEUR +
+            "between two neighbouring frames. " + PAS_UN_DEFAUT.rstrip() + voulu + " " + MAJEUR + PERSONNAGE_DIT +
             "Answer in French, JSON only: {\"verdict\": \"ok\" or \"defaut\", \"defauts\": [{\"image\": frame "
-            "number, \"quoi\": \"what is wrong\"" + (", \"cause\": \"texte\" or \"video\"" if texte.strip() else "")
+            "number, " + IMAGE_FIN + "\"quoi\": \"what is wrong\"" + (", \"cause\": \"texte\", \"image\" or \"video\"" if texte.strip() else "")
             + "}]}.")
 
 
@@ -3702,8 +3718,15 @@ def lire_jugement(reponse: str, debut_s: float, nombre: int, pas: float = 0.5) -
             continue
         quoi = " ".join(str(x.get("quoi") or "").split())[:300]
         if 1 <= i <= nombre and quoi:   # une image qui n'existe pas n'a rien montré
-            defaut = {"t_s": round(debut_s + (i - 1) * pas, 2 if pas < 0.5 else 1), "quoi": quoi}
-            if x.get("cause") in ("texte", "video"):
+            # `pas` : la faute vue à t_s peut durer jusqu'à l'image jugée suivante (film_auto.coupe_utile, 08/10)
+            defaut = {"t_s": round(debut_s + (i - 1) * pas, 2 if pas < 0.5 else 1), "quoi": quoi, "pas": pas}
+            try:
+                f = int(x.get("image_fin"))
+            except (TypeError, ValueError):
+                f = 0
+            if i <= f <= nombre:
+                defaut["fin_s"] = round(debut_s + (f - 1) * pas, 2 if pas < 0.5 else 1)
+            if x.get("cause") in CAUSES:
                 defaut["cause"] = x["cause"]
             defauts.append(defaut)
     return {"verdict": d["verdict"], "defauts": defauts}

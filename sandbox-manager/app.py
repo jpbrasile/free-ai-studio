@@ -5548,6 +5548,24 @@ async def video_h3_scenario_ordonner(request: Request, authorization: Optional[s
         raise HTTPException(502, str(exc)) from exc
 
 
+@app.post("/video-h3/raccord")
+async def video_h3_raccord(request: Request, authorization: Optional[str] = Header(default=None)):
+    """{avant, apres} : l'écart entre la dernière image du clip `avant` et la première de `apres`
+    (montage.ecart_de_raccord) ; le film automatique vérifie ainsi chaque suite avant le montage (08/10)."""
+    _h3_ou_404()
+    auth(authorization)
+    corps = await request.json()
+    chemins = [_video_h3_octets(str(corps.get(k) or "")) if re.fullmatch(r"[0-9a-f]{32}", str(corps.get(k) or ""))
+               else None for k in ("avant", "apres")]
+    if not all(chemins):
+        raise HTTPException(404, "Clip inconnu.")
+    try:
+        ecart = await asyncio.to_thread(montage.ecart_de_raccord, chemins[0].read_bytes(), chemins[1].read_bytes())
+    except montage.MontageImpossible as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"ecart": ecart}
+
+
 @app.post("/video-h3/montage")
 async def video_h3_montage(request: Request, authorization: Optional[str] = Header(default=None)):
     """Recolle les clips dans l'ordre donné, son compris, sans rien couper : chacun
@@ -5569,24 +5587,38 @@ async def video_h3_montage(request: Request, authorization: Optional[str] = Head
     if lieux is not None and (not isinstance(lieux, list) or len(lieux) != len(ordre)
                               or not all(re.fullmatch(r"[\w-]{1,40}", str(x)) for x in lieux)):
         raise HTTPException(400, "Il faut un lieu (lettres, chiffres) par clip du montage.")
+    # `coupes` : {clip : secondes retirées au début} (video_h3.COUPES) ; un clip dont la faute tient dans son
+    # début est gardé coupé plutôt que rejoué (film_auto, « utilisable après coupe », 08/10)
+    coupes = corps.get("coupes") or {}
+    if not isinstance(coupes, dict) or any(j not in ordre or s not in video_h3.COUPES[1:] for j, s in coupes.items()):
+        raise HTTPException(400, "Coupes illisibles : {clip du montage : %s}."
+                            % " ou ".join("%g" % s for s in video_h3.COUPES[1:]))
     scenario = str(corps.get("scenario") or "").strip()[:video_h3.SCENARIO_MAX]
     chemins = [_video_h3_octets(jid) for jid in ordre]
     avec = {c["id"] for c in _clips_h3()}
     if any(jid not in avec for jid in ordre) or not all(chemins):
         raise HTTPException(404, "Un des clips n'est plus sur ce Studio.")
-    try:
-        videos = [c.read_bytes() for c in chemins]
-        for k, jid in enumerate(ordre):
-            if jid in muets:
-                videos[k] = await asyncio.to_thread(montage.couper_son, videos[k])
-        film = await asyncio.to_thread(_recoller_tous, videos)
-    except montage.MontageImpossible as exc:
-        raise HTTPException(503, str(exc)) from exc
-    fond = None
-    if lieux:
-        film, fond = await asyncio.to_thread(_fond_continu, film, chemins, [str(x) for x in lieux])
+    import tempfile         # ici et non en tête : PLAN.md renvoie à des numéros de ligne de ce fichier
+    with tempfile.TemporaryDirectory() as dossier:
+        try:
+            videos = [c.read_bytes() for c in chemins]
+            for k, jid in enumerate(ordre):
+                if jid in coupes:
+                    videos[k] = await asyncio.to_thread(montage.couper_debut, videos[k], float(coupes[jid]))
+                    # le fond continu borne les clips sur leurs fichiers : les coupés, ici
+                    chemins[k] = Path(dossier, "%s.mp4" % jid)
+                    chemins[k].write_bytes(videos[k])
+                if jid in muets:
+                    videos[k] = await asyncio.to_thread(montage.couper_son, videos[k])
+            film = await asyncio.to_thread(_recoller_tous, videos)
+        except montage.MontageImpossible as exc:
+            raise HTTPException(503, str(exc)) from exc
+        fond = None
+        if lieux:
+            film, fond = await asyncio.to_thread(_fond_continu, film, chemins, [str(x) for x in lieux])
     return read_job(_film_h3(film, dict({"mode": "montage", "mode_titre": "Montage de clips", "invite": scenario,
                                          "clips": ordre, "plans": len(ordre)}, **({"muets": muets} if muets else {}),
+                                        **({"coupes": coupes} if coupes else {}),
                                         **({"fond": fond} if fond else {})),
                              scenario[:60] or "Montage H3"))
 
@@ -7549,7 +7581,14 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
     if not isinstance(remarques, dict) or not all(isinstance(v, list) for v in remarques.values()):
         raise HTTPException(400, "Remarques illisibles : {plan : [fautes]}.")
     remarques = {str(n): v for n, v in remarques.items()}
-    fiches_film = [f for f in (maitre["commun"].get("fiches") or [maitre["commun"].get("fiche")]) if f]
+    # `corrections` : {numéro du plan : [fautes dont le texte du plan est la cause]} ; le texte de ce plan est
+    # réécrit par le chat (comme la correction d'un scénario) avant d'être développé et tourné (08/10).
+    corrections = corps.get("corrections") or {}
+    if not isinstance(corrections, dict) or not all(isinstance(v, list) for v in corrections.values()):
+        raise HTTPException(400, "Corrections illisibles : {plan : [fautes]}.")
+    corrections = {str(n): [str(x) for x in v if x] for n, v in corrections.items()}
+    corriges = {}
+    fiches_film =[f for f in (maitre["commun"].get("fiches") or [maitre["commun"].get("fiche")]) if f]
     try:
         coupes, faibles = await _coupes_du_maitre(film)
         continus = []
@@ -7567,7 +7606,13 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
             images = [montage.recadrer_image(await asyncio.to_thread(montage.image_numero, film, n),
                                              *video_h3.DEFINITIONS[definition]) for n in bornes]
             faux = []
-            if corps.get("retoucher") is True:
+            # Une suite (le plan repart de la dernière image du précédent) garde l'image du maître telle quelle : sa
+            # retouche casse le raccord (« Le robot perdu », plans 7-8 : robot déplacé, écart 14,3 à la jonction, 1,6
+            # pour une jonction intacte). Itération MVP, 08/10 ; la retouche partagée par les deux plans : PLAN 21.2, 5.
+            suite_avant = k > 0 and cles[k - 1][1] == a
+            if corps.get("retoucher") is True and suite_avant:
+                retouches[k + 1] = ("retouche sautée : suite (image du maître, partagée avec la fin du plan %d)" % k)
+            elif corps.get("retoucher") is True:
                 # Les fautes que le juge a vues dans un essai de CE plan (rejeu) s'ajoutent à celles du
                 # maître : audit du 04/10, « Le robot perdu », plan 6, la lampe allumée dès le départ,
                 # vue par le juge au premier essai, et le second reparti de la même image.
@@ -7580,8 +7625,11 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
             # Le texte du plan développé d'après son image de départ (video_h3.CONSIGNE_DEVELOPPE, 05/10) ;
             # `developper: false` le laisse tel que le maître l'a joué.
             texte_deplie = plans[k]["image_paroles"]
+            if corrections.get(str(k + 1)):
+                texte_deplie, corriges[k + 1] = await _corriger_plan(plans, k, corrections[str(k + 1)])
             if corps.get("developper") is not False:
-                texte_deplie, developpes[k + 1] = await _developper_plan(plans[k], images[0], fiches_film)
+                texte_deplie, developpes[k + 1] = await _developper_plan(dict(plans[k], image_paroles=texte_deplie),
+                                                                         images[0], fiches_film)
             images = [base64.b64encode(i).decode() for i in images]
             # L'image d'où part le clip, gardée dès le dépliage (propriétaire, 04/10 : « montre-moi les
             # images retouchées » ; un clip en file ne l'écrivait nulle part avant de démarrer).
@@ -7635,7 +7683,22 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
                  "departs": departs},
                 **({"retouches": retouches} if retouches else {}),
                 **({"developpes": developpes} if developpes else {}),
+                **({"corriges": corriges} if corriges else {}),
                 **({"continus": continus} if continus else {}))
+
+
+async def _corriger_plan(plans: list, k: int, fautes: list) -> tuple:
+    """(texte, note) : le texte du plan k réécrit par le chat d'après les fautes dont il est la cause
+    (video_h3.consigne_correction, les autres plans donnés pour la continuité) ; si la correction ne tient pas
+    (video_h3.lire_correction) ou que le chat refuse, le texte d'origine, et la note dit pourquoi."""
+    retours = "\n".join("Shot %d: %s" % (k + 1, " ".join(f.split())[:200]) for f in fautes[:DEFAUTS_PAR_PLAN])
+    try:
+        nouveaux = video_h3.lire_correction(await _chat_du_studio(
+            video_h3.consigne_correction(plans, retours, _histoire(plans)), "la correction du plan",
+            modele=MODELE_CORRECTION), plans)
+    except (ValueError, KeyError, HTTPException) as exc:
+        return plans[k]["image_paroles"], {"retours": retours, "erreur": str(getattr(exc, "detail", exc))[:300]}
+    return nouveaux[k]["image_paroles"], {"retours": retours}
 
 
 async def _developper_plan(plan: dict, depart: bytes, fiches) -> tuple:
@@ -7851,15 +7914,22 @@ def _film_auto_lancer(etat: dict) -> dict:
 @app.post("/video-h3/film/auto")
 async def video_h3_film_auto(request: Request, authorization: Optional[str] = Header(default=None)):
     """{histoire, titre?, essai?, duree_s?} : le film se fait seul, du texte au film 4K avec musique.
-    `essai` : l'essai à blanc, deux plans courts en 480p (film_auto.REGLAGES_ESSAI).
+    `essai` : l'essai à blanc, deux plans courts en 480p (film_auto.REGLAGES_ESSAI), sans 4K ni musique.
+    {depuis: film, etape, routage?} : un nouveau film repris de cette étape d'un film fait (film_auto.reprendre_de).
     `duree_s` au-delà de 15 : le film en séquences de 15 s, une par clip (120 s au plus)."""
     _h3_ou_404()
     auth(authorization)
     _garde_licence_h3()
     corps = await request.json()
     try:
-        etat = film_auto.nouvel_etat(corps.get("histoire"), corps.get("titre") or "", corps.get("essai") is True,
-                                     corps.get("duree_s") or 0)
+        if corps.get("depuis"):
+            # itération MVP (08/10) : {depuis: film, etape} repart de cette étape du film, sans refaire l'avant
+            source = _film_auto_lire(str(corps["depuis"]))
+            etat = film_auto.reprendre_de(source, str(corps.get("etape") or ""),
+                                          routage=corps["routage"] is True if "routage" in corps else None)
+        else:
+            etat = film_auto.nouvel_etat(corps.get("histoire"), corps.get("titre") or "", corps.get("essai") is True,
+                                         corps.get("duree_s") or 0, routage=corps.get("routage") is True)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return _film_auto_lancer(etat)

@@ -61,6 +61,8 @@ lecture seule, copie des seuls fichiers nommés) ; il écrit `docs/revues_plan/<
 | M17 | Relecteur du Studio après chaque étape majeure (panorama, cartes, personnage, tronçons, montage, finition) : `Tour.relire(nom)` rend {verdict ok/refus, constats, mesures} rangé dans `vues_etapes[nom]["revue"]` — d'abord les contrôles calculés (M12, M13, caps, durées, fichiers présents et lisibles), puis un juge de vision sur ce que l'étape montre (même forme que `verdict_peinture`, `controler_cartes`). Automatique : un refus refait l'étape une fois, puis arrête le tour avec la raison ; sous contrôle : le verdict est montré avant « valider » | `tests/test_tour360.py::test_chaque_etape_majeure_est_relue_et_un_refus_arrete_ou_refait` | à faire |
 | M16 | Aperçu rapide : option du tronçon d'aperçu avec l'ajout 8 pas (lightx2v Turbo, euler/simple, cfg 1), mesuré contre l'aperçu actuel (temps, placement) avant de le garder | `tests/test_tour360_chaine.py::test_l_apercu_rapide_prend_l_ajout_8_pas` + mesure de temps citée | à faire |
 
+Idées de Director-Studio utiles à M1, M2, M6, M8 et M17 (états, raisons de blocage, contrôle avant soumission, couverture des références) : `docs/IDEES_DIRECTOR_STUDIO.md`.
+
 Ordre : M1 → M2 → M3 (le socle), puis M4 à M7 dans l'ordre du tour, M8 en dernier pour le code, puis M9, M10, M11.
 M17 suit M3 (il lit `vues_etapes`) et prend M12 / M13 comme premiers contrôles. M12 et M13 rejoignent M3 (« voir » sans mesure ne sert pas à juger) ; M14 avec M6 ; M16 après M10, sur
 mesure seulement. M15 passe avant (propriétaire, 08/10 : l'essai marche, au plan du Studio) : il ne dépend que du

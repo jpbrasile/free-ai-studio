@@ -305,7 +305,7 @@ class Film:
         """Le découpage du Studio ; son 502 dit « réessayez » (le chat a inventé une réplique : « Le
         robot perdu », film 5, séquence 5, « Look at the stars. ») — deux nouvelles demandes."""
         corps = {"scenario": texte, "fiches": [f["id"] for f in fiches]}
-        for _ in range(2):
+        for _ in range(0 if self.etat.get("essai") else 2):   # essai (08/10, itération MVP) : une seule demande
             code, rendu = self.appel("POST", "/video-h3/scenario/decouper", corps)
             if code != 502:
                 return self.route_rendue(code, rendu, "/video-h3/scenario/decouper")
@@ -408,7 +408,10 @@ class Film:
             plans = corps["plans"]
             # Film 5 relancé, 04/10 : « l'image de départ montre une rue asphaltée en ville et non un
             # jardin » — noté, puis tourné quand même. Une image de départ refusée est redemandée.
-            for _ in range(DEPART_REDEMANDES):
+            # Essai (08/10, itération MVP : 24 min pour 2 clips) : notées, jamais redemandées ; le tournage forcé suit.
+            if self.etat.get("essai") and code == 409 and _DEPART_REFUSE.search(str((rendu or {}).get("detail"))):
+                self.noter("maitre_depart_regles_ignorees", refus=str((rendu or {}).get("detail"))[:1500], **marque)
+            for _ in range(0 if self.etat.get("essai") else DEPART_REDEMANDES):
                 if code != 409 or not _DEPART_REFUSE.search(str((rendu or {}).get("detail"))):
                     break
                 self.noter("maitre_depart_refuse", refus=str((rendu or {}).get("detail"))[:1500], **marque)
@@ -430,6 +433,13 @@ class Film:
             self.noter("maitre", essai=k + 1, job=rendu["id"], verdict=verdict.get("verdict"),
                        defauts=[d.get("quoi") for d in defauts], **marque)
             if verdict.get("verdict") == "ok":
+                break
+            # `routage` : la même raison de refus deux fois de suite, le même texte rejoué n'y changera rien. Ne joue
+            # qu'à 3 essais ou plus, et compare le texte libre du juge, qui se répète rarement mot pour mot ; si l'on
+            # monte les essais, comparer plutôt « pas de progrès » (_rang non amélioré) (dsh3-14, 08/10)
+            if r.get("routage") and len(essais) > 1 and sorted(
+                    str(d.get("quoi")) for d in essais[-2]["defauts"]) == sorted(str(d.get("quoi")) for d in defauts):
+                self.noter("meme_refus", maitre=True, defauts=[d.get("quoi") for d in defauts], **marque)
                 break
         return essais
 
@@ -499,8 +509,16 @@ class Film:
             raise Arret("Aucun clip maître ne se déplie : " + " | ".join(refus))
         self.etat["maitre"] = m
         self.etat["clips"] = [{"job": j} for j in d["clips"]]
+        # un plan qui repart de la dernière image du précédent (clés partagées, comme le Studio : suite_apres)
+        cles = d.get("cles") or []
+        for k, c in enumerate(self.etat["clips"]):
+            if 0 < k < len(cles) and cles[k][0] == cles[k - 1][1]:
+                c["suite"] = True
         self.noter("deplier", clips=d["clips"], cles=d.get("cles"), retouches=d.get("retouches"),
                    departs=d.get("departs"), continus=d.get("continus"))
+        if self.etat["reglages"].get("routage"):
+            self._deplies_par_cause(m, d.get("retouches") or {})
+            return
         for k, c in enumerate(self.etat["clips"]):
             c.update(self._juge(c["job"]), essais=1)
             self.noter("clip", plan=k + 1, job=c["job"], verdict=c["verdict"], defauts=c["defauts"])
@@ -525,10 +543,115 @@ class Film:
                     c.update(job=autre["job"], verdict=autre["verdict"], defauts=autre["defauts"])
                 self.ecrire()
 
+    def _deplies_par_cause(self, m: dict, retouches: dict = None):
+        """Les plans dépliés jugés, puis rejoués selon la cause de chaque faute (`routage`, 08/10) : « texte » →
+        le texte du plan réécrit (`corrections`) ; « image » (ou sans cause, comme avant) → la retouche de son
+        image de départ (`remarques`) ; « video » → une graine neuve seule. Un plan dont toutes les fautes tiennent
+        dans son début est gardé, coupé au montage (coupe_utile), sans rejeu. La même raison de refus deux fois
+        de suite arrête ses rejeux (« meme_refus »). Une faute de personnage d'un plan parti de l'image du maître, quand
+        le maître avait déjà la même, vient du maître (« cause_amont ») : notée, et le plan n'est pas rejoué pour elle
+        seule. Une faute de personnage dite « video » qui survit à un rejeu passe « image » au rejeu suivant."""
+        maitre_faux = any(_personnage_faux(x.get("quoi") if isinstance(x, dict) else x) for x in m.get("defauts") or [])
+        for k, c in enumerate(self.etat["clips"]):
+            c.update(self._juge(c["job"]), essais=1)
+            c.update(coupe_utile(c, suite=c.get("suite")))
+            # le premier essai, repris au contrôle des raccords s'il raccorde mieux (_raccords)
+            c["origine"] = {x: c[x] for x in ("job", "verdict", "defauts", "details")}
+            self.noter("clip", plan=k + 1, job=c["job"], verdict=c["verdict"], defauts=c["defauts"],
+                       **({"coupe_s": c["coupe_s"]} if c.get("coupe_s") else {}))
+            faux = [d["quoi"] for d in c["details"] if _personnage_faux(d.get("quoi"))]
+            if faux and maitre_faux and "image du maître" in str((retouches or {}).get(str(k + 1)) or ""):
+                c["cause_amont"] = "maitre"
+                self.noter("cause_amont", plan=k + 1, cause_amont="maitre", defauts=faux)
+                if len(faux) == len(c["details"]):
+                    continue   # réparer le maître est un autre chantier ; la graine seule n'y changera rien
+            remarques, corrections = route_fautes(c["details"])
+            precedent = sorted(c["defauts"])
+            vues_video = [x for x in c["details"] if x.get("cause") == "video"]
+            while c["verdict"] != "ok" and not c.get("coupe_s") and c["essais"] < ESSAIS_PLAN:
+                corps = {"definition": self.etat["reglages"]["definition"], "ou": "maison",
+                         "forcer": m["verdict"] != "ok", "plans": [k + 1], "retoucher": True,
+                         "remarques": {str(k + 1): remarques}}
+                if corrections:
+                    corps["corrections"] = {str(k + 1): corrections}
+                r = self.route("POST", "/video-h3/maitre/%s/deplier" % m["job"], corps)
+                autre = dict(self._juge(r["clips"][0]), job=r["clips"][0])
+                autre.update(coupe_utile(autre, suite=c.get("suite")))
+                reclasse = False
+                for d in autre["details"]:
+                    if d.get("cause") == "video" and _personnage_faux(d.get("quoi")) and any(
+                            x.get("cause") == "video" and _personnage_faux(x.get("quoi")) for x in vues_video):
+                        d["cause"] = "image"
+                        self.noter("cause_reclassee", plan=k + 1, quoi=d["quoi"], cause="image")
+                        reclasse = True
+                vues_video = [x for x in autre["details"] if x.get("cause") == "video"]
+                plus_r, plus_c = route_fautes(autre["details"])
+                remarques += [d for d in plus_r if d not in remarques]
+                corrections += [d for d in plus_c if d not in corrections]
+                c["essais"] += 1
+                self.noter("clip_rejoue", plan=k + 1, job=autre["job"], verdict=autre["verdict"],
+                           defauts=autre["defauts"], causes=sorted({d.get("cause", "") for d in autre["details"]}),
+                           **({"coupe_s": autre["coupe_s"]} if autre.get("coupe_s") else {}))
+                if _rang(autre) < _rang(c):
+                    c.update({x: autre[x] for x in ("job", "verdict", "defauts", "details", "coupe_s")})
+                # ne joue qu'avec ESSAIS_PLAN >= 3 (2 au 08/10 : un seul rejeu) ; compare le texte libre du juge, qui se
+                # répète rarement : si l'on monte ESSAIS_PLAN, comparer plutôt « pas de progrès » (_rang non amélioré)
+                # une faute reclassée change la route du rejeu suivant : ce n'est pas un même refus
+                if (autre["verdict"] != "ok" and not autre.get("coupe_s") and not reclasse
+                        and sorted(autre["defauts"]) == precedent):
+                    self.noter("meme_refus", plan=k + 1, defauts=autre["defauts"])
+                    break
+                precedent = sorted(autre["defauts"])
+                self.ecrire()
+
     def _juge(self, jid: str) -> dict:
+        """`defauts` : ce que le juge a vu (journal, montage) ; `details` : chaque faute avec son instant et sa
+        cause, pour décider de la suite (_route_fautes, coupe_utile)."""
         self.reussi(jid, "Un plan déplié")
         verdict = self.route("POST", "/video-h3/jobs/%s/juger" % jid, {})
-        return {"verdict": verdict.get("verdict"), "defauts": [x.get("quoi") for x in verdict.get("defauts") or []]}
+        details = [{k: x[k] for k in ("t_s", "fin_s", "pas", "quoi", "cause") if k in x} for x in verdict.get("defauts") or []
+                   if isinstance(x, dict)]
+        return {"verdict": verdict.get("verdict"), "defauts": [x.get("quoi") for x in details], "details": details}
+
+    def _ecart_raccord(self, avant: str, apres: str):
+        code, r = self.appel("POST", "/video-h3/raccord", {"avant": avant, "apres": apres})
+        return float(r["ecart"]) if code == 200 and isinstance(r, dict) and "ecart" in r else None
+
+    def _raccords(self):
+        """Chaque suite (plan qui repart de la dernière image du précédent) vérifiée avant le montage, la source avant
+        la cible (dsh3-14, 08/10, idée Director : transitions) : « raccord » sous RACCORD_SEUIL, « raccord_casse »
+        au-dessus. Une jonction cassée reprend le premier essai d'un plan rejoué quand il raccorde, sauf s'il avait
+        une faute d'identité (« raccord_origine »). Une mesure impossible est dite, sans arrêter le film."""
+        # Limite (dsh3-14, 08/10) : changer le plan k-1 pour réparer la jonction (k-1, k) peut casser (k-2, k-1), déjà
+        # vérifiée ; sans effet sur un film de 2 plans, à revoir au-delà.
+        clips = self.etat["clips"]
+        for k in range(1, len(clips)):
+            if not clips[k].get("suite"):
+                continue
+            a, b = clips[k - 1], clips[k]
+            ecart = self._ecart_raccord(a["job"], b["job"])
+            if ecart is None:
+                self.noter("raccord_non_mesure", plan=k + 1)
+                continue
+            if ecart <= RACCORD_SEUIL:
+                self.noter("raccord", plan=k + 1, ecart=ecart)
+                continue
+            self.noter("raccord_casse", plan=k + 1, ecart=ecart, avant=a["job"], apres=b["job"])
+            choix = []
+            for x in (a, b):
+                o = x.get("origine")
+                choix.append([x] + ([o] if o and o["job"] != x["job"] and not any(
+                    _personnage_faux(q) for q in o.get("defauts") or []) else []))
+            essais = [(ea, eb) for ea in choix[0] for eb in choix[1] if (ea, eb) != (a, b)]
+            mesures = [(e, ea, eb) for ea, eb in essais
+                       for e in [self._ecart_raccord(ea["job"], eb["job"])] if e is not None and e <= RACCORD_SEUIL]
+            if mesures:
+                e, ea, eb = min(mesures, key=lambda t: t[0])
+                for x, pris in ((a, ea), (b, eb)):
+                    if pris is not x:
+                        x.update({y: pris[y] for y in ("job", "verdict", "defauts", "details")}, coupe_s=0.0)
+                self.noter("raccord_origine", plan=k + 1, ecart=e, avant=a["job"], apres=b["job"])
+        self.ecrire()
 
     def montage(self):
         # « Le robot perdu », 04/10 : H3 a fait parler Leila dans un plan sans réplique, et ce clip restait
@@ -536,6 +659,10 @@ class Film:
         from video_h3 import PAROLES_EN_TROP
         muets = [c["job"] for c in self.etat["clips"]
                  if any(PAROLES_EN_TROP.match(str(d or "")) for d in c.get("defauts") or [])]
+        if self.etat["reglages"].get("routage"):
+            self._raccords()
+        # un plan dont toutes les fautes tiennent dans son début, gardé coupé (`routage`, coupe_utile)
+        coupes = {c["job"]: c["coupe_s"] for c in self.etat["clips"] if c.get("coupe_s")}
         plans = self.etat.get("plans") or []
         lieux = None
         if len(plans) == len(self.etat["clips"]):
@@ -549,10 +676,11 @@ class Film:
         film = self.route("POST", "/video-h3/montage", dict({"clips": [c["job"] for c in self.etat["clips"]],
                                                              "scenario": self.etat["titre"]},
                                                             **({"muets": muets} if muets else {}),
+                                                            **({"coupes": coupes} if coupes else {}),
                                                             **({"lieux": lieux} if lieux else {})))
         job = self.reussi(film["id"], "Le montage")
         self.etat["film_monte"] = film["id"]
-        self.noter("montage", job=film["id"], muets=muets, lieux=lieux,
+        self.noter("montage", job=film["id"], muets=muets, lieux=lieux, **({"coupes": coupes} if coupes else {}),
                    fond=(job.get("video") or {}).get("fond"))
 
     def agrandir(self):
@@ -579,18 +707,27 @@ class Film:
     ETAPES_SEQUENCES = ("personnages", "sequences", "decoupage", "musique_lancee", "maitre", "deplier", "montage",
                         "agrandir", "musique")
 
+    # Essai (08/10, itération MVP) : le film monté en 480p est le résultat ; ni 4K ni musique (5 min de 4K « maison »
+    # pour un film d'essai de 2 clips, et un travail Modal pour la musique).
+    SANS_ESSAI = ("musique_lancee", "agrandir", "musique")
+
     def etapes(self) -> tuple:
-        return self.ETAPES_SEQUENCES if self.etat["reglages"].get("sequences", 1) > 1 else self.ETAPES
+        etapes = self.ETAPES_SEQUENCES if self.etat["reglages"].get("sequences", 1) > 1 else self.ETAPES
+        return tuple(e for e in etapes if e not in self.SANS_ESSAI) if self.etat.get("essai") else etapes
 
     def derouler(self):
         """Chaque étape une fois, dans l'ordre ; une étape déjà faite (reprise) est sautée."""
         try:
+            if self.etat.get("essai") and not any(j.get("etape") == "agrandir_saute" for j in self.etat["journal"]):
+                self.noter("agrandir_saute", raison="essai : ni 4K ni musique, le film monté est le résultat")
             for etape in self.etapes():
                 if etape in self.etat["faites"]:
                     continue
                 getattr(self, etape)()
                 self.etat["faites"].append(etape)
                 self.ecrire()
+            if self.etat.get("essai"):
+                self.etat["film"] = self.etat.get("film_monte")
             self.etat["statut"] = "fini"
         except Arret as exc:
             self.etat.update(statut="arrete", erreur=str(exc))
@@ -599,9 +736,102 @@ class Film:
         self.noter(self.etat["statut"])
 
 
-def nouvel_etat(histoire: str, titre: str = "", essai: bool = False, duree_s=0) -> dict:
+def _hors_instant(quoi: str) -> bool:
+    """Une faute de tout le clip : paroles en trop, lumière qui dérive, personnage faux ou en double (08/10)."""
+    return bool(_paroles_ou_lumiere(quoi) or _personnage_faux(quoi))
+
+
+def _paroles_ou_lumiere(quoi) -> bool:
+    from video_h3 import DERIVE_DE_LUMIERE, PAROLES_EN_TROP
+    return bool(DERIVE_DE_LUMIERE.match(str(quoi or "")) or PAROLES_EN_TROP.match(str(quoi or "")))
+
+
+def _personnage_faux(quoi) -> bool:
+    from video_h3 import PERSONNAGE_FAUX
+    return bool(PERSONNAGE_FAUX.search(str(quoi or "")))
+
+
+# Écart de raccord (montage.ecart_de_raccord, 0-255) d'une suite, mesuré le 08/10 sur les 4 jonctions suite des films
+# enregistrés : intactes 1,61 et 1,73 (eb1712, plan 1 d'origine et rejoué ; pas ordinaire 1,9-2,3) ; cassées 14,27 et
+# 14,51 (« Le robot perdu », plans 7-8 : image de départ du plan 8 retouchée), 14,0 et 17,9 (eb1712 coupé de 0,25 et
+# 0,5 s). Seuil entre les deux, PROVISOIRE : deux films seulement.
+RACCORD_SEUIL = 8.0
+
+
+def coupe_utile(jugement: dict, suite: bool = False) -> dict:
+    """{"coupe_s": s} : la plus petite coupe du début (video_h3.COUPES) qui retire toutes les fautes du plan ; 0 sinon.
+    La coupe va jusqu'à la fin que le juge donne à chaque faute (`fin_s`, sa dernière image), plus un pas : la faute
+    peut durer jusqu'à l'image jugée suivante (dsh3-14, 08/10). Sans fin dite, pas de coupe : le juge cite une faute qui
+    dure tout le plan une seule fois, à sa première image (film eb1712859bf8 : « jeune femme au lieu du gardien » à
+    0 s, coupée 0,5 s et montée). Une faute de tout le clip (paroles, lumière, personnage faux ou en double), sans fin ou
+    sans pas n'est pas coupable. Une faute de fin n'est pas traitée : le montage ne coupe que le début. Une suite
+    (`suite` : le plan repart de la dernière image du précédent) n'est jamais coupée : la coupe casse le raccord (film
+    eb1712, « glitch vers 5 s » : écart 17,9 à la jonction coupée de 0,5 s, 1,6 sans coupe)."""
+    from video_h3 import COUPES
+    details = jugement.get("details") or []
+    if suite or jugement.get("verdict") == "ok" or not details or any(
+            "fin_s" not in d or not d.get("pas") or _hors_instant(d.get("quoi")) for d in details):
+        return {"coupe_s": 0.0}
+    fin = round(max(float(d["fin_s"]) + float(d["pas"]) for d in details), 3)
+    return {"coupe_s": next((s for s in COUPES[1:] if s >= fin), 0.0)}
+
+
+def route_fautes(details: list) -> tuple:
+    """(remarques, corrections) : les fautes pour la retouche de l'image de départ (cause « image », ou sans cause
+    comme avant le 08/10 ; jamais une lumière qui dérive), et celles pour la réécriture du texte du plan (« texte »).
+    Une faute « video » ne va nulle part : le rejeu, avec sa graine neuve, suffit."""
+    from video_h3 import DERIVE_DE_LUMIERE
+    remarques = [d["quoi"] for d in details if d.get("cause") in (None, "image")
+                 and d.get("quoi") and not DERIVE_DE_LUMIERE.match(str(d["quoi"]))]
+    corrections = [d["quoi"] for d in details if d.get("cause") == "texte" and d.get("quoi")]
+    return remarques, corrections
+
+
+def _rang(c: dict) -> tuple:
+    """Bon d'abord, puis gardé coupé, puis le moins fautif."""
+    return (0 if c["verdict"] == "ok" else 1 if c.get("coupe_s") else 2), len(c["defauts"])
+
+
+# Itération MVP (08/10) : repartir d'une étape d'un film déjà fait (le maître de eb1712 pour régler le routage :
+# ni découpage, ni image de départ, ni maître, environ 5 min au lieu de 15).
+ETAPES_DEPART = ("decoupage", "maitre", "deplier", "montage")
+# Ce que chaque étape écrit dans l'état ; ce qui suit l'étape de départ est retiré de la copie.
+_PRODUITS = {"personnages": ("fiches",), "sequences": ("sequences",), "decoupage": ("plans",),
+             "musique_lancee": ("musique",), "maitre": ("maitres", "maitre", "maitre_choisi"),
+             "deplier": ("clips",), "montage": ("film_monte",), "agrandir": ("film_4k",), "musique": ("film",)}
+
+
+def reprendre_de(source: dict, etape: str, routage=None) -> dict:
+    """Un nouveau film qui copie l'état de `source` jusqu'avant `etape` (étapes faites, journal, fiches, plans,
+    maître…) ; Film.derouler ne joue que ce qui suit, par `faites`. `routage` None garde celui de la source."""
+    if etape not in ETAPES_DEPART:
+        raise ValueError("Étape de départ inconnue : %s." % ", ".join(ETAPES_DEPART))
+    ordre = Film.ETAPES_SEQUENCES
+    avant = [e for e in ordre[:ordre.index(etape)] if e in Film(source, None, None, None).etapes()]
+    if not all(e in (source.get("faites") or []) for e in avant):
+        raise ValueError("Le film %s n'a pas fait les étapes d'avant « %s »." % (source.get("id"), etape))
+    etat = json.loads(json.dumps(source))
+    for e in ordre[ordre.index(etape):]:
+        for k in _PRODUITS.get(e, ()):
+            etat.pop(k, None)
+    reglages = dict(etat.get("reglages") or {})
+    if routage is not None:
+        reglages.pop("routage", None)
+        if routage:
+            reglages["routage"] = True
+    etat.update(id=uuid.uuid4().hex, cree_le=round(time.time()), statut="en cours", etape="", erreur="",
+                faites=avant, reglages=reglages, repris_de={"film": source.get("id"), "etape": etape})
+    etat["journal"] = list(etat.get("journal") or []) + [
+        {"le": round(time.time()), "etape": "repris", "film": source.get("id"), "depuis": etape,
+         "message": "repris de %s à %s" % (source.get("id"), etape)}]
+    return etat
+
+
+def nouvel_etat(histoire: str, titre: str = "", essai: bool = False, duree_s=0, routage: bool = False) -> dict:
     """`duree_s` au-delà de 15 s : le film en séquences de 15 s (2 min = 8 séquences, le plus long).
-    À l'essai à blanc, deux séquences courtes en 480p."""
+    À l'essai à blanc, deux séquences courtes en 480p. `routage` : chaque faute d'un plan déplié traitée selon
+    sa cause, un plan fautif seulement dans son début gardé coupé, une même raison de refus deux fois de suite
+    arrête les rejeux (Film.deplier, 08/10)."""
     histoire = str(histoire or "").strip()
     if not histoire:
         raise ValueError("Écrivez l'histoire du film.")
@@ -626,6 +856,8 @@ def nouvel_etat(histoire: str, titre: str = "", essai: bool = False, duree_s=0) 
             # de qualité » — chaque clip part d'une image du maître. Les coupes y tiennent : « Le robot
             # perdu », films 1 et 2, maîtres 768p en mode Première image, 7 coupes franches sur 7.
             reglages["definition_maitre"] = DEFINITION
+    if routage:
+        reglages["routage"] = True
     return {"id": uuid.uuid4().hex, "cree_le": round(time.time()), "histoire": histoire, "titre": titre,
             "statut": "en cours", "etape": "", "faites": [], "journal": [], "erreur": "",
             "essai": bool(essai), "reglages": reglages}

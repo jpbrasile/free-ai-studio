@@ -1351,3 +1351,63 @@ def test_un_decor_exact_en_echec_laisse_le_film_de_h3_et_le_tour_finit(t3, tmp_p
     etat["faites"].remove("composite")          # reprise : l'échec n'est pas relancé
     tour.derouler()
     assert len(_composites(studio)) == 1 and etat["film"] == c["film_h3"]
+
+
+def test_le_gros_plan_refuse_deux_fois_pour_la_meme_raison_arrete_le_tour(t3, tmp_path):
+    # SPEC 2, 08/10 : v15c, trois refus « pas un gros plan » de suite ; le troisième essai n'apprenait rien
+    assert t3.motif_refus("pas un gros plan : la tête et les hanches") == "pas un gros plan"
+    assert t3.meme_refus(["a", "a"]) and not t3.meme_refus(["a", "b"]) and not t3.meme_refus(["a"])
+    assert not t3.meme_refus(["", ""])
+    pas_gros = '{"visages": 1, "personnes": 1, "meme": "", "gros_plan": false, "entiere": ""}'
+    faits = []
+
+    def gros_plan(pano, cap, fx, boite, texte, photos, graine, mode="retouche"):
+        faits.append(graine)
+        return b"\x89PNG gros %d" % graine
+    etat, tour = _tour(t3, tmp_path, FauxStudio(), chat=lambda consigne, images: pas_gros)
+    etat["mesure"] = {"lacet": 13}
+    tour.gros_plan = gros_plan
+    (tmp_path / "pano_arret.png").write_bytes(b"\x89PNG arret")
+    (tmp_path / "pano_sans_personnage.png").write_bytes(b"\x89PNG vide")
+    p = {"action": "reading a book", "tenue": "a green gown"}
+    with pytest.raises(t3.Arret, match="gros plan"):
+        tour._gros_plan(tmp_path / "pano_arret.png", {"x": 1.0, "z": 1.0}, 1.2, 600.0, p, [b"\x89PNG photo"], "Leila")
+    assert len(faits) == 2
+    assert any(j.get("etape") == "meme_refus" and j.get("ou") == "gros_plan" for j in etat["journal"])
+
+
+def test_le_meme_refus_apres_un_deplacement_n_arrete_pas_la_peinture(t3, tmp_path, monkeypatch):
+    # dsh3-14, 08/10 : déplacée à une autre place du même cap (plus loin), le point et la boîte changent, pas `vise` ;
+    # la garde du même refus repart de zéro, le déplacement étant justement la tentative de progrès
+    etat = t3.nouvel_etat({"id": "a" * 12, "nom": "Salon", "genre": "decor", "description": "un salon"}, "modal",
+                          personnage={"fiche": "x", "pres_de": "sofa", "action": "reading a book",
+                                      "tenue": "a grey cardigan"})
+    sofa = {"nom": "sofa", "genre": "meuble", "description": "a cream sofa", "emprise": [-0.5, 0.5, 3.0, 3.8],
+            "hauteur": [0.0, 0.8]}
+    etat.update(cartes=[{"nom": "sofa", "description": "sofa: a cream sofa", "a0": -8.0, "a1": 8.0}],
+                consigne={"piece": "a living room"}, plan_valide=True, mesure={"lacet": 0.0, "hauteur": 1.5},
+                geometrie={"fx_vue": 904.0, "hauteur": 1.5},
+                plan={"piece": [-4.0, 4.0, -4.0, 5.0], "elements": [sofa], "personnage": {"x": -0.9, "z": 3.0}})
+    (tmp_path / "pano.png").write_bytes(b"\x89PNG pano")
+    places = iter([{"x": -1.2, "z": 4.0}, {"x": -0.6, "z": 2.0}])
+    monkeypatch.setattr(t3.plan_piece, "place_personnage", lambda plan, pres_de, eviter=(): next(places))
+    melee = '{"personnes": 1, "autre": "", "fusion": "the sofa arm shows through her skirt"}'
+    verdicts = iter([melee, melee, '{"personnes": 1, "autre": ""}'])
+
+    def chat(consigne, images):
+        return next(verdicts) if consigne == t3.CONSIGNE_PEINTURE else _chat(consigne, images)
+
+    def personne(fid, tenue):
+        fiche = {"nom": "Leila", "description": "Leila, a young woman with long dark hair"}
+        return fiche if tenue is None else dict(fiche, tenue=b"\x89PNG tenue", visage=b"\x89PNG visage")
+    vises = []
+
+    def peindre(pano, cap, fx, texte, images, boite=None, graine=None):
+        vises.append(cap)
+        return pano, {"cap": cap, "demi": 4.0, "avant": b"vue", "apres": b"vue"}
+    tour = t3.Tour(etat, tmp_path, FauxStudio(), chat, _panorama, decouper=lambda png, x0, x1: png,
+                   dormir=lambda s: None, personne=personne, peindre=peindre)
+    tour.personnage()
+    assert len(vises) == 3 and len(set(vises)) == 1          # trois essais au même cap, sans arrêt
+    assert sum(j["etape"] == "personnage_deplace" for j in etat["journal"]) == 2
+    assert not any(j["etape"] == "meme_refus" for j in etat["journal"])

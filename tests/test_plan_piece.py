@@ -693,7 +693,7 @@ def test_le_personnage_ne_se_tient_jamais_dans_un_meuble_voisin(pp):
         r = pp.place_personnage(plan, "cheminee", eviter=eviter)
         if r is None:
             break
-        c, d = math.degrees(math.atan2(r["x"], r["z"])), math.hypot(r["x"], r["z"])
+        c = math.degrees(math.atan2(r["x"], r["z"]))
         a0, a1, b0, b1 = banc
         # la ligne caméra -> son milieu ne traverse pas le banc avant elle
         assert not any(a0 <= r["x"] * t / 100 <= a1 and b0 <= r["z"] * t / 100 <= b1 for t in range(1, 95)), r

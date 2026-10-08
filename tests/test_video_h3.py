@@ -3087,7 +3087,7 @@ def test_le_jugement_se_lit_en_numero_d_image_et_l_heure_se_calcule_ici(h3):
     rep = ('```json\n{"verdict": "defaut", "defauts": [{"image": 9, "quoi": "Léa porte une veste grise"}, '
            '{"image": 40, "quoi": "hors planche"}, {"image": "x", "quoi": "illisible"}]}\n```')
     assert v.lire_jugement(rep, 5.17, 11) == {"verdict": "defaut",
-                                              "defauts": [{"t_s": 9.2, "quoi": "Léa porte une veste grise"}]}
+                                              "defauts": [{"t_s": 9.2, "quoi": "Léa porte une veste grise", "pas": 0.5}]}
     with pytest.raises(ValueError, match="pas pu être lu"):
         v.lire_jugement("Tout va bien.", 0, 11)
 
@@ -3199,11 +3199,11 @@ def test_juger_montre_chaque_plan_et_les_fiches_au_chat(h3, monkeypatch, tmp_pat
     assert [e[0] for e in ecoutes] == [b"PLAN 0-124", b"PLAN 124-248", b"PLAN 248-372"]
     assert ecoutes[0][1] == {"model": "whisper-1", "details": "segments"}
     j = r.json()["jugement"]
-    assert j[0]["paroles"]["ok"] is True and j[0]["defauts"] == [{"t_s": 4.0, "quoi": "veste grise"}]
+    assert j[0]["paroles"]["ok"] is True and j[0]["defauts"] == [{"t_s": 4.0, "quoi": "veste grise", "pas": 0.5}]
     # « Non. » n'a pas été dit : un défaut de plus, au début du plan.
     assert j[1]["paroles"] == {"attendu": ["Non."], "entendu": "Oui, bien sûr.", "part": 0.0, "ok": False, "doute": False,
                                 "passages": []}   # un faux plan : aucun passage à découper
-    assert j[1]["defauts"] == [{"t_s": 8.2, "quoi": "veste grise"},
+    assert j[1]["defauts"] == [{"t_s": 8.2, "quoi": "veste grise", "pas": 0.5},
                                {"t_s": 5.2, "quoi": "Réplique attendue « Non. » ; le clip dit : « Oui, bien sûr. »."}]
     assert j[2]["paroles"]["ok"] is True and len(j[2]["defauts"]) == 1
     assert client(h3).post("/video-h3/scenario/" + "9" * 32 + "/juger", headers=CLE).status_code == 404
@@ -4004,6 +4004,28 @@ def test_un_film_se_refait_depuis_une_etape_en_gardant_les_precedentes(h3, monke
                   json={"depuis": "rien"}).status_code == 400
 
 
+def test_un_nouveau_film_repart_d_une_etape_d_un_film_fait(h3, monkeypatch, tmp_path):
+    """Itération MVP (08/10) : {depuis, etape, routage} ; la source garde son film, le nouveau ne refait pas l'avant."""
+    monkeypatch.setattr(h3, "DOSSIER_FILMS_AUTO", tmp_path / "films")
+    monkeypatch.setattr(h3, "_garde_licence_h3", lambda: None)
+    monkeypatch.setattr(h3, "_FILMS_AUTO_FILS", {})
+    lances = []
+    monkeypatch.setattr(h3, "_film_auto_lancer", lambda etat: lances.append(dict(etat)) or etat)
+    fid = "e" * 32
+    etat = h3.film_auto.nouvel_etat("Oscar allume le phare.")
+    etat.update(id=fid, statut="fini", faites=list(h3.film_auto.Film.ETAPES))
+    (tmp_path / "films").mkdir()
+    (tmp_path / "films" / (fid + ".json")).write_text(json.dumps(etat), encoding="utf-8")
+    c = client(h3)
+    r = c.post("/video-h3/film/auto", headers=CLE, json={"depuis": fid, "etape": "deplier", "routage": True})
+    assert r.status_code == 200, r.text
+    assert lances[-1]["id"] != fid and lances[-1]["repris_de"] == {"film": fid, "etape": "deplier"}
+    assert lances[-1]["faites"] == ["personnages", "decoupage", "musique_lancee", "maitre"]
+    assert lances[-1]["reglages"]["routage"] is True
+    r = c.post("/video-h3/film/auto", headers=CLE, json={"depuis": fid, "etape": "rien"})
+    assert r.status_code == 400 and "inconnue" in r.json()["detail"]
+
+
 def test_le_proprietaire_choisit_l_essai_garde_pour_un_plan(h3, monkeypatch, tmp_path):
     """« Le robot perdu », 04/10 : « prends l'essai 2 du plan 4 » (l'essai 1 avait un double de Leila)."""
     monkeypatch.setattr(h3, "DOSSIER_FILMS_AUTO", tmp_path / "films")
@@ -4051,7 +4073,7 @@ def test_le_juge_voit_tout_un_clip_long_et_cherche_les_doubles(h3, monkeypatch):
     texte = "[Shot 1] Mila waters the pot. [Shot 2] At 00:12.500, the camera cuts to a new shot. Mila smiles."
     verdict = asyncio.run(h3._juger_passage(b"mp4", 0.0, 20.0, [], [], texte))
     assert planches == [(0.0, 18.0), (18.0, 2.0)]
-    assert verdict["verdict"] == "defaut" and verdict["defauts"] == [{"t_s": 18.5, "quoi": "deux fillettes"}]
+    assert verdict["verdict"] == "defaut" and verdict["defauts"] == [{"t_s": 18.5, "quoi": "deux fillettes", "pas": 0.5}]
     assert "shown twice at the same time" in consignes[0] and "planned cuts" in consignes[0]
     assert "Frame 1 of this sheet" not in consignes[0] and "Frame 1 of this sheet is at 18 s" in consignes[1]
     assert "ONE video shot:" in v.consigne_jugement([], "Mila waters the pot.")
@@ -4443,10 +4465,10 @@ def test_le_juge_regarde_le_debut_serre_et_dit_la_cause(h3, monkeypatch, tmp_pat
     assert serrees == [(0.0, 1.5, 0.125), (pytest.approx(124 / 24, abs=1e-3), 1.5, 0.125),
                        (pytest.approx(248 / 24, abs=1e-3), 1.5, 0.125)]
     assert "one frame every 0.125 s" in vus[1]["messages"][0]["content"][0]["text"]
-    assert '"cause": "texte" or "video"' in vus[1]["messages"][0]["content"][0]["text"]
+    assert '"cause": "texte", "image" or "video"' in vus[1]["messages"][0]["content"][0]["text"]
     assert j[0]["verdict"] == "ok"
     assert j[1]["verdict"] == "defaut" and j[1]["defauts"] == [
-        {"t_s": round(124 / 24 + 4 * 0.125, 2), "quoi": "un second ballon", "cause": "video"}]
+        {"t_s": round(124 / 24 + 4 * 0.125, 2), "quoi": "un second ballon", "pas": 0.125, "cause": "video"}]
 
 
 def test_un_defaut_de_la_video_ne_reecrit_pas_le_texte(h3, monkeypatch, tmp_path):
@@ -4467,7 +4489,7 @@ def test_un_defaut_de_la_video_ne_reecrit_pas_le_texte(h3, monkeypatch, tmp_path
     assert "debout" in vus[0]["messages"][0]["content"] and "second ballon" not in vus[0]["messages"][0]["content"]
     assert r.json()["sans_texte"] == [3]
     assert v_lire(h3)('{"verdict": "defaut", "defauts": [{"image": 2, "quoi": "x", "cause": "autre"}]}') == \
-        {"verdict": "defaut", "defauts": [{"t_s": 0.5, "quoi": "x"}]}
+        {"verdict": "defaut", "defauts": [{"t_s": 0.5, "quoi": "x", "pas": 0.5}]}
 
 
 def v_lire(h3):
@@ -8031,3 +8053,122 @@ def test_le_groupe_lie_recoit_le_latent_garde_par_le_groupe_precedent(h3, tmp_pa
     assert h3._tour360_latent(etat, 1) == b"latent du groupe 1"
     assert h3._tour360_latent(etat, 0) is None and h3._tour360_latent(etat, 2) is None
     assert h3._tour360_latent({"troncons": [None]}, 1) is None
+
+
+def test_le_montage_coupe_le_debut_d_un_clip_utilisable_apres_coupe(h3, monkeypatch, tmp_path):
+    """SPEC 2, 08/10 : un clip dont toutes les fautes tiennent dans son début est gardé, coupé au montage."""
+    _deux_clips(h3, monkeypatch, tmp_path)
+    vus = []
+
+    def couper(video, secondes):
+        vus.append((video, secondes))
+        return b"c"
+    monkeypatch.setattr(h3.montage, "couper_debut", couper)
+    monkeypatch.setattr(h3.montage, "recoller_son", lambda a, b, retirer: a + b)
+    monkeypatch.setattr(h3.montage, "images", lambda chemin: 248)
+    c = client(h3)
+    r = c.post("/video-h3/montage", headers=CLE, json={"clips": ["b" * 32, "a" * 32], "coupes": {"a" * 32: 0.5}})
+    assert r.status_code == 200, r.text
+    assert vus == [(b"A", 0.5)] and r.json()["video"]["coupes"] == {"a" * 32: 0.5}
+    assert c.get(c.get("/video/jobs/" + r.json()["id"], headers=CLE).json()["video_url"]).content == b"Bc"
+    # une coupe hors de video_h3.COUPES, nulle, ou d'un clip absent du montage : refusée
+    for coupes in ({"a" * 32: 1.0}, {"a" * 32: 0.0}, {"c" * 32: 0.5}, ["a" * 32]):
+        r = c.post("/video-h3/montage", headers=CLE, json={"clips": ["b" * 32, "a" * 32], "coupes": coupes})
+        assert r.status_code == 400 and "Coupes illisibles" in r.json()["detail"]
+
+
+def test_le_depart_d_une_suite_n_est_pas_retouche(h3, monkeypatch, tmp_path):
+    """« Le robot perdu », plans 7-8 (08/10) : la retouche du départ du plan 8, une suite, déplaçait le robot ; la
+    jonction cassait (écart 14,3). Une suite part de l'image du maître, la même que la fin épinglée du plan d'avant."""
+    v = h3.video_h3
+    _autoriser(h3)
+    v.poids_noter(True)
+    monkeypatch.setattr(h3, "modal_configured", lambda: True)
+    film = tmp_path / "maitre.mp4"
+    film.write_bytes(b"MAITRE")
+    plans = [{"image_paroles": "A robot floats.", "enchainement": "coupe", "camera": v.lire_camera(None)},
+             {"image_paroles": "The robot rises.", "enchainement": "suite", "camera": v.lire_camera(None)},
+             {"image_paroles": "A house at night.", "enchainement": "coupe", "camera": v.lire_camera(None)}]
+    jid = "e" * 32
+    h3.write_job(jid, {"id": jid, "status": "succeeded", "jugement": {"verdict": "ok", "defauts": []},
+                       "video": {"moteur": "MiniMax H3 (ComfyUI)", "maitre": {
+                           "plans": plans, "debuts_s": [0.0, 1.7, 3.4], "longueur": 124,
+                           "commun": {"fiches": [], "definition": "480p"}}}})
+    monkeypatch.setattr(h3, "_video_h3_octets", lambda j: film if j == jid else None)
+
+    async def coupes(f):
+        return [3.38], []
+    monkeypatch.setattr(h3, "_coupes_du_maitre", coupes)
+    monkeypatch.setattr(h3.video_h3, "cles_du_maitre", lambda *a: [(0, 40), (40, 80), (82, 123)])
+    monkeypatch.setattr(h3.montage, "image_numero", lambda f, n: base64.b64decode(PNG))
+    monkeypatch.setattr(h3.montage, "recadrer_image", lambda image, l, h: base64.b64decode(PNG))
+    monkeypatch.setattr(h3, "run_video_h3", lambda j, *a: None)
+    retouches = []
+
+    async def retoucher(image, commun, plan, definition, fautes, jid=None, faux=None):
+        retouches.append(plan["image_paroles"])
+        return image, "retouchée par l'image du Studio"
+    monkeypatch.setattr(h3, "_retoucher_depart", retoucher)
+    c = client(h3)
+    r = c.post("/video-h3/maitre/%s/deplier" % jid, headers=CLE, json={"retoucher": True, "developper": False})
+    assert r.status_code == 200, r.text
+    assert retouches == ["A robot floats.", "A house at night."]
+    assert r.json()["retouches"]["2"].startswith("retouche sautée : suite")
+    assert "image du maître" in r.json()["retouches"]["2"]   # film_auto : cause_amont
+
+
+def test_l_ecart_de_raccord_compare_la_fin_d_un_clip_au_debut_du_suivant(h3, monkeypatch, tmp_path):
+    """08/10 : le film automatique vérifie chaque suite avant le montage (dsh3-14, « glitch vers 5 s »)."""
+    m = h3.montage
+    monkeypatch.setattr(m, "_images_grises", lambda v: [bytes([10] * 4), bytes([v[0]] * 4)] if v == b"A"
+                        else [bytes([v[0] + 2] * 4), bytes([200] * 4)])
+    assert m.ecart_de_raccord(b"A", b"B") == abs(ord("A") - (ord("B") + 2))
+    _deux_clips(h3, monkeypatch, tmp_path)
+    vus = []
+    monkeypatch.setattr(h3.montage, "ecart_de_raccord", lambda a, b: vus.append((a, b)) or 1.6)
+    c = client(h3)
+    r = c.post("/video-h3/raccord", headers=CLE, json={"avant": "a" * 32, "apres": "b" * 32})
+    assert r.status_code == 200 and r.json() == {"ecart": 1.6} and vus == [(b"A", b"B")]
+    assert c.post("/video-h3/raccord", headers=CLE, json={"avant": "a" * 32, "apres": "../x"}).status_code == 404
+
+
+def test_une_faute_du_texte_fait_reecrire_le_texte_du_plan_au_rejeu(h3, monkeypatch):
+    """SPEC 2, 08/10 : une faute que le juge attribue au texte (`corrections`) fait réécrire ce plan par le chat
+    (video_h3.consigne_correction) avant son développement ; un chat en panne laisse le texte d'origine."""
+    plans = [{"image_paroles": "A girl reads."}, {"image_paroles": "She closes the book."}]
+    consignes = []
+
+    async def chat(consigne, quoi, modele=None):
+        consignes.append(consigne)
+        return "réponse"
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    monkeypatch.setattr(h3.video_h3, "lire_correction",
+                        lambda texte, p: [p[0], dict(p[1], image_paroles="She slowly closes the book.")])
+    texte, note = asyncio.run(h3._corriger_plan(plans, 1, ["the book stays open"]))
+    assert texte == "She slowly closes the book." and note == {"retours": "Shot 2: the book stays open"}
+    assert "Shot 2: the book stays open" in consignes[0]
+
+    def illisible(texte, p):
+        raise ValueError("correction illisible")
+    monkeypatch.setattr(h3.video_h3, "lire_correction", illisible)
+    texte, note = asyncio.run(h3._corriger_plan(plans, 1, ["the book stays open"]))
+    assert texte == "She closes the book." and note["erreur"] == "correction illisible"
+
+
+def test_le_juge_dit_la_fin_de_chaque_faute_et_les_fautes_de_personnage(h3):
+    """dsh3-14, 08/10 (film eb1712859bf8) : la fin de chaque faute (`image_fin` -> `fin_s`), sans quoi le film auto
+    ne coupe pas ; une faute de personnage commence par « Personnage : »."""
+    v = h3.video_h3
+    for consigne in (v.consigne_jugement(["Leila"], "She reads."), v.consigne_debut(["Leila"], "She reads.")):
+        assert '"image_fin": the last frame number' in consigne and 'Begin "quoi" with "Personnage :"' in consigne
+    rep = ('{"verdict": "defaut", "defauts": [{"image": 1, "image_fin": 2, "quoi": "saut", "cause": "video"}, '
+           '{"image": 3, "quoi": "flou"}, {"image": 4, "image_fin": 2, "quoi": "avant"}, '
+           '{"image": 5, "image_fin": 99, "quoi": "hors"}]}')
+    assert v.lire_jugement(rep, 0.0, 12, 0.125)["defauts"] == [
+        {"t_s": 0.0, "quoi": "saut", "pas": 0.125, "fin_s": 0.12, "cause": "video"},
+        {"t_s": 0.25, "quoi": "flou", "pas": 0.125}, {"t_s": 0.38, "quoi": "avant", "pas": 0.125},
+        {"t_s": 0.5, "quoi": "hors", "pas": 0.125}]
+    for faux in ("Personnage : deux gardiens", "une jeune femme au lieu du vieux gardien", "la fillette en double",
+                 "deux femmes identiques portant chacune une lanterne", "Leila dédoublée"):
+        assert v.PERSONNAGE_FAUX.search(faux), faux
+    assert not v.PERSONNAGE_FAUX.search("le ballon traverse le filet")

@@ -288,6 +288,17 @@ def couper_son(video: bytes) -> bytes:
         return sortie.read_bytes()
 
 
+def couper_debut(video: bytes, secondes: float) -> bytes:
+    """Le clip sans ses `secondes` premières (image réencodée comme la coupe d'un travail H3, video_h3 :
+    libx264 crf 18). Un clip dont la seule faute tient dans son début est gardé, coupé, plutôt que rejoué."""
+    with tempfile.TemporaryDirectory() as dossier:
+        a, sortie = Path(dossier, "a.mp4"), Path(dossier, "coupe.mp4")
+        a.write_bytes(video)
+        _lancer(["-ss", "%.3f" % secondes, "-i", str(a), "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
+                 "-c:a", "aac", "-movflags", "+faststart", str(sortie)], "Le début du clip coupé")
+        return sortie.read_bytes()
+
+
 def poser_musique(film: bytes, musique: bytes, debut_s: float, volume: float = 0.3,
                   depart_chanson_s: float = 0.0, fondu_s: float = 0.3,
                   sous_paroles: bool = False) -> bytes:
@@ -687,8 +698,8 @@ SAUT_ECART_MIN = 15.0
 SAUT_FOIS_VOISINES = 3.0
 
 
-def ecarts_d_images(video: bytes) -> list:
-    """L'écart moyen (0-255) entre chaque image et la suivante, en gris 160x90."""
+def _images_grises(video: bytes) -> list:
+    """Chaque image du clip, en gris 160x90 (octets bruts)."""
     with tempfile.TemporaryDirectory() as dossier:
         a = Path(dossier, "entree")
         a.write_bytes(video)
@@ -699,8 +710,23 @@ def ecarts_d_images(video: bytes) -> list:
     if fini.returncode != 0 or len(fini.stdout) < 2 * taille:
         raise MontageImpossible("La lecture des images du plan a échoué.")
     brut = fini.stdout
-    images = [brut[k:k + taille] for k in range(0, len(brut) - taille + 1, taille)]
-    return [sum(abs(x - y) for x, y in zip(a, b)) / taille for a, b in zip(images, images[1:])]
+    return [brut[k:k + taille] for k in range(0, len(brut) - taille + 1, taille)]
+
+
+def _ecart(a: bytes, b: bytes) -> float:
+    return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+
+def ecarts_d_images(video: bytes) -> list:
+    """L'écart moyen (0-255) entre chaque image et la suivante, en gris 160x90."""
+    images = _images_grises(video)
+    return [_ecart(a, b) for a, b in zip(images, images[1:])]
+
+
+def ecart_de_raccord(avant: bytes, apres: bytes) -> float:
+    """L'écart moyen (0-255, gris 160x90) entre la dernière image de `avant` et la première de `apres` : deux plans
+    qui partagent une image du maître (une suite) raccordent quand il reste de l'ordre d'un pas d'image ordinaire."""
+    return round(_ecart(_images_grises(avant)[-1], _images_grises(apres)[0]), 2)
 
 
 def sauts_d_image(ecarts: list) -> list:

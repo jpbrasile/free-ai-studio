@@ -633,6 +633,17 @@ CONSIGNE_GROS_PLAN = (
     '"entiere": "<any part of the head or face cut off by the frame, missing or deformed; empty string if none>"}')
 
 
+def motif_refus(raison) -> str:
+    """Le motif d'un refus du juge, sans son détail libre (« un meuble se mêle à la personne : … »)."""
+    return str(raison or "").split(" : ")[0].strip()
+
+
+def meme_refus(refus: list) -> bool:
+    """La même raison de refus deux fois de suite, sur les mêmes entrées (seule la graine change) : un essai de plus
+    n'y changera rien (08/10 : v15b et v15c, trois fois « pas un gros plan », trois essais payés)."""
+    return len(refus) >= 2 and refus[-1] == refus[-2] and bool(refus[-1])
+
+
 def verdict_gros_plan(reponse: str):
     """None si le gros plan est bon (une personne, la même, cadrée de près, la tête entière), sinon la raison."""
     try:
@@ -1478,7 +1489,7 @@ class Tour:
             texte = texte_personnage_pano(self.etat["consigne"]["piece"], p["action"], p["tenue"])
         # la vue avant / après jugée par le chat (château, 07/10 : une cheminée inventée) ; d'autres essais, puis
         # l'arrêt, jamais un panorama faux
-        raison, essayes = "", []
+        raison, essayes, refus = "", [], []
         for essai in range(ESSAIS_PEINTURE):
             try:
                 pano, ajout = self.peindre(vierge.read_bytes(), vise, fx, texte, photos,
@@ -1508,6 +1519,13 @@ class Tour:
                                   - float(self.etat["mesure"]["lacet"]) + 180) % 360 - 180, 1)
                     boite = boite_personne(point, float(hc), fx)
                     self.noter("personnage_deplace", x=point["x"], z=point["z"])
+                    # une autre place est une autre tentative : la garde du même refus repart de zéro (dsh3-14,
+                    # 08/10 : vise peut rester le même quand le point et la boîte changent)
+                    refus.clear()
+            refus.append((motif_refus(raison), vise))
+            if meme_refus(refus):
+                self.noter("meme_refus", ou="peinture", raison=raison)
+                raise Arret("%s n'a pas pu être peinte dans le panorama : %s" % (fiche["nom"], raison))
         else:
             raise Arret("%s n'a pas pu être peinte dans le panorama : %s" % (fiche["nom"], raison))
         (self.dossier / "pano.png").write_bytes(pano)
@@ -1565,7 +1583,7 @@ class Tour:
                       + 180) % 360 - 180, 1)
         boite = boite_personne(arret, hc, fx)
         texte = texte_personnage_qwen(ACTION_ARRET, tenue, len(photos))
-        raison = ""
+        raison, refus = "", []
         for essai in range(ESSAIS_PEINTURE):
             try:
                 pano, ajout = self.peindre(vierge, vise, fx, texte, photos, boite=boite, graine=GRAINE + essai)
@@ -1582,6 +1600,10 @@ class Tour:
                     self.noter("personnage_arret_peint", cap=vise)
                     return
             self.noter("peinture_arret_refusee", cap=vise, raison=raison)
+            refus.append(motif_refus(raison))
+            if meme_refus(refus):
+                self.noter("meme_refus", ou="peinture_arret", raison=raison)
+                break
         raise Arret("%s n'a pas pu être peinte là où elle s'arrête : %s" % (nom, raison))
 
     def _gros_plan(self, source: Path, place: dict, hc: float, fx: float, p: dict, photos: list, nom: str):
@@ -1601,7 +1623,7 @@ class Tour:
                 p["action"], p["tenue"], len(photos)), {"mode": mode}
         else:
             texte, option = texte_gros_plan(p["action"], p["tenue"], len(photos)), {}
-        raison = ""
+        raison, refus = "", []
         for essai in range(ESSAIS_PEINTURE):
             try:
                 png = self.gros_plan(source.read_bytes(), cap, fx, boite, texte, photos, GRAINE + essai, **option)
@@ -1615,6 +1637,10 @@ class Tour:
                 return
             (self.dossier / ("gros_plan_refuse_%d.png" % (essai + 1))).write_bytes(png)
             self.noter("gros_plan_refuse", raison=raison, mode=mode)
+            refus.append(motif_refus(raison))
+            if meme_refus(refus):
+                self.noter("meme_refus", ou="gros_plan", raison=raison)
+                break
         raise Arret("Le gros plan de %s n'a pas pu être fait : %s" % (nom, raison))
 
     def _zones(self, demi: float) -> list:
