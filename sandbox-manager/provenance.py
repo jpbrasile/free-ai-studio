@@ -14,6 +14,7 @@ import json
 import os
 import time
 
+import tour360_chaine
 import video_h3
 
 VERSION = 1
@@ -89,6 +90,17 @@ def _date(clip, fiche):
         return None
 
 
+def _longueurs_du_groupe(longueurs) -> list:
+    """Un groupe de tour 360° se juge clip par clip, jamais sur son total : 124 + 119 (n - 1) images, ou 119 n après
+    un latent, tombe hors de video_h3.LONGUEURS (481 pour 4 clips, 238 pour 2 après un latent). Chaque clip a l'une
+    des longueurs d'un clip de tour (tour360_chaine : LONGUEUR_1, LONGUEUR_SUITE, ou celles de l'aperçu)."""
+    permises = {tour360_chaine.LONGUEUR_1, tour360_chaine.LONGUEUR_SUITE, *tour360_chaine.APERCU["longueurs"]}
+    if not isinstance(longueurs, list) or not longueurs:
+        return ["la fiche du groupe source ne dit pas le nombre d'images de ses clips"]
+    return ["nombre d'images du clip %d du groupe source : hors des longueurs d'un clip de tour (%r)" % (i, n)
+            for i, n in enumerate(longueurs, 1) if n not in permises]
+
+
 def verifier_suite(source, cible) -> list:
     """Une suite (`cible`) peut-elle reprendre `source` ? Liste des fautes ; vide = oui.
     - la source a une fiche lisible ;
@@ -100,13 +112,23 @@ def verifier_suite(source, cible) -> list:
       une fiche de source sans `sortie` (ancienne) est dite telle, rien n'est deviné.
     Règle de branchement (dsh3-14, 08/10) : la fiche d'une suite DOIT lister le clip source lui-même parmi ses
     entrées, sous « source », à côté de raccord.mp4 (fait de ses dernières images, donc d'une autre empreinte) :
-    sans lui, rien ne prouve d'où elle part."""
+    sans lui, rien ne prouve d'où elle part.
+    Groupe de tour 360° (09/10) : une cible dont les entrées ont `latent_avant` part du latent gardé de la source ;
+    il se compare à `latent_sortie` de la fiche source (absent : dit tel), à la place de la règle « source ». Une
+    source `reglages.groupe` se juge sur `reglages.longueurs`, clip par clip (_longueurs_du_groupe)."""
     fautes = []
     fiche = lire_fiche(source)
     if fiche is None:
         return ["la source n'a pas de fiche de provenance (%s)" % chemin_fiche(source)]
     fiche_cible = lire_fiche(cible)
-    if fiche_cible is not None:
+    latent_avant = ((fiche_cible or {}).get("entrees") or {}).get("latent_avant")
+    if latent_avant:
+        # un groupe de tour 360° part du LATENT gardé du groupe précédent, pas de son mp4 (tour360_chaine)
+        if not fiche.get("latent_sortie"):
+            fautes.append("la fiche de la source n'a pas de latent_sortie : départ de la cible (latent_avant) non vérifié")
+        elif latent_avant != fiche["latent_sortie"]:
+            fautes.append("la cible ne part pas du latent de cette source")
+    elif fiche_cible is not None:
         if not fiche.get("sortie"):
             fautes.append("la fiche de la source n'a pas de sortie (ancienne fiche) : départ de la cible non vérifié")
         elif (fiche_cible.get("entrees") or {}).get("source") != fiche["sortie"]:
@@ -118,7 +140,11 @@ def verifier_suite(source, cible) -> list:
         apres = time.time()
     if avant is None or avant >= apres:
         fautes.append("la source n'est pas antérieure à la cible")
-    n = (fiche.get("reglages") or {}).get("longueur")
+    reglages = fiche.get("reglages") or {}
+    if reglages.get("groupe") is True:
+        fautes.extend(_longueurs_du_groupe(reglages.get("longueurs")))
+        return fautes
+    n = reglages.get("longueur")
     try:
         n = video_h3.lire_longueur_plan(n)
     except ValueError as exc:

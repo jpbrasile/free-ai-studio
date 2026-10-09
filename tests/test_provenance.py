@@ -181,6 +181,59 @@ def test_fiche_illisible(p, tmp_path):
     assert "pas de fiche" in p.verifier_suite(src, tmp_path / "c.mp4")[0]
 
 
+def _groupe(p, tmp_path, nom, longueurs, cree_le, latent_sortie=None, latent_avant=None):
+    """Un groupe de tour 360° et sa fiche : `longueur` = le total (tour360_chaine.demande_groupe), `longueurs` =
+    celle de chaque clip ; `latent_sortie` : le latent gardé ; `latent_avant` : celui reçu du groupe précédent."""
+    clip = _fichier(tmp_path, nom, nom.encode("utf-8"))
+    total = sum(longueurs) - 22 * (len(longueurs) - 1 + bool(latent_avant))
+    fiche = {"reglages": {"groupe": True, "longueur": total, "longueurs": longueurs}, "cree_le": cree_le,
+             "cle": nom, "entrees": {"latent_avant": latent_avant} if latent_avant else {}}
+    if latent_sortie:
+        fiche["latent_sortie"] = latent_sortie
+    p.ecrire_fiche(clip, fiche)
+    return clip
+
+
+def test_groupe_de_4_clips_juge_clip_par_clip(p, tmp_path):
+    """4 clips sans latent avant : 124 + 3 x 119 = 481 images, hors de LONGUEURS ; chaque clip est sur la grille d'un
+    clip de tour (LONGUEUR_1, LONGUEUR_SUITE) : rien à redire."""
+    src = _groupe(p, tmp_path, "g1.mp4", [124, 141, 141, 141], 100.0, latent_sortie="L1")
+    assert p.lire_fiche(src)["reglages"]["longueur"] == 481
+    cible = _groupe(p, tmp_path, "g2.mp4", [141, 141], 200.0, latent_avant="L1")
+    assert p.verifier_suite(src, cible) == []
+
+
+def test_groupe_apres_un_latent_juge_clip_par_clip(p, tmp_path):
+    """Un groupe qui prolonge un latent : 119 n images (238 pour 2 clips), jamais sur LONGUEURS ; aperçu compris."""
+    src = _groupe(p, tmp_path, "g2.mp4", [141, 141], 100.0, latent_sortie="L2", latent_avant="L1")
+    assert p.lire_fiche(src)["reglages"]["longueur"] == 238
+    assert p.verifier_suite(src, _groupe(p, tmp_path, "g3.mp4", [141], 200.0, latent_avant="L2")) == []
+    apercu = _groupe(p, tmp_path, "a1.mp4", [49, 70], 100.0, latent_sortie="A1")
+    assert p.verifier_suite(apercu, _groupe(p, tmp_path, "a2.mp4", [70], 200.0, latent_avant="A1")) == []
+
+
+def test_groupe_dont_un_clip_est_hors_grille(p, tmp_path):
+    src = _groupe(p, tmp_path, "g1.mp4", [124, 125], 100.0, latent_sortie="L1")
+    fautes = p.verifier_suite(src, _groupe(p, tmp_path, "g2.mp4", [141], 200.0, latent_avant="L1"))
+    assert len(fautes) == 1 and fautes[0].startswith("nombre d'images du clip 2 du groupe source")
+    src = _groupe(p, tmp_path, "g0.mp4", [], 100.0, latent_sortie="L0")
+    assert p.verifier_suite(src, _groupe(p, tmp_path, "g9.mp4", [141], 200.0, latent_avant="L0")) == [
+        "la fiche du groupe source ne dit pas le nombre d'images de ses clips"]
+
+
+def test_groupe_qui_ne_part_pas_de_ce_latent(p, tmp_path):
+    src = _groupe(p, tmp_path, "g1.mp4", [124, 141], 100.0, latent_sortie="L1")
+    fautes = p.verifier_suite(src, _groupe(p, tmp_path, "g2.mp4", [141], 200.0, latent_avant="AUTRE"))
+    assert fautes == ["la cible ne part pas du latent de cette source"]
+
+
+def test_source_sans_latent_sortie(p, tmp_path):
+    """Comme une ancienne fiche sans `sortie` : dit tel, rien n'est deviné."""
+    src = _groupe(p, tmp_path, "g1.mp4", [124, 141], 100.0)
+    fautes = p.verifier_suite(src, _groupe(p, tmp_path, "g2.mp4", [141], 200.0, latent_avant="L1"))
+    assert fautes == ["la fiche de la source n'a pas de latent_sortie : départ de la cible (latent_avant) non vérifié"]
+
+
 def test_fiche_ecrite_en_json_trie(p, tmp_path):
     clip = _fichier(tmp_path, "clip.mp4", b"v")
     p.ecrire_fiche(clip, {"b": 1, "a": 2})
