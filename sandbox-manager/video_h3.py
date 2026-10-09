@@ -3248,10 +3248,124 @@ def distribution(fiches) -> str:
     noms = [str(f["nom"]) for f in fiches or () if isinstance(f, dict) and f.get("genre") != "pose" and f.get("nom")]
     if not noms:
         return ""
+    # 08/10, film eb1712 : la fiche « le vieux gardien de phare » devenue « A character » (le nom dit un âge, et la
+    # règle des apparences l'interdisait) ; le maître a peint une jeune femme.
     return ("The characters and objects of this film have reference pictures, joined to every image: they "
             "give how each one looks. Call them exactly: " + ", ".join(noms) + ".\n"
+            "Each of these names is copied word for word, as written here, every time that character or object "
+            "is in a shot: in the shot's text AND as the \"nom\" of its element, even when the name is in "
+            "another language or says an age or a trade. Never \"a character\", \"someone\", \"a person\", "
+            "\"the man\", a pronoun alone or a translation in its place.\n"
             "Never write their looks: no clothing, hair, face, age, size or colour of a character, nor the "
-            "look of an object that has a picture.\n\n")
+            "look of an object that has a picture (the names above are not looks).\n\n")
+
+
+def nomme_la_fiche(plan: dict, nom: str) -> bool:
+    """Le plan nomme cette fiche : dans son texte, ou dans le nom d'un de ses éléments. Le maître garde ses plans
+    traduits : film d151 (08/10), « le vieux gardien de phare » devenu « the old lighthouse keeper » dans le texte,
+    resté tel quel dans `elements` ; ni retouche ni photos de la fiche au dépliage."""
+    n = str(nom or "").casefold()
+    return bool(n) and (n in str(plan.get("image_paroles") or "").casefold()
+                        or any(isinstance(e, dict) and n in str(e.get("nom") or "").casefold()
+                               for e in plan.get("elements") or []))
+
+
+# Une personne dite sans nom (08/10, eb1712 : « A character » dans le texte et dans `elements`).
+# Jusqu'à deux mots entre l'article et le nom (« the old man », « an elderly woman », « a lone figure »).
+PERSONNE_ANONYME = re.compile(r"\b(?:an?|the|another|one)\s+(?:\w+\s+){0,2}?"
+                              r"(?:character|person|figure|man|woman|individual|keeper|guard|girl|boy|child|stranger)\b"
+                              r"|\bsomeone\b|\bsomebody\b", re.IGNORECASE)
+
+
+def personnes_sans_nom(plans: list, fiches=()) -> list:
+    """[(numéro du plan, mots)] : les plans qui montrent une personne sans le nom d'aucune fiche, dans leur texte ou
+    dans le nom d'un élément ; rien sans fiche de personnage. Un plan dont le TEXTE nomme une fiche peut avoir un
+    figurant ; un nom écrit seulement dans `elements` ne suffit pas (la retouche du départ et les étiquettes
+    `<Subject N>` ne lisent que le texte)."""
+    noms = [str(f["nom"]).casefold() for f in fiches or ()
+            if isinstance(f, dict) and f.get("genre") != "pose" and f.get("nom")]
+    if not noms:
+        return []
+    fautes = []
+    for k, p in enumerate(plans, 1):
+        texte = str(p.get("image_paroles") or "")
+        tout = " ".join([texte] + [str(e.get("nom") or "") for e in p.get("elements") or [] if isinstance(e, dict)])
+        m = None if any(n in texte.casefold() for n in noms) else PERSONNE_ANONYME.search(tout)
+        if m:
+            fautes.append((k, m.group(0)))
+    return fautes
+
+
+def raison_sans_nom(fautes: list, fiches=(), anglais: bool = False) -> str:
+    noms = ", ".join(str(f["nom"]) for f in fiches or () if isinstance(f, dict) and f.get("genre") != "pose"
+                     and f.get("nom"))
+    if anglais:
+        return ("; ".join("shot %d says \"%s\"" % (k, m) for k, m in fautes)
+                + " instead of the exact name of a character (%s), word for word, in the text and in elements." % noms)
+    return ("Le découpage ne nomme pas les personnages de leurs fiches (%s au lieu de « %s ») : réessayez."
+            % ("; ".join("plan %d : « %s »" % (k, m) for k, m in fautes), noms))
+
+
+# 08/10, films d151 et b2faa : « a lantern » off-frame, « is handed over », le gardien seul au plan 1 ; le texte le
+# disait « holding a lantern » dès le début. Le maître part sans lanterne et H3 la fait surgir dans sa main.
+_OBJET_TENDU = re.compile(r"\b(?:is|gets|being)\s+(?:handed|given|passed|offered)\b")
+_TENIR = r"(?:holding|holds|carrying|carries|clutching|clutches|gripping|grips)"
+
+
+def _debut_absent(e: dict) -> bool:
+    debut = _norme_replique(str(e.get("debut") or ""))
+    return debut in {_norme_replique(x) for x in _SANS_DEPART} or hors_champ(debut)
+
+
+def _personnes_du_plan(plan: dict, fiches) -> int:
+    noms = [str(f["nom"]).casefold() for f in fiches or () if isinstance(f, dict) and f.get("nom")
+            and f.get("genre") not in ("objet", "pose", "decor")]
+    return sum(1 for e in plan.get("elements") or [] if isinstance(e, dict)
+               and (any(n in str(e.get("nom") or "").casefold() for n in noms)
+                    or PERSONNE_ANONYME.search(str(e.get("nom") or ""))))
+
+
+def _debut_du_texte(texte: str) -> str:
+    """La première phrase du texte, et la suivante quand la première ne dit que le cadrage (« Wide shot. »)."""
+    phrases = re.split(r"(?<=[.!?])\s+", str(texte or "").strip())
+    return " ".join(phrases[:2] if len(_mots(phrases[0])) <= 3 else phrases[:1])
+
+
+def objets_sans_depart(plans: list, fiches=()) -> list:
+    """[(numéro du plan, nom, faute)] : faute « tendu » = un objet hors champ au début que le plan fait tendre, sans
+    autre personnage à l'image pour le tendre ; « tenu » = un objet que la première phrase du texte met en main
+    (« holding X », « with X in his hand ») alors que son début le dit hors champ."""
+    fautes = []
+    for k, p in enumerate(plans, 1):
+        debut_texte = " ".join(_mots(_debut_du_texte(p.get("image_paroles"))))
+        for e in p.get("elements") or []:
+            if not isinstance(e, dict) or not _debut_absent(e):
+                continue
+            nom = str(e.get("nom") or "")
+            mots = _mots(nom)
+            if not mots:
+                continue
+            tete = "(?:%s)" % "|".join(sorted(formes_du_mot(mots[-1])))
+            tenu = re.search(r"\b%s (?:\w+ ){0,3}?%s\b|\bwith (?:\w+ ){0,3}?%s in (?:his|her|their|its|one) "
+                             r"(?:\w+ )?hands?\b" % (_TENIR, tete, tete), debut_texte)
+            if tenu:
+                fautes.append((k, nom, "tenu"))
+            elif (_OBJET_TENDU.search(" ".join(_mots(e.get("mouvement"))))
+                  and _personnes_du_plan(p, fiches) < 2):
+                fautes.append((k, nom, "tendu"))
+    return fautes
+
+
+def raison_objets_sans_depart(fautes: list, anglais: bool = False) -> str:
+    if anglais:
+        return " ".join(
+            ("In shot %d, \"%s\" is held from the first sentence of the text but its debut says it is not in the "
+             "frame: an object a character has from the start begins in hand (its debut is its grip)." if f == "tenu"
+             else "In shot %d, \"%s\" is handed over but no other character in that shot can hand it: an object a "
+             "character has from the start begins in hand (its debut is its grip).") % (k, n) for k, n, f in fautes)
+    return "Le découpage fait apparaître des objets sans départ (%s) : réessayez." % "; ".join(
+        ("plan %d : objet tenu dans le texte mais hors champ au début : %s" if f == "tenu"
+         else "plan %d : objet tendu sans personne qui le tend : %s") % (k, n) for k, n, f in fautes)
 
 
 def consigne_decoupage(scenario: str, fiches=()) -> str:
@@ -3296,6 +3410,9 @@ def consigne_decoupage(scenario: str, fiches=()) -> str:
             "These positions describe the START of the shot: a character or object appears in them only "
             "once it has arrived in the story, and a word that is no longer true (alone, empty, still in "
             "the hand…) is not repeated. "
+            # 08/10, films d151 et b2faa : « avec une lanterne » écrit off-frame, « is handed over », sans personne.
+            "An object the story gives a character from the start (with a lantern…) starts IN HAND: its "
+            "\"debut\" is its grip, never off-frame. "
             # 29/09 : « the basketball has just dropped through the net » en tête d'un
             # plan : H3 a rejoué le tir, avec un second ballon dans le filet.
             "A shot never tells again an action that ended before its start, not even as \"has just…\": "
@@ -3457,6 +3574,10 @@ def verifier_plans(plans) -> list:
             if len(description) > 2000:
                 raise ValueError(f"Plan {i + 1} : description de l'image trop longue.")
             propre.update(image_depart=str(p["image_depart"]), description_depart=description)
+        # Ce que le dessin de l'image de départ doit corriger (film_auto.objets_absents_du_depart, d151 08/10).
+        if isinstance(p.get("a_eviter_depart"), list) and not propre.get("image_depart"):
+            propre["a_eviter_depart"] = [" ".join(str(x).split())[:300] for x in p["a_eviter_depart"]
+                                         if str(x or "").strip()][:A_EVITER_MAX]
         propres.append(propre)
         chaine = len(propres) - max(k for k, x in enumerate(propres) if x["enchainement"] == "coupe")
         if chaine > PLANS_MAX:

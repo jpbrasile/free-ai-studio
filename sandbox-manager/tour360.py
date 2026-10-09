@@ -192,7 +192,7 @@ def phrase_d_echec(stderr: str) -> str:
             ("RIEN_AJOUTE", "L'image du Studio n'a rien ajouté à la vue : le personnage n'est pas dans le panorama.")):
         if mot in s:
             return phrase
-    return ""
+    return tc.phrase_d_echec(s)     # le recollage du gros plan : Mask R-CNN ou torch absents
 
 
 # --- Ce que le chat écrit, et comment on le lit -------------------------------------------------------------------
@@ -1427,10 +1427,29 @@ class Tour:
         if not (self.etat.get("personnage") and plan) or plan.get("personnage") or self.personne_ is None:
             return
         self._choisir_personnage(plan["elements"])
-        point = plan_piece.place_personnage(plan, self.etat["personnage"]["pres_de"])
+        point = plan_piece.place_personnage(plan, self.etat["personnage"]["pres_de"], sens=self._sens_marche())
         if point:
             plan["personnage"] = dict(point, nom=self.personne_(self.etat["personnage"]["fiche"], None)["nom"])
             self.noter("personnage_au_plan", **plan["personnage"])
+
+    def _sens_marche(self):
+        """+1 / -1 : le sens où marche le personnage, à contre-sens du premier clip du tour (propriétaire, après
+        v12) ; None s'il ne marche pas."""
+        if not (self.etat.get("personnage") or {}).get("marche"):
+            return None
+        premier = chaine.chemin(lire_camera_etat(self.etat))[0][0]
+        return -1 if premier["b"] >= premier["a"] else 1
+
+    def _personnage_repris(self, p: dict):
+        """La peinture du personnage déjà acceptée par une course précédente de ce tour, si c'est le même
+        personnage et que ses panoramas sont encore là ; None sinon. Château v15e, 09/10 : la reprise après un arrêt
+        au gros plan repeignait tout, le juge l'a mise ailleurs, à une place sans trajet, et le tour s'est arrêté
+        avant le gros plan."""
+        fait = self.etat.get("personnage_peint")
+        if not (fait and self.etat.get("plan_valide") and fait.get("pour") == cle_personnage(p)):
+            return None
+        fichiers = ("pano.png", "pano_sans_personnage.png") + (("pano_arret.png",) if fait.get("arret") else ())
+        return fait if all((self.dossier / f).is_file() for f in fichiers) else None
 
     def personnage(self):
         """Un personnage dans le tour (07/10, propriétaire : « add Leila in all the scene with the appropriate
@@ -1452,6 +1471,17 @@ class Tour:
         fiche = self.personne_(p["fiche"], None)
         plan = self.etat.get("plan") if self.etat.get("plan_valide") else None
         point = (plan or {}).get("personnage")
+        sens, repris = self._sens_marche(), self._personnage_repris(p)
+        if repris:
+            point = plan["personnage"] = dict(repris["point"], nom=(point or {}).get("nom"))
+        elif point and sens is not None and plan_piece.fin_marche(plan, point, sens) is None:
+            # une place sans sol pour marcher (château v15e, 09/10) : une autre place, avant toute peinture
+            autre = plan_piece.place_personnage(plan, p["pres_de"], sens=sens)
+            if autre is None:
+                raise Arret("%s ne peut pas marcher : aucune place près de « %s » n'a de sol libre à côté d'elle, à "
+                            "contre-sens du tour." % (fiche["nom"], p["pres_de"]))
+            point = plan["personnage"] = dict(autre, nom=point.get("nom"))
+            self.noter("personnage_deplace", x=point["x"], z=point["z"], raison="marche")
         pres = next((e for e in (plan or {}).get("elements") or [] if e["nom"] == p["pres_de"]), None) or next(
             (c for c in cartes if c["nom"] == p["pres_de"]), None)
         if point:
@@ -1487,60 +1517,63 @@ class Tour:
         else:
             boite, photos = None, [vues.get("visage_face") or images["visage"], vues.get("pied_face") or images["tenue"]]
             texte = texte_personnage_pano(self.etat["consigne"]["piece"], p["action"], p["tenue"])
-        # la vue avant / après jugée par le chat (château, 07/10 : une cheminée inventée) ; d'autres essais, puis
-        # l'arrêt, jamais un panorama faux
-        raison, essayes, refus = "", [], []
-        for essai in range(ESSAIS_PEINTURE):
-            try:
-                pano, ajout = self.peindre(vierge.read_bytes(), vise, fx, texte, photos,
-                                           **({"boite": boite, "graine": GRAINE + essai} if boite else {}))
-            except ValueError as exc:
-                raison = str(exc)
-                continue
-            if float(ajout["demi"]) > DEMI_AJOUT_MAX:
-                raison = "l'image a changé %.0f° de la pièce" % (2 * float(ajout["demi"]))
-            else:
-                raison = verdict_peinture(self.chat(CONSIGNE_PEINTURE, [_data_url(v) for v in (
-                    ajout["avant"], ajout["apres"], *gros_plans(ajout, boite))]))
-                if raison is None:
-                    break
-            # gardé pour qu'on voie ce que l'image a changé
-            (self.dossier / ("pano_refuse_%d.png" % (essai + 1))).write_bytes(pano)
-            self.noter("peinture_refusee", demi=ajout["demi"], cap=ajout["cap"], raison=raison)
-            # mêlée à quelque chose ou coupée à sa place du plan : ce que le plan ignore (une torche au mur derrière
-            # sa tête, château v4, 07/10) y resterait ; l'essai suivant la peint à une autre place libre
-            if boite and point and raison.startswith(("un meuble se mêle", "la personne n'est pas entière")):
-                essayes.append(math.degrees(math.atan2(point["x"], point["z"])))
-                autre = plan_piece.place_personnage(plan, p["pres_de"], eviter=essayes)
-                if autre:
-                    point = dict(autre, nom=point.get("nom"))
-                    plan["personnage"] = point
-                    vise = round((math.degrees(math.atan2(point["x"], point["z"]))
-                                  - float(self.etat["mesure"]["lacet"]) + 180) % 360 - 180, 1)
-                    boite = boite_personne(point, float(hc), fx)
-                    self.noter("personnage_deplace", x=point["x"], z=point["z"])
-                    # une autre place est une autre tentative : la garde du même refus repart de zéro (dsh3-14,
-                    # 08/10 : vise peut rester le même quand le point et la boîte changent)
-                    refus.clear()
-            refus.append((motif_refus(raison), vise))
-            if meme_refus(refus):
-                self.noter("meme_refus", ou="peinture", raison=raison)
-                raise Arret("%s n'a pas pu être peinte dans le panorama : %s" % (fiche["nom"], raison))
+        if repris:
+            bande, demi_bande = float(repris["bande"]), float(repris["demi_bande"])
+            self.noter("personnage_repris", x=point["x"], z=point["z"], arret=bool(repris.get("arret")))
         else:
-            raise Arret("%s n'a pas pu être peinte dans le panorama : %s" % (fiche["nom"], raison))
-        (self.dossier / "pano.png").write_bytes(pano)
+            # la vue avant / après jugée par le chat (château, 07/10 : une cheminée inventée) ; d'autres essais, puis
+            # l'arrêt, jamais un panorama faux
+            raison, essayes, refus = "", [], []
+            for essai in range(ESSAIS_PEINTURE):
+                try:
+                    pano, ajout = self.peindre(vierge.read_bytes(), vise, fx, texte, photos,
+                                               **({"boite": boite, "graine": GRAINE + essai} if boite else {}))
+                except ValueError as exc:
+                    raison = str(exc)
+                    continue
+                if float(ajout["demi"]) > DEMI_AJOUT_MAX:
+                    raison = "l'image a changé %.0f° de la pièce" % (2 * float(ajout["demi"]))
+                else:
+                    raison = verdict_peinture(self.chat(CONSIGNE_PEINTURE, [_data_url(v) for v in (
+                        ajout["avant"], ajout["apres"], *gros_plans(ajout, boite))]))
+                    if raison is None:
+                        break
+                # gardé pour qu'on voie ce que l'image a changé
+                (self.dossier / ("pano_refuse_%d.png" % (essai + 1))).write_bytes(pano)
+                self.noter("peinture_refusee", demi=ajout["demi"], cap=ajout["cap"], raison=raison)
+                # mêlée à quelque chose ou coupée à sa place du plan : ce que le plan ignore (une torche au mur derrière
+                # sa tête, château v4, 07/10) y resterait ; l'essai suivant la peint à une autre place libre
+                if boite and point and raison.startswith(("un meuble se mêle", "la personne n'est pas entière")):
+                    essayes.append(math.degrees(math.atan2(point["x"], point["z"])))
+                    autre = plan_piece.place_personnage(plan, p["pres_de"], eviter=essayes, sens=sens)
+                    if autre:
+                        point = dict(autre, nom=point.get("nom"))
+                        plan["personnage"] = point
+                        vise = round((math.degrees(math.atan2(point["x"], point["z"]))
+                                      - float(self.etat["mesure"]["lacet"]) + 180) % 360 - 180, 1)
+                        boite = boite_personne(point, float(hc), fx)
+                        self.noter("personnage_deplace", x=point["x"], z=point["z"])
+                        # une autre place est une autre tentative : la garde du même refus repart de zéro (dsh3-14,
+                        # 08/10 : vise peut rester le même quand le point et la boîte changent)
+                        refus.clear()
+                refus.append((motif_refus(raison), vise))
+                if meme_refus(refus):
+                    self.noter("meme_refus", ou="peinture", raison=raison)
+                    raise Arret("%s n'a pas pu être peinte dans le panorama : %s" % (fiche["nom"], raison))
+            else:
+                raise Arret("%s n'a pas pu être peinte dans le panorama : %s" % (fiche["nom"], raison))
+            (self.dossier / "pano.png").write_bytes(pano)
+            bande, demi_bande = float(ajout["cap"]), float(ajout["demi"])
         # la carte = le corps, pas la bande changée : l'ombre portée l'élargissait jusqu'à 36°, et l'invite la disait
         # dans le cadre quand son corps n'y était pas (château, 07/10 : une seconde Leila est entrée). Le corps est
         # là où l'on a demandé de la peindre (milieu de la vue), ramené dans la bande changée.
-        bande, demi_bande = float(ajout["cap"]), float(ajout["demi"])
         cap, demi = bande + max(-demi_bande, min(demi_bande, _ecart(vise, bande))), LARGEUR_PERSONNE
         # qui marche (08/10) : de sa place peinte, de côté, à contre-sens du tour (propriétaire, après v12 : « marche
         # bornée à contre-sens de la caméra » ; dans le sens du tour, H3 la faisait marcher au pas de la caméra) ; sa
         # carte couvre tout le trajet, si bien que son secteur reste sans épingle et que l'invite la fait marcher
         a0, a1, marche = cap - demi, cap + demi, None
+        fin = None
         if p.get("marche"):
-            premier = chaine.chemin(lire_camera_etat(self.etat))[0][0]
-            sens = -1 if premier["b"] >= premier["a"] else 1
             fin = plan_piece.fin_marche(plan, point, sens) if point else None
             if fin is None:
                 raise Arret("%s ne peut pas marcher depuis sa place : pas de sol libre à côté d'elle, à contre-sens "
@@ -1550,8 +1583,17 @@ class Tour:
                 math.atan2(point["x"], point["z"])))
             a0, a1, marche = min(a0, cap_fin - demi), max(a1, cap_fin + demi), sens
             self.noter("personnage_marche", x=fin["x"], z=fin["z"], cap_fin=round(cap_fin, 1))
-            if p.get("coupe"):
-                self._peindre_arret(fin, float(hc), fx, p["tenue"], photos, fiche["nom"])
+        if not repris and point:
+            # gardée pour une reprise : la peinture acceptée, sa place et son trajet (dsh3-14, 09/10)
+            repris = self.etat["personnage_peint"] = {
+                "pour": cle_personnage(p), "point": {"x": point["x"], "z": point["z"]}, "bande": bande,
+                "demi_bande": demi_bande}
+            self.ecrire()
+        if fin is not None and p.get("coupe") and not (repris or {}).get("arret"):
+            self._peindre_arret(fin, float(hc), fx, p["tenue"], photos, fiche["nom"])
+            if repris:
+                repris["arret"] = True
+                self.ecrire()
         if p.get("coupe"):
             # le gros plan d'après la première coupe, là où elle se tient à la coupe (08/10 : coupe franche)
             if not (point and hc):
@@ -1630,6 +1672,9 @@ class Tour:
             except ValueError as exc:
                 raison = str(exc)
                 continue
+            if isinstance(png, tuple):      # mode références : la personne recollée sur la pièce floue (son rapport)
+                png, recolle = png
+                self.noter("gros_plan_recolle", essai=essai + 1, **recolle)
             raison = verdict_gros_plan(self.chat(CONSIGNE_GROS_PLAN, [_data_url(v) for v in [png] + photos[:2]]))
             if raison is None:
                 (self.dossier / "gros_plan.png").write_bytes(png)
@@ -2158,6 +2203,11 @@ def lire_personnage(p):
             **({"gros_plan": p["gros_plan"]} if p.get("gros_plan") else {})}
 
 
+def cle_personnage(p: dict) -> dict:
+    """Ce qui fait la peinture d'un personnage : une reprise ne garde la peinture acceptée que s'il est le même."""
+    return {k: p.get(k) for k in ("fiche", "pres_de", "action", "tenue", "marche", "coupe")}
+
+
 def poser_personnage(etat: dict, p) -> dict:
     """Un personnage ajouté à un tour qui n'a pas encore écrit ses groupes (ValueError sinon)."""
     if etat.get("groupes") or "personnage" in etat.get("faites", []):
@@ -2218,5 +2268,15 @@ def construire_composite(etat: dict, dossier: Path, videos: list, maison: bool =
          "delai_s": int(delai_s)}
     if vide.is_file():      # avec le personnage peint : là où aucune image de H3 ne le montre, il reste à sa place
         d["peint"] = base64.b64encode((dossier / "pano.png").read_bytes()).decode()
+    source = Path(tc.__file__).read_text(encoding="utf-8")
+    return video_h3._emballer(source + "\n\nprincipal()\n", d)
+
+
+def construire_recollage(image: bytes, entree: bytes, maison: bool = False) -> str:
+    """Le recollage du gros plan en mode références (08/10, tour360_composite.recollage) : la personne de `image`
+    (Qwen) et ce qu'elle tient sur `entree` (la pièce floue qu'il a reçue) ; Mask R-CNN, comme le décor exact."""
+    d = {"mode": "recoller", "image": base64.b64encode(image).decode(), "entree": base64.b64encode(entree).decode(),
+         "appareil": "auto", "base_poids": video_h3.POINT_DE_MONTAGE, "internet": not maison,
+         "delai_s": DUREE_MESURE_S - 60}
     source = Path(tc.__file__).read_text(encoding="utf-8")
     return video_h3._emballer(source + "\n\nprincipal()\n", d)

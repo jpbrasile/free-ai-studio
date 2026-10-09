@@ -368,7 +368,7 @@ def demi_vue(t3):
     return math.degrees(math.atan(t3.VUE_L / 2 / 904.0))
 
 
-def test_un_personnage_qui_marche_va_de_cote_a_contre_sens_du_tour_et_l_invite_le_dit(t3, tmp_path):
+def test_un_personnage_qui_marche_va_de_cote_a_contre_sens_du_tour_et_l_invite_le_dit(t3, tmp_path, monkeypatch):
     # 08/10, propriétaire : « je ne vois pas leila bouger, le déplacement est trop faible, fais la marcher pour voir »
     etat = t3.nouvel_etat({"id": "a" * 12, "nom": "Salon", "genre": "decor", "description": "un salon"}, "modal",
                           personnage={"fiche": "x", "pres_de": "sofa", "action": "reading a book",
@@ -428,17 +428,138 @@ def test_un_personnage_qui_marche_va_de_cote_a_contre_sens_du_tour_et_l_invite_l
         texte, _ = t3.invite_clip(etat["consigne"], etat["cartes"], cap0 - 30, cap0 + 30, demi, suite=suite)
         assert t3.MARCHE_CONTRE in texte and "a few slow steps" in texte and "then standing still" in texte
         assert "without walking" not in texte and "same place" not in texte and "does not walk" not in texte
-    # sans sol libre à côté d'elle, dans le sens du tour : arrêt, jamais une marche dans un meuble
+    # sans sol libre à côté d'elle, dans le sens du tour : une autre place, où elle peut marcher, avant toute
+    # peinture (château v15e, 09/10 : peinte là, puis arrêt) ; jamais une marche dans un meuble
     etat2 = json.loads(json.dumps(etat))
+    etat2.pop("personnage_peint")
     etat2["cartes"] = etat2["cartes"][:1]
     etat2["plan"]["personnage"] = {"x": -0.9, "z": 3.0}
     etat2["plan"]["elements"].append({"nom": "mur", "genre": "meuble", "description": "a cabinet",
                                       "emprise": [-4.0, -1.0, -4.0, 5.0], "hauteur": [0.0, 2.0]})
+    assert t3.plan_piece.fin_marche(etat2["plan"], etat2["plan"]["personnage"], -1) is None
     (tmp_path / "pano_sans_personnage.png").unlink()
+    vises = []
+
+    def peindre_note(pano, cap, fx, texte, images, boite=None, graine=None):
+        vises.append(cap)
+        return peindre(pano, cap, fx, texte, images, boite, graine)
     tour2 = t3.Tour(etat2, tmp_path, FauxStudio(), chat, _panorama, decouper=lambda png, x0, x1: png,
-                    dormir=lambda s: None, personne=personne, peindre=peindre)
+                    dormir=lambda s: None, personne=personne, peindre=peindre_note)
+    tour2.personnage()
+    q = etat2["plan"]["personnage"]
+    assert (q["x"], q["z"]) != (-0.9, 3.0) and q["fin"] == t3.plan_piece.fin_marche(etat2["plan"], q, -1)
+    deplace = [j for j in etat2["journal"] if j["etape"] == "personnage_deplace"]
+    assert deplace[0]["raison"] == "marche" and len(vises) == 1     # peinte une seule fois, à la nouvelle place
+    # aucune place près du sofa n'a de sol pour marcher : l'arrêt, avant toute peinture
+    etat3 = json.loads(json.dumps(etat2))
+    etat3.pop("personnage_peint")
+    etat3["cartes"] = etat3["cartes"][:1]
+    monkeypatch.setattr(t3.plan_piece, "fin_marche", lambda plan, point, sens: None)
+    vises.clear()
+    tour3 = t3.Tour(etat3, tmp_path, FauxStudio(), chat, _panorama, decouper=lambda png, x0, x1: png,
+                    dormir=lambda s: None, personne=personne, peindre=peindre_note)
     with pytest.raises(t3.Arret, match="marcher"):
-        tour2.personnage()
+        tour3.personnage()
+    assert vises == []
+
+
+TOUR_V15E = Path(__file__).parent / "fixtures" / "tour_v15e_7f01ef57.json"
+
+
+def _etat_v15e(t3, place):
+    """Le château v15e (tour 7f01ef57, 09/10) : son plan, sa mesure, sa caméra et son personnage réels."""
+    reel = json.loads(TOUR_V15E.read_text(encoding="utf-8"))
+    etat = t3.nouvel_etat({"id": "e6b6390e8305", "nom": "Château", "genre": "decor", "description": "a castle hall"},
+                          "maison", personnage=reel["personnage"])
+    plan = dict(reel["plan"], personnage=dict(place, nom="Leila"))
+    etat.update(plan=plan, plan_valide=True, mesure=reel["mesure"], reglages_camera=reel["reglages_camera"],
+                geometrie={"fx_vue": 904.0, "hauteur": reel["mesure"]["hauteur"]}, consigne={"piece": "a castle hall"},
+                cartes=[{"nom": "cheminee", "description": "cheminee: a stone fireplace", "a0": 20.0, "a1": 40.0}])
+    return reel, etat
+
+
+def test_au_chateau_v15e_la_place_sans_trajet_est_sautee(t3, tmp_path):
+    # 09/10, 3e course du tour 7f01ef57 : peinte en (2.875, 4.5), acceptée, puis « ne peut pas marcher » ; la 1re
+    # course avait marché depuis (2.1, 4.5)
+    reel, etat = _etat_v15e(t3, {"x": 2.875, "z": 4.5})
+    assert reel["erreur"].startswith("Leila ne peut pas marcher")
+    tour = t3.Tour(etat, tmp_path, FauxStudio(), _chat, _panorama, decouper=lambda png, x0, x1: png,
+                   dormir=lambda s: None)
+    sens = tour._sens_marche()
+    assert sens == -1                                   # tour à droite : elle marche vers les caps décroissants
+    plan = etat["plan"]
+    assert t3.plan_piece.fin_marche(plan, {"x": 2.875, "z": 4.5}, sens) is None
+    assert t3.plan_piece.fin_marche(plan, {"x": 2.1, "z": 4.5}, sens) is not None
+    # sans refus, la première place a maintenant un trajet (elle n'en avait pas : (4.225, 5.0))
+    premiere = t3.plan_piece.place_personnage(plan, "cheminee", sens=sens)
+    assert t3.plan_piece.fin_marche(plan, {"x": 4.225, "z": 5.0}, sens) is None
+    assert premiere != {"x": 4.225, "z": 5.0} and t3.plan_piece.fin_marche(plan, premiere, sens) is not None
+    # 1re course : la torche refusée en (4.225, 5.0), la suivante a un trajet : (2.1, 4.5), comme le 08/10
+    torche = [math.degrees(math.atan2(4.225, 5.0))]
+    assert t3.plan_piece.place_personnage(plan, "cheminee", eviter=torche, sens=sens) == {"x": 2.1, "z": 4.5}
+    # 2e course : (2.1, 4.5) refusée aussi (la tête mêlée à la cheminée) ; la seule place qui reste, (2.875, 4.5),
+    # n'a pas de trajet : sautée, plus aucune place (arrêt AVANT de peindre, pas après ; seule la reprise qui garde
+    # la peinture de la 1re course, test suivant, aurait mené au gros plan)
+    deux = torche + [math.degrees(math.atan2(2.1, 4.5))]
+    assert t3.plan_piece.place_personnage(plan, "cheminee", eviter=deux) == {"x": 2.875, "z": 4.5}
+    assert t3.plan_piece.place_personnage(plan, "cheminee", eviter=deux, sens=sens) is None
+
+
+def test_une_reprise_garde_le_personnage_deja_peint_et_va_droit_au_gros_plan(t3, tmp_path):
+    # 09/10, château v15e : arrêté au gros plan (poids de Mask R-CNN absents), puis repris : tout repeint, le juge l'a
+    # mise ailleurs, à une place sans trajet, et le tour s'est arrêté AVANT le gros plan (dsh3-14 : correctif générique)
+    reel, etat = _etat_v15e(t3, {"x": 2.1, "z": 4.5})
+    (tmp_path / "pano.png").write_bytes(b"\x89PNG pano")
+    peints, gros = [], []
+
+    def chat(consigne, images):
+        return '{"personnes": 1, "autre": ""}' if consigne == t3.CONSIGNE_PEINTURE else _chat(consigne, images)
+
+    def personne(fid, tenue):
+        fiche = {"nom": "Leila", "description": "Leila, a young woman with long dark hair"}
+        return fiche if tenue is None else dict(fiche, tenue=b"\x89PNG tenue", visage=b"\x89PNG visage")
+
+    def peindre(pano, cap, fx, texte, images, boite=None, graine=None):
+        peints.append(cap)
+        return b"\x89PNG peint %d" % len(peints), {"cap": cap, "demi": 4.0, "avant": b"vue", "apres": b"vue"}
+
+    def tour_de(e, gros_plan):
+        t = t3.Tour(e, tmp_path, FauxStudio(), chat, _panorama, decouper=lambda png, x0, x1: png,
+                    dormir=lambda s: None, personne=personne, peindre=peindre)
+        t._gros_plan = gros_plan
+        return t
+
+    def gros_absent(source, place, *a):
+        gros.append((source.name, place))
+        raise t3.Arret("Le gros plan de Leila n'a pas pu être fait : MASKRCNN_ABSENT")
+    with pytest.raises(t3.Arret, match="gros plan"):
+        tour_de(etat, gros_absent).personnage()
+    assert len(peints) == 2                              # sa place, puis là où elle s'arrête
+    fait = etat["personnage_peint"]
+    assert fait["point"] == {"x": 2.1, "z": 4.5} and fait["arret"] is True
+    assert json.loads((tmp_path / "tour.json").read_text(encoding="utf-8"))["personnage_peint"] == fait
+    pano, arret = (tmp_path / "pano.png").read_bytes(), (tmp_path / "pano_arret.png").read_bytes()
+    fin = etat["plan"]["personnage"]["fin"]
+    # la reprise (l'état relu du disque) : rien de repeint, ni déplacé ; droit au gros plan, au même arrêt
+    repris = json.loads((tmp_path / "tour.json").read_text(encoding="utf-8"))
+    tour_de(repris, lambda source, place, *a: gros.append((source.name, place))).personnage()
+    assert len(peints) == 2 and (tmp_path / "pano.png").read_bytes() == pano
+    assert (tmp_path / "pano_arret.png").read_bytes() == arret
+    assert gros[-1] == ("pano_arret.png", fin) and gros[0] == gros[-1]
+    assert repris["plan"]["personnage"]["x"] == 2.1 and repris["cartes"][-1]["personne"]
+    assert any(j["etape"] == "personnage_repris" for j in repris["journal"])
+    assert not any(j["etape"] in ("personnage_deplace", "peinture_refusee") for j in repris["journal"])
+    # un autre personnage (autre tenue) ou un panorama d'arrêt perdu : repeint
+    for change in ("tenue", "arret"):
+        e = json.loads(json.dumps(repris))
+        e["cartes"] = [c for c in e["cartes"] if not c.get("personne")]
+        if change == "tenue":
+            e["personnage"]["tenue"] = "a red velvet gown"
+        else:
+            (tmp_path / "pano_arret.png").unlink()
+        avant = len(peints)
+        tour_de(e, lambda *a: None).personnage()
+        assert len(peints) > avant, change
 
 
 def test_la_coupe_voulue_est_faite_par_h3_et_garde_le_personnage(t3):
@@ -1283,6 +1404,92 @@ def test_le_script_du_decor_exact_porte_le_calcul_de_l_atelier_et_la_demande(t3,
     assert "posez" in tc.phrase_d_echec("MASKRCNN_ABSENT /poids/x") and tc.phrase_d_echec("autre") == ""
 
 
+# --- Le recollage du gros plan en mode références (08/10, spec 3 « recollage + livre », portée de l'atelier) -------
+
+def _detections_fausses(np):
+    """tests/test_atelier_gros_plan.py : une personne (colonnes 500-800), un livre qu'elle tient (il la touche), une
+    chaise loin derrière, et un objet qui la touche mais sous le seuil de score."""
+    def rect(y0, y1, x0, x1):
+        m = np.zeros((768, 1344), np.float32)
+        m[y0:y1, x0:x1] = 1.0
+        return m
+    return [{"label": 1, "nom": "person", "score": 0.99, "masque": rect(100, 768, 500, 800)},
+            {"label": 84, "nom": "book", "score": 0.9, "masque": rect(650, 760, 790, 1000)},
+            {"label": 62, "nom": "chair", "score": 0.95, "masque": rect(400, 700, 1150, 1300)},
+            {"label": 47, "nom": "cup", "score": 0.3, "masque": rect(300, 360, 300, 505)}]
+
+
+def test_la_silhouette_du_gros_plan_garde_le_livre_tenu_pas_la_chaise(tc):
+    import numpy as np
+    m, info, zone = tc.silhouette_objets(_detections_fausses(np), (768, 1344))
+    # livre gardé, chaise ignorée, tasse à 0,3 sous le seuil : ni gardée ni comptée
+    assert [o["nom"] for o in info["objets"]] == ["book"] and [o["nom"] for o in info["ignores"]] == ["chair"]
+    assert m[700, 950] > 0.99 and m[400, 650] > 0.99
+    assert m[550, 1220] == 0 and m[330, 350] == 0
+    # le bord : adouci sur quelques pixels, comme masque_personne
+    assert m[400, 500 - tc.ELARGI_PX - 8] < 0.01 and m[400, 500 - 20] == 0
+    assert zone[700, 950] and not zone[400, 650] and not zone[550, 1220]
+    # sans personne : rien, même avec un livre
+    vide, info, _ = tc.silhouette_objets([d for d in _detections_fausses(np) if d["nom"] != "person"], (768, 1344))
+    assert not vide.any() and info == {"objets": [], "ignores": []}
+
+
+def test_le_recollage_pose_la_personne_et_son_livre_nets_sur_la_piece_floue(tc):
+    import numpy as np
+    rng = np.random.default_rng(5)
+    qwen = rng.integers(0, 255, (768, 1344, 3), dtype=np.uint8)
+    floue = rng.integers(0, 255, (768, 1344, 3), dtype=np.uint8)
+    sortie, info = tc.recollage(qwen, floue, detecter_=lambda img: _detections_fausses(np))
+    assert sortie.shape == qwen.shape and sortie.dtype == np.uint8
+    ecart = np.abs(sortie.astype(np.float32) - qwen)
+    # zone du livre < 1 : il vient de Qwen (seul le fondu du bord y touche encore) ; la chaise, de la pièce floue
+    assert ecart[660:750, 810:990].mean() < 1 and ecart[300:700, 520:780].mean() < 1
+    assert np.array_equal(sortie[420:680, 1170:1280], floue[420:680, 1170:1280])
+    assert info["recolle"] and [o["nom"] for o in info["objets"]] == ["book"]
+    assert 0 < info["part_objets"] < info["part_silhouette"] < 0.3
+    # sans personne : rien n'est recollé, le rapport le dit (le gros plan de Qwen reste tel quel)
+    rien, info = tc.recollage(qwen, floue, detecter_=lambda img: _detections_fausses(np)[1:])
+    assert rien is None and not info["recolle"] and "pas de personne" in info["raison"]
+
+
+def test_le_script_du_recollage_porte_les_deux_images_et_ses_echecs_se_disent(t3, tc):
+    script = t3.construire_recollage(b"\x89PNG qwen", b"\x89PNG floue", maison=True)
+    assert script.endswith("principal()\n") and "def recollage(" in script
+    d = json.loads(base64.b64decode(re.search(r'b64decode\("([A-Za-z0-9+/=]+)"\)', script).group(1)))
+    assert d["mode"] == "recoller" and d["internet"] is False and d["appareil"] == "auto"
+    assert base64.b64decode(d["image"]) == b"\x89PNG qwen" and base64.b64decode(d["entree"]) == b"\x89PNG floue"
+    assert json.loads(base64.b64decode(re.search(r'b64decode\("([A-Za-z0-9+/=]+)"\)', t3.construire_recollage(
+        b"a", b"b")).group(1)))["internet"] is True
+    # lancé par _tour360_ici / _tour360_modal, qui lisent tour360.phrase_d_echec
+    assert "posez" in t3.phrase_d_echec("MASKRCNN_ABSENT /poids/x") and t3.phrase_d_echec("autre") == ""
+
+
+def test_le_gros_plan_recolle_est_note_au_journal_puis_juge(t3, tmp_path):
+    ok = '{"visages": 1, "personnes": 1, "meme": "", "gros_plan": true, "entiere": ""}'
+    juges = []
+
+    def chat(consigne, images):
+        juges.append(images[0])
+        return ok
+    rapport = {"objets": [{"nom": "book", "score": 0.9}], "ignores": [], "recolle": True, "part_silhouette": 0.2,
+               "part_objets": 0.02}
+
+    def gros_plan(pano, cap, fx, boite, texte, photos, graine, mode="retouche"):
+        return b"\x89PNG recolle", rapport
+    etat, tour = _tour(t3, tmp_path, FauxStudio(), chat=chat)
+    etat["mesure"] = {"lacet": 13}
+    tour.gros_plan = gros_plan
+    (tmp_path / "pano_arret.png").write_bytes(b"\x89PNG arret")
+    (tmp_path / "pano_sans_personnage.png").write_bytes(b"\x89PNG vide")
+    p = {"action": "reading a book", "tenue": "a green gown"}
+    tour._gros_plan(tmp_path / "pano_arret.png", {"x": 1.0, "z": 1.0}, 1.2, 600.0, p, [b"\x89PNG photo"], "Leila")
+    # le juge voit l'image recollée, c'est elle qui est gardée ; le rapport (part de la silhouette) au journal
+    assert juges == [t3._data_url(b"\x89PNG recolle")]
+    assert (tmp_path / "gros_plan.png").read_bytes() == b"\x89PNG recolle"
+    note = next(j for j in etat["journal"] if j["etape"] == "gros_plan_recolle")
+    assert note["essai"] == 1 and note["part_silhouette"] == 0.2 and note["objets"][0]["nom"] == "book"
+
+
 def _composites(studio):
     return [(c, x) for m, c, x in studio.appels if m == "POST" and c.endswith("/composite")]
 
@@ -1390,7 +1597,7 @@ def test_le_meme_refus_apres_un_deplacement_n_arrete_pas_la_peinture(t3, tmp_pat
                 plan={"piece": [-4.0, 4.0, -4.0, 5.0], "elements": [sofa], "personnage": {"x": -0.9, "z": 3.0}})
     (tmp_path / "pano.png").write_bytes(b"\x89PNG pano")
     places = iter([{"x": -1.2, "z": 4.0}, {"x": -0.6, "z": 2.0}])
-    monkeypatch.setattr(t3.plan_piece, "place_personnage", lambda plan, pres_de, eviter=(): next(places))
+    monkeypatch.setattr(t3.plan_piece, "place_personnage", lambda plan, pres_de, eviter=(), sens=None: next(places))
     melee = '{"personnes": 1, "autre": "", "fusion": "the sofa arm shows through her skirt"}'
     verdicts = iter([melee, melee, '{"personnes": 1, "autre": ""}'])
 

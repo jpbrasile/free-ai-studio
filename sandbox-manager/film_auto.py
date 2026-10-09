@@ -94,6 +94,45 @@ INVITE_MARGE = 150
 _TROP_LONGUE = re.compile(r"Invite trop longue : (\d+) caract")
 DEPART_REDEMANDES = 2
 _DEPART_REFUSE = re.compile(r"plan 1, r[eè]gle (?:\d+ : [^;]*image de d[ée]part|(?:6|7|8|16) :)", re.IGNORECASE)
+
+
+def avec_departs(plans: list, rendu) -> list:
+    """Les plans avec les images de départ que le Studio a déjà faites et jointes à son refus (409, `departs`) :
+    « tourner quand même » les reprend au lieu d'en redessiner (film d151, 08/10 : 3 départs de plus chez Modal)."""
+    detail = (rendu or {}).get("detail")
+    departs = detail.get("departs") if isinstance(detail, dict) else None
+    if not isinstance(departs, dict):
+        return plans
+    return [dict(p, **departs[str(k)]) if isinstance(departs.get(str(k)), dict) else p
+            for k, p in enumerate(plans, 1)]
+
+
+# Règle 6 sur l'image de départ du maître : « plan 1, règle 6 : Compté : a lantern ×0. » (d151, 08/10 : la lanterne
+# absente du départ, le gardien l'a prise hors champ dans le clip).
+_COMPTE_REGLE_6 = re.compile(r"plan 1, r[eè]gle 6 : Compt[ée] : (.*?)\.(?:['\"]|\s*;|\s*$)", re.IGNORECASE)
+
+
+def objets_absents_du_depart(detail, plan: dict, fiches: list) -> list:
+    """[(objet, raison)] : les objets nommés du plan 1 que la règle 6 a comptés ×0 sur l'image de départ ; une
+    personne de fiche n'en est pas (son absence se juge par les règles 7 et 16). La raison dit au dessin suivant
+    ce que le texte du plan en dit."""
+    m = _COMPTE_REGLE_6.search(str(detail or ""))
+    if not m:
+        return []
+    noms = {str(e.get("nom") or "").casefold() for e in plan.get("elements") or [] if isinstance(e, dict)}
+    personnes = {str(f.get("nom") or "").casefold() for f in fiches or []}
+    texte = str(plan.get("image_paroles") or "")
+    sortie = []
+    for compte in m.group(1).split(", "):
+        nom, _, n = compte.strip().rpartition(" ×")
+        if n != "0" or nom.casefold() not in noms or nom.casefold() in personnes:
+            continue
+        morceau = next((x.strip() for x in re.split(r"[;:.]", texte) if nom.casefold() in x.casefold()), "")
+        sortie.append((nom, ("%s is missing from the image: it must be there as the shot says: \"%s\""
+                             % (nom, morceau) if morceau else "%s is missing from the image." % nom)[:300]))
+    return sortie
+
+
 CONSIGNE_CONDENSER = (
     "Shorten this film shot description to at most %d characters. Keep the shot size, the light, every "
     "character with where they stand and face, and every action in order; drop repetitions and adjectives "
@@ -233,10 +272,30 @@ class Arret(Exception):
     """Une étape impossible : le film s'arrête là, et l'état dit pourquoi."""
 
 
+ARRET_DEMANDE = "arrêté à la demande"
+
+
+def drapeau_arret(dossier, fid: str) -> Path:
+    """Fichier posé par la route /arreter, à côté de l'état (le fil réécrit l'état de sa mémoire : un drapeau
+    dedans serait écrasé)."""
+    return Path(dossier) / (fid + ".arret")
+
+
 class Film:
     def __init__(self, etat: dict, dossier: Path, appel: Callable, chat: Callable,
                  dormir: Callable = time.sleep):
-        self.etat, self.dossier, self.appel, self.chat, self.dormir = etat, dossier, appel, chat, dormir
+        self.etat, self.dossier, self._appel, self.chat, self.dormir = etat, dossier, appel, chat, dormir
+
+    def verifier_arret(self):
+        if drapeau_arret(self.dossier, self.etat["id"]).exists():
+            raise Arret(ARRET_DEMANDE)
+
+    def appel(self, methode: str, chemin: str, corps=None):
+        """Avant chaque nouveau travail (tout ce qui n'est pas une lecture), le drapeau d'arrêt ; le travail en cours
+        n'est jamais tué."""
+        if methode != "GET":
+            self.verifier_arret()
+        return self._appel(methode, chemin, corps)
 
     # --- l'état, écrit à chaque pas ---
     def ecrire(self):
@@ -411,6 +470,14 @@ class Film:
             # Essai (08/10, itération MVP : 24 min pour 2 clips) : notées, jamais redemandées ; le tournage forcé suit.
             if self.etat.get("essai") and code == 409 and _DEPART_REFUSE.search(str((rendu or {}).get("detail"))):
                 self.noter("maitre_depart_regles_ignorees", refus=str((rendu or {}).get("detail"))[:1500], **marque)
+                # Sauf un objet nommé absent du départ (règle 6, ×0) : redessiné UNE fois avec la raison, sur la
+                # carte d'ici, avant de tourner (dsh3-14, 08/10, d151 : la lanterne prise hors champ dans le clip).
+                absents = objets_absents_du_depart((rendu or {}).get("detail"), plans[0], fiches)
+                if absents:
+                    self.noter("maitre_depart_redessine", objets=[o for o, _r in absents], **marque)
+                    corps["plans"] = [dict(plans[0], a_eviter_depart=[r for _o, r in absents])] + plans[1:]
+                    code, rendu = self._poster_maitre(corps)
+                    plans = corps["plans"]
             for _ in range(0 if self.etat.get("essai") else DEPART_REDEMANDES):
                 if code != 409 or not _DEPART_REFUSE.search(str((rendu or {}).get("detail"))):
                     break
@@ -422,8 +489,12 @@ class Film:
                 # le propose ; la règle de la voix n'a jamais de passe-droit (le Studio refuse encore).
                 self.noter("maitre_regles", refus=str((rendu or {}).get("detail"))[:1500], **marque)
                 forcer = corps["forcer"] = True
+                corps["plans"] = avec_departs(corps["plans"], rendu)
                 code, rendu = self._poster_maitre(corps)
-                plans = corps["plans"]   # condensés : l'essai suivant repart d'eux (film 5 relancé, 04/10)
+                # condensés : l'essai suivant repart d'eux (film 5 relancé, 04/10), sans les départs repris (il
+                # redessine le sien ; les plans du film n'en portent jamais)
+                plans = [{c: v for c, v in p.items() if c not in ("image_depart", "description_depart")}
+                         for p in corps["plans"]]
             if code != 200:
                 raise Arret("POST /video-h3/maitre : %s %s" % (code, str((rendu or {}).get("detail"))[:600]))
             self.reussi(rendu["id"], "Le clip maître")
@@ -559,6 +630,7 @@ class Film:
             c["origine"] = {x: c[x] for x in ("job", "verdict", "defauts", "details")}
             self.noter("clip", plan=k + 1, job=c["job"], verdict=c["verdict"], defauts=c["defauts"],
                        **({"coupe_s": c["coupe_s"]} if c.get("coupe_s") else {}))
+            self._identite_vers_image(k, c["details"])
             faux = [d["quoi"] for d in c["details"] if _personnage_faux(d.get("quoi"))]
             if faux and maitre_faux and "image du maître" in str((retouches or {}).get(str(k + 1)) or ""):
                 c["cause_amont"] = "maitre"
@@ -577,6 +649,7 @@ class Film:
                 r = self.route("POST", "/video-h3/maitre/%s/deplier" % m["job"], corps)
                 autre = dict(self._juge(r["clips"][0]), job=r["clips"][0])
                 autre.update(coupe_utile(autre, suite=c.get("suite")))
+                self._identite_vers_image(k, autre["details"])
                 reclasse = False
                 for d in autre["details"]:
                     if d.get("cause") == "video" and _personnage_faux(d.get("quoi")) and any(
@@ -603,6 +676,21 @@ class Film:
                     break
                 precedent = sorted(autre["defauts"])
                 self.ecrire()
+
+    def _identite_vers_image(self, k: int, details: list):
+        """Une faute de personnage (autre personne, double, en trop, absente) dite « texte » par le juge passe « image »
+        quand le plan nomme une fiche de personnage (video_h3.nomme_la_fiche) : le texte ne peut pas mieux dire qui est
+        là, la retouche du départ le peut (spec D1 de dsh3-14, 08/10). Sans fiche nommée, « texte » reste."""
+        from video_h3 import nomme_la_fiche
+        plans = self.etat.get("plans") or []
+        plan = plans[k] if k < len(plans) else None
+        if not plan or not any(nomme_la_fiche(plan, f.get("nom")) for f in self.etat.get("fiches") or []
+                               if isinstance(f, dict) and f.get("genre") not in ("objet", "pose", "decor")):
+            return
+        for d in details:
+            if d.get("cause") == "texte" and _personnage_faux(d.get("quoi")):
+                d["cause"] = "image"
+                self.noter("cause_identite", plan=k + 1, quoi=d["quoi"], cause="image")
 
     def _juge(self, jid: str) -> dict:
         """`defauts` : ce que le juge a vu (journal, montage) ; `details` : chaque faute avec son instant et sa
@@ -723,6 +811,7 @@ class Film:
             for etape in self.etapes():
                 if etape in self.etat["faites"]:
                     continue
+                self.verifier_arret()
                 getattr(self, etape)()
                 self.etat["faites"].append(etape)
                 self.ecrire()
@@ -821,10 +910,31 @@ def reprendre_de(source: dict, etape: str, routage=None) -> dict:
             reglages["routage"] = True
     etat.update(id=uuid.uuid4().hex, cree_le=round(time.time()), statut="en cours", etape="", erreur="",
                 faites=avant, reglages=reglages, repris_de={"film": source.get("id"), "etape": etape})
-    etat["journal"] = list(etat.get("journal") or []) + [
+    # Chaque ligne copiée dit de quel film elle vient (spec D2, dsh3-14, 08/10) : rien n'est retiré, journal_replie
+    # les plie en une ligne.
+    etat["journal"] = [dict(e, herite=source.get("id")) for e in etat.get("journal") or [] if isinstance(e, dict)] + [
         {"le": round(time.time()), "etape": "repris", "film": source.get("id"), "depuis": etape,
          "message": "repris de %s à %s" % (source.get("id"), etape)}]
     return etat
+
+
+def journal_replie(journal: list) -> list:
+    """Le journal à lire : les lignes copiées d'un même film source (`herite`) en une seule,
+    {"replie": True, "herite": id, "etapes": n, "texte": "journal de <id> (n étapes)"} ; la suite telle quelle, à
+    partir de la ligne « repris »."""
+    lu, plis = [], []
+    for e in journal or []:
+        source = e.get("herite") if isinstance(e, dict) else None
+        if source and plis and lu[-1] is plis[-1] and plis[-1]["herite"] == source:
+            plis[-1]["etapes"] += 1
+        elif source:
+            plis.append({"replie": True, "herite": source, "etapes": 1})
+            lu.append(plis[-1])
+        else:
+            lu.append(e)
+    for p in plis:
+        p["texte"] = "journal de %s (%d étape%s)" % (p["herite"], p["etapes"], "s" if p["etapes"] > 1 else "")
+    return lu
 
 
 def nouvel_etat(histoire: str, titre: str = "", essai: bool = False, duree_s=0, routage: bool = False) -> dict:

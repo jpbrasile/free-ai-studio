@@ -1,0 +1,55 @@
+{
+ "source": "film d1511960317e4c97aba1d2d5dd4c25d7 (08/10) : refus du maître (journal maitre_depart_regles_ignorees, tronqué à 1 500 signes par film_auto : seuls le message et la règle 6 sont recopiés) et plan 1 du film",
+ "detail": {
+  "message": "Règles non suivies : plan 1, règle 6 : Compté : a lantern ×0.",
+  "regles": [
+   {
+    "plan": 1,
+    "regles": [
+     {
+      "n": 6,
+      "regle": "Chaque personnage et chaque objet présent au début apparaît une fois, et une seule, sur l'image de départ.",
+      "ok": false,
+      "pourquoi": "Compté : a lantern ×0."
+     }
+    ]
+   }
+  ]
+ },
+ "plan": {
+  "image_paroles": "Wide shot in the late afternoon sun over the sea: le vieux gardien de phare stands in the foreground on the left, facing right, holding a lantern in his left hand, upright by its handle, switched off; the spiral staircase stands in the background on the right, facing the camera.",
+  "ambiance": "Wind blowing, heavy footsteps on stone stairs.",
+  "enchainement": "coupe",
+  "elements": [
+   {
+    "nom": "le vieux gardien de phare",
+    "debut": "in the foreground on the left, facing right, standing",
+    "mouvement": "walks in and stops, facing right, standing",
+    "fin": "in the foreground on the left, facing right, standing"
+   },
+   {
+    "nom": "a lantern",
+    "debut": "off-frame",
+    "mouvement": "is handed over",
+    "fin": "in his left hand, held upright by its handle, switched off"
+   },
+   {
+    "nom": "the spiral staircase",
+    "debut": "in the background on the right, facing the camera",
+    "mouvement": "none",
+    "fin": "in the background on the right, facing the camera"
+   }
+  ],
+  "camera": {
+   "mouvement": "monte",
+   "amplitude": "",
+   "vitesse": "lente"
+  }
+ },
+ "fiches": [
+  {
+   "id": "7b3cf6310b37",
+   "nom": "le vieux gardien de phare"
+  }
+ ]
+}

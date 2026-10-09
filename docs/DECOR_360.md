@@ -98,7 +98,9 @@ compresser}`.
 2. **mesure** (PLAN 21.6 étapes 1-3, 06/10) : MoGe-3 seul (`tour360_pano.py`, mode `mesure`) → `geometrie.json`
    (repère, boîte de la pièce, retraits des bords par la profondeur, `retraits_bords`) et `grille.json` (points en
    repère de la pièce). Ici : la carte de la maison (comfy-maison, poids `/poids/moge-3-vitl/model.pt`) ; sinon
-   Modal L4, courte.
+   Modal L4, courte. Le recollage du gros plan (`tour360_composite.recollage`) lit aussi Mask R-CNN ici, sans
+   Internet : `~/.cache/free-ai-studio/poids/torchvision/hub/checkpoints/maskrcnn_resnet50_fpn_v2_coco-73cbd019.pth`
+   (copie du cache torch de l'hôte, sha256 73cbd019…) ; absent, le tour s'arrête au gros plan (`MASKRCNN_ABSENT`).
 3. **plan** (`sandbox-manager/plan_piece.py`) : le chat propose la pièce et ses éléments ; un élément vu sur la
    photo vient avec son cadre, mesuré sur les points MoGe (`depuis_cadre`) ; un élément hors photo, avec sa place en
    mètres. Le tour s'arrête au statut `plan_a_valider` : vue de dessus et arêtes sur la photo

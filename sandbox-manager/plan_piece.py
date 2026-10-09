@@ -1208,14 +1208,16 @@ def _distance_boite(x, z, emprise) -> float:
     return math.hypot(max(x0 - x, 0.0, x - x1), max(z0 - z, 0.0, z - z1))
 
 
-def place_personnage(plan: dict, pres_de, eviter=()):
+def place_personnage(plan: dict, pres_de, eviter=(), sens=None):
     """{x, z} : la place du personnage du tour près de l'élément `pres_de` : sur le pourtour de son emprise à
     PERSONNE_RECUL (puis plus loin s'il le faut), le point de sol libre le plus proche de la caméra — à
     PERSONNE_RAYON au moins de tout élément posé au sol (hors tapis) et des murs, à CAMERA_LIBRE au moins de la
     caméra ; None sans cet élément ou sans place libre. Le point le plus proche de l'emprise seul tombait dans le
     banc qui longe la cheminée (château, 07/10 : le banc passait à travers la robe peinte). `eviter` : des caps
     (degrés, vus de la caméra, comme atan2(x, z)) où une peinture a déjà échoué — ce que le plan ignore (une torche
-    au mur) s'y mêlait à la personne ; la place suivante est à côté."""
+    au mur) s'y mêlait à la personne ; la place suivante est à côté. `sens` (+1 / -1, personnage qui marche) : seules
+    les places d'où `fin_marche` trouve du sol libre dans ce sens (château v15e, 09/10 : peinte à une place sans
+    trajet, le tour s'arrêtait au lieu d'en prendre une autre)."""
     e = next((e for e in plan.get("elements") or [] if e["nom"] == pres_de), None)
     if e is None:
         return None
@@ -1250,9 +1252,12 @@ def place_personnage(plan: dict, pres_de, eviter=()):
     # met devant et le banc passe à travers sa robe (château, 08/10, refusée par le juge)
     def visible(x, z):
         return not any(_cache(x, z, o) for o in autres)
+
+    def marche(x, z):
+        return sens is None or fin_marche(plan, {"x": x, "z": z}, sens) is not None
     for libre in (hors([moi] + devant), hors([moi]), lambda x, z: True):
         p = _place_libre(e["emprise"], plan["piece"], autres,
-                         lambda x, z, f=libre: f(x, z) and visible(x, z) and ailleurs(x, z))
+                         lambda x, z, f=libre: f(x, z) and visible(x, z) and ailleurs(x, z) and marche(x, z))
         if p:
             return p
     return None

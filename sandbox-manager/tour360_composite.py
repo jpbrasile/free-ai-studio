@@ -214,6 +214,72 @@ def masque_personne(img, cap, f, secteur, appareil="cpu"):
     return _flou(m.astype(np.float32) * 255, FONDU / 2) / 255
 
 
+# Le gros plan d'une coupe en mode références (08/10, spec 3 « recollage + livre », portée de l'atelier
+# scripts/atelier/essai_gros_plan.py) : sans masque, Qwen redessine toute la pièce ; seuls la personne et ce qu'elle
+# tient viennent de lui, le reste est la pièce floue. masque_personne ne gardait que la classe personne : le livre
+# tenu fondait dans le flou (graines 12 et 13). Risque connu : une fausse étiquette au contact (car, laptop, graine
+# 12) est recollée nette ; la part de la silhouette va au journal.
+CONTACT_PX = 6        # dilatation de la personne : un objet qui touche ce bord est tenu
+ELARGI_PX = 3         # puis la silhouette entière, comme masque_personne
+PERSONNE = 1          # COCO
+
+
+def detecter(img, appareil="cpu"):
+    """Toutes les détections de Mask R-CNN sur `img` (h x l x 3) : [{label, nom, score, masque (0-1)}] ; le modèle
+    et le cache de masque_personne."""
+    import torch
+    from torchvision.models.detection import MaskRCNN_ResNet50_FPN_V2_Weights, maskrcnn_resnet50_fpn_v2
+    poids = MaskRCNN_ResNet50_FPN_V2_Weights.DEFAULT
+    if appareil not in _detecteur:
+        _detecteur[appareil] = maskrcnn_resnet50_fpn_v2(weights=poids).eval().to(appareil)
+    with torch.no_grad():
+        r = _detecteur[appareil]([torch.from_numpy(img / 255.0).permute(2, 0, 1).float().to(appareil)])[0]
+    noms = poids.meta["categories"]
+    return [{"label": int(e), "nom": noms[int(e)], "score": float(s), "masque": m[0].cpu().numpy()}
+            for e, s, m in zip(r["labels"].cpu(), r["scores"].cpu(), r["masks"])]
+
+
+def silhouette_objets(detections, forme):
+    """(masque 0-1 adouci, {objets, ignores}, zone des objets) : les personnes de score ≥ SCORE_PERSONNE, plus toute
+    autre détection au même seuil dont le masque touche la personne dilatée de CONTACT_PX ; puis ELARGI_PX et le
+    fondu de masque_personne. La zone = le cœur (> 0,5) des objets retenus, hors de la personne. Aucune classe en
+    dur ; sans personne, rien."""
+    from scipy import ndimage
+    h, l = forme
+    sures = [d for d in detections if d["score"] >= SCORE_PERSONNE]
+    personne = np.zeros((h, l), bool)
+    for d in sures:
+        if d["label"] == PERSONNE:
+            personne |= d["masque"] > 0.5
+    zone, info = np.zeros((h, l), bool), {"objets": [], "ignores": []}
+    if not personne.any():
+        return np.zeros((h, l), np.float32), info, zone
+    contact = ndimage.binary_dilation(personne, iterations=CONTACT_PX)
+    for d in sures:
+        if d["label"] == PERSONNE:
+            continue
+        m = d["masque"] > 0.5
+        tenu = bool((m & contact).any())
+        info["objets" if tenu else "ignores"].append({"nom": d["nom"], "score": round(d["score"], 3)})
+        if tenu:
+            zone |= m
+    tout = ndimage.binary_dilation(personne | zone, iterations=ELARGI_PX)
+    return _flou(tout.astype(np.float32) * 255, FONDU / 2) / 255, info, zone & ~personne
+
+
+def recollage(image, entree, appareil="cpu", detecter_=None):
+    """(image·m + entrée·(1−m) en uint8, ou None sans personne ; le rapport) : `image` le gros plan de Qwen,
+    `entree` la pièce floue qu'il a reçue, même taille."""
+    detections = (detecter_ or (lambda img: detecter(img, appareil)))(image)
+    m, info, zone = silhouette_objets(detections, image.shape[:2])
+    info.update(recolle=bool(m.any()), part_silhouette=round(float((m > 0.5).mean()), 4),
+                part_objets=round(float(zone.mean()), 4))
+    if not info["recolle"]:
+        return None, dict(info, raison="pas de personne détourée : le gros plan de Qwen est gardé tel quel")
+    sortie = image.astype(np.float32) * m[..., None] + entree.astype(np.float32) * (1 - m[..., None])
+    return np.clip(sortie + 0.5, 0, 255).astype(np.uint8), info
+
+
 def lire(video):
     """Les images d'une vidéo, en octets (h x l x 3, uint8) : quatre fois moins de mémoire qu'en float32, mêmes
     valeurs une fois converties (08/10 : un tour de 30 s, 720 images, en tenait 8,9 Go)."""
@@ -525,11 +591,21 @@ def principal():
     except ImportError as exc:
         echouer(3, "TORCH_ABSENT", repr(exc))
     poids = Path(os.environ["TORCH_HOME"]) / "hub" / "checkpoints" / MASKRCNN
-    if D["params"].get("secteur") and not poids.is_file() and not D.get("internet"):
+    recoller = D.get("mode") == "recoller"
+    if (recoller or D["params"].get("secteur")) and not poids.is_file() and not D.get("internet"):
         echouer(3, "MASKRCNN_ABSENT", poids)
     appareil = D.get("appareil") or "cpu"
     if appareil == "auto":
         appareil = "cuda" if torch.cuda.is_available() else "cpu"
+    if recoller:        # le gros plan d'une coupe (tour360.construire_recollage) : recolle.png, recolle.json
+        image = lire_panorama(base64.b64decode(D["image"])).astype(np.uint8)
+        sortie, info = recollage(image, lire_panorama(base64.b64decode(D["entree"])).astype(np.uint8), appareil)
+        if sortie is not None:
+            Image.fromarray(sortie).save(OUT / "recolle.png")
+        (OUT / "recolle.json").write_text(json.dumps(dict(info, appareil=appareil,
+                                                          total_s=round(time.time() - t0, 1))))
+        print("RECOLLE " + json.dumps(info), flush=True)
+        return
     dossier = Path("/tmp/composite_entree")
     dossier.mkdir(parents=True, exist_ok=True)
     groupes = []

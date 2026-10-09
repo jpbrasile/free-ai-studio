@@ -1,0 +1,60 @@
+{
+ "film": "eb1712859bf84052914f5f6d9fe0cc67",
+ "histoire": "Un vieux gardien de phare monte l'escalier en colimaçon avec une lanterne, puis allume la grande lampe au sommet pendant que la nuit tombe sur la mer.",
+ "fiches": [
+  {
+   "id": "7b3cf6310b37",
+   "nom": "le vieux gardien de phare"
+  }
+ ],
+ "plans": [
+  {
+   "image_paroles": "Medium shot in the spiral staircase of the lighthouse at night. A character stands in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards, and climbs the steps until stopped standing in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards.",
+   "ambiance": "steps on stone stairs, wind outside",
+   "enchainement": "coupe",
+   "elements": [
+    {
+     "nom": "a character",
+     "debut": "in the foreground on the left, standing, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards",
+     "mouvement": "climbs the steps and stops, standing in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards",
+     "fin": "in the foreground on the left, standing, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards"
+    },
+    {
+     "nom": "the only lantern",
+     "debut": "in the foreground on the left, held in the right hand of a character by its metal handle, glass bowl upwards",
+     "mouvement": "moves with a character",
+     "fin": "in the foreground on the left, held in the right hand of a character by its metal handle, glass bowl upwards"
+    }
+   ],
+   "camera": {
+    "mouvement": "suit",
+    "amplitude": "petite",
+    "vitesse": "lente"
+   }
+  },
+  {
+   "image_paroles": "Medium shot in the spiral staircase of the lighthouse at night. A character stands in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards, and climbs the steps until stopped standing in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards.",
+   "ambiance": "climbing footsteps",
+   "enchainement": "suite",
+   "elements": [
+    {
+     "nom": "a character",
+     "debut": "in the foreground on the left, standing, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards",
+     "mouvement": "climbs the steps and stops, standing in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards",
+     "fin": "in the foreground on the left, standing, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards"
+    },
+    {
+     "nom": "the only lantern",
+     "debut": "in the foreground on the left, held in the right hand of a character by its metal handle, glass bowl upwards",
+     "mouvement": "moves with a character",
+     "fin": "in the foreground on the left, held in the right hand of a character by its metal handle, glass bowl upwards"
+    }
+   ],
+   "camera": {
+    "mouvement": "avance",
+    "amplitude": "petite",
+    "vitesse": ""
+   }
+  }
+ ]
+}

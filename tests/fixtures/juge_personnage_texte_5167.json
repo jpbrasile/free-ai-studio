@@ -1,0 +1,59 @@
+{
+ "source": "Film 5167994355d0 (08/10, repris de eb1712 au depliage) : fiches, plans, et le jugement reel du rejeu du plan 1 (travail 73868265), la seule faute de personnage dite texte vue, lus en lecture seule au Studio le 08/10.",
+ "film": "5167994355d04a02a90dbd7270154ce0",
+ "fiches": [
+  {
+   "nom": "le vieux gardien de phare"
+  }
+ ],
+ "plans": [
+  {
+   "image_paroles": "Medium shot in the spiral staircase of the lighthouse at night. A character stands in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards, and climbs the steps until stopped standing in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards.",
+   "elements": [
+    {
+     "nom": "a character"
+    },
+    {
+     "nom": "the only lantern"
+    }
+   ]
+  },
+  {
+   "image_paroles": "Medium shot in the spiral staircase of the lighthouse at night. A character stands in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards, and climbs the steps until stopped standing in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards.",
+   "elements": [
+    {
+     "nom": "a character"
+    },
+    {
+     "nom": "the only lantern"
+    }
+   ]
+  }
+ ],
+ "plan": 1,
+ "job": "73868265105d40e784e573d5161676dc",
+ "jugement": {
+  "verdict": "defaut",
+  "defauts": [
+   {
+    "t_s": 0.0,
+    "quoi": "Personnage : le personnage montré est une jeune femme au lieu du vieux gardien de phare de l'image de référence.",
+    "pas": 0.125,
+    "fin_s": 1.38,
+    "cause": "texte"
+   },
+   {
+    "t_s": 0.0,
+    "quoi": "Personnage : le personnage à l'écran est une jeune femme au lieu du vieux gardien de phare de la photo de référence.",
+    "pas": 0.5,
+    "fin_s": 4.5,
+    "cause": "video"
+   },
+   {
+    "t_s": 4.8,
+    "cause": "video",
+    "quoi": "L'image s'éclaircit de 30 % en cours de plan (de 28 à 37) : halo ou lumière qui bave, la prise a dérapé."
+   }
+  ]
+ }
+}

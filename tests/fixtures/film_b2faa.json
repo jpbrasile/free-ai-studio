@@ -1,0 +1,587 @@
+{
+ "source": "Etat du film b2faa2699a12 (08/10, repris de 5ee36 a maitre, lui-meme repris de d151), lu par GET /video-h3/film/auto/<id> pendant son depliage (40 lignes de journal).",
+ "film": {
+  "id": "b2faa2699a1240ee9dacc6986b11201f",
+  "cree_le": 1791489689,
+  "histoire": "Un vieux gardien de phare monte l'escalier en colimaçon avec une lanterne, puis allume la grande lampe au sommet pendant que la nuit tombe sur la mer.",
+  "titre": "Le phare, routage (08/10)",
+  "statut": "en cours",
+  "etape": "deplier",
+  "faites": [
+   "personnages",
+   "decoupage",
+   "maitre"
+  ],
+  "journal": [
+   {
+    "le": 1791473404,
+    "etape": "personnages",
+    "fiches": [
+     "7b3cf6310b37"
+    ]
+   },
+   {
+    "le": 1791473408,
+    "etape": "decoupage_reessaye",
+    "erreur": "Le découpage a inventé ou changé une réplique (plan 3 : « La nuit tombe sur la mer. » n'est pas dans le scénario) : réessayez."
+   },
+   {
+    "le": 1791473551,
+    "etape": "decoupage",
+    "plans": 2
+   },
+   {
+    "le": 1791473552,
+    "etape": "musique_lancee",
+    "job": "f912b839ba6747d2a08217b2425f1ae4"
+   },
+   {
+    "le": 1791473568,
+    "etape": "maitre_depart_refuse",
+    "refus": "{'message': 'Règles non suivies : plan 1, règle 6 : Compté : 2 personne(s) que le texte ne nomme pas. ; plan 2, règle 2 : Le plan 2 répète exactement le même contenu et la même action que le plan 1 sans progression narrative. ; plan 2, règle 5 : a character refait au plan 2 le mouvement du plan 1 (« climbs the steps and stops, standing in the foreground on th ») ; the only lantern refait au plan 2 le mouvement du plan 1 (« moves with a character »).', 'regles': [{'plan': 1, 'regles': [{'n': 0, 'regle': \"Tout le travail part de l'histoire traduite en anglais ; seules les répliques gardent leur langue.\", 'ok': True, 'pourquoi': ''}, {'n': 1, 'regle': 'Chaque personnage ou objet présent au début du plan est nommé dans le texte du plan.', 'ok': True, 'pourquoi': ''}, {'n': 2, 'regle': 'Aucune remarque bloquante du relecteur ne reste sur le plan.', 'ok': True, 'pourquoi': ''}, {'n': 3, 'regle': 'Deux personnages ne partent pas du même endroit du cadre.', 'ok': True, 'pourquoi': ''}, {'n': 4, 'regle': 'Chaque personnage qui parle a sa fiche, avec un profil voix dans la langue de ses répliques, et sa voix part avec le plan.', 'ok': None, 'pourquoi': 'Pas de réplique dans ce plan.'}, {'n': 5, 'regle': \"Rien n'est créé deux fois : ce qui est déjà à l'image au début du plan (posé au début, ou sur la dernière image du plan d'avant pour une suite) n'y entre pas, n'y apparaît pas et repart de là où il était.\", 'ok': True, 'pourquoi': ''}, {'n': 6, 'regle': \"Chaque personnage et chaque obj"
+   },
+   {
+    "le": 1791473628,
+    "etape": "maitre_depart_refuse",
+    "refus": "{'message': \"Règles non suivies : plan 1, règle 6 : Compté : 1 personne(s) que le texte ne nomme pas. ; plan 2, règle 2 : Le plan 2 répète exactement l'action de monter les marches déjà montrée dans le plan 1 sans que l'histoire ne le justifie. ; plan 2, règle 5 : a character refait au plan 2 le mouvement du plan 1 (« climbs the steps and stops, standing in the foreground on th ») ; the only lantern refait au plan 2 le mouvement du plan 1 (« moves with a character »).\", 'regles': [{'plan': 1, 'regles': [{'n': 0, 'regle': \"Tout le travail part de l'histoire traduite en anglais ; seules les répliques gardent leur langue.\", 'ok': True, 'pourquoi': ''}, {'n': 1, 'regle': 'Chaque personnage ou objet présent au début du plan est nommé dans le texte du plan.', 'ok': True, 'pourquoi': ''}, {'n': 2, 'regle': 'Aucune remarque bloquante du relecteur ne reste sur le plan.', 'ok': True, 'pourquoi': ''}, {'n': 3, 'regle': 'Deux personnages ne partent pas du même endroit du cadre.', 'ok': True, 'pourquoi': ''}, {'n': 4, 'regle': 'Chaque personnage qui parle a sa fiche, avec un profil voix dans la langue de ses répliques, et sa voix part avec le plan.', 'ok': None, 'pourquoi': 'Pas de réplique dans ce plan.'}, {'n': 5, 'regle': \"Rien n'est créé deux fois : ce qui est déjà à l'image au début du plan (posé au début, ou sur la dernière image du plan d'avant pour une suite) n'y entre pas, n'y apparaît pas et repart de là où il était.\", 'ok': True, 'pourquoi': ''}, {'n': 6, 'regle': \"Chaque perso"
+   },
+   {
+    "le": 1791473731,
+    "etape": "maitre_regles",
+    "refus": "{'message': \"Règles non suivies : plan 2, règle 2 : Le plan répète à l'identique l'action et la position du plan précédent au lieu de poursuivre la progression. ; plan 2, règle 5 : a character refait au plan 2 le mouvement du plan 1 (« climbs the steps and stops, standing in the foreground on th ») ; the only lantern refait au plan 2 le mouvement du plan 1 (« moves with a character »).\", 'regles': [{'plan': 1, 'regles': [{'n': 0, 'regle': \"Tout le travail part de l'histoire traduite en anglais ; seules les répliques gardent leur langue.\", 'ok': True, 'pourquoi': ''}, {'n': 1, 'regle': 'Chaque personnage ou objet présent au début du plan est nommé dans le texte du plan.', 'ok': True, 'pourquoi': ''}, {'n': 2, 'regle': 'Aucune remarque bloquante du relecteur ne reste sur le plan.', 'ok': True, 'pourquoi': ''}, {'n': 3, 'regle': 'Deux personnages ne partent pas du même endroit du cadre.', 'ok': True, 'pourquoi': ''}, {'n': 4, 'regle': 'Chaque personnage qui parle a sa fiche, avec un profil voix dans la langue de ses répliques, et sa voix part avec le plan.', 'ok': None, 'pourquoi': 'Pas de réplique dans ce plan.'}, {'n': 5, 'regle': \"Rien n'est créé deux fois : ce qui est déjà à l'image au début du plan (posé au début, ou sur la dernière image du plan d'avant pour une suite) n'y entre pas, n'y apparaît pas et repart de là où il était.\", 'ok': True, 'pourquoi': ''}, {'n': 6, 'regle': \"Chaque personnage et chaque objet présent au début apparaît une fois, et une seule, sur l'image "
+   },
+   {
+    "le": 1791473969,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "e610774652f647a9a1bbf6563b3078de",
+    "verdict": "defaut",
+    "defauts": [
+     "Le personnage apparaît en double : deux femmes identiques portant chacune une lanterne sont présentes simultanément sur l'escalier.",
+     "Le personnage présent est une jeune femme brune au lieu du vieux gardien de phare montré dans l'image de référence."
+    ]
+   },
+   {
+    "le": 1791474040,
+    "etape": "deplier",
+    "clips": [
+     "05169655ca344f7ab05ebed2541e4629",
+     "cf58ee8a022146929825bd5fa4a1db8c"
+    ],
+    "cles": [
+     [
+      0,
+      62
+     ],
+     [
+      62,
+      123
+     ]
+    ],
+    "retouches": {
+     "1": "aucun personnage nommé : image du maître",
+     "2": "aucun personnage nommé : image du maître"
+    },
+    "departs": {
+     "1": "d90662bd296761f09a034777",
+     "2": "f1b29af371c86e16e2cbfb68"
+    },
+    "continus": null
+   },
+   {
+    "le": 1791474260,
+    "etape": "clip",
+    "plan": 1,
+    "job": "05169655ca344f7ab05ebed2541e4629",
+    "verdict": "defaut",
+    "defauts": [
+     "Le personnage dans la vidéo est une jeune femme brune au lieu du vieux gardien de phare barbu fourni en référence.",
+     "Le personnage se téléporte subitement au bas de l'escalier, recommençant la montée.",
+     "L'image s'éclaircit de 30 % en cours de plan (de 28 à 37) : halo ou lumière qui bave, la prise a dérapé."
+    ]
+   },
+   {
+    "le": 1791474556,
+    "etape": "clip_rejoue",
+    "plan": 1,
+    "job": "9c1d99edced845a1b9e26db59210c0b8",
+    "verdict": "defaut",
+    "defauts": [
+     "Le personnage visible est une jeune femme au lieu du vieux gardien de phare montré dans l'image de référence.",
+     "L'image s'éclaircit de 30 % en cours de plan (de 28 à 37) : halo ou lumière qui bave, la prise a dérapé."
+    ],
+    "causes": [
+     "video"
+    ]
+   },
+   {
+    "le": 1791474647,
+    "etape": "clip",
+    "plan": 2,
+    "job": "cf58ee8a022146929825bd5fa4a1db8c",
+    "verdict": "defaut",
+    "defauts": [
+     "Le personnage présent est une jeune femme au lieu du vieux gardien de phare de l'image de référence."
+    ],
+    "coupe_s": 0.5
+   },
+   {
+    "le": 1791474654,
+    "etape": "montage",
+    "job": "65430eff94bd4a4ba7c435d88fe47a12",
+    "muets": [],
+    "lieux": [
+     "lighthouse-staircase",
+     "lighthouse-staircase"
+    ],
+    "coupes": {
+     "cf58ee8a022146929825bd5fa4a1db8c": 0.5
+    },
+    "fond": {
+     "lieux": [
+      {
+       "lieu": "lighthouse-staircase",
+       "clips": [
+        1,
+        2
+       ],
+       "fond": [
+        0.0,
+        2.3
+       ],
+       "fond_db": -39.6,
+       "porte_db": [
+        -33.2,
+        -33.6
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "le": 1791475121,
+    "etape": "agrandir",
+    "job": "e8da8339749f43f3b60a2c4a7e430c9a",
+    "film": "5affd0c455b54af2a510f6f8da69cf8d"
+   },
+   {
+    "le": 1791475142,
+    "etape": "musique",
+    "job": "25beca3cb89c4cc380651093bbdd3a08"
+   },
+   {
+    "le": 1791475142,
+    "etape": "fini"
+   },
+   {
+    "le": 1791483172,
+    "etape": "repris",
+    "film": "eb1712859bf84052914f5f6d9fe0cc67",
+    "depuis": "decoupage",
+    "message": "repris de eb1712859bf84052914f5f6d9fe0cc67 à decoupage"
+   },
+   {
+    "le": 1791483172,
+    "etape": "agrandir_saute",
+    "raison": "essai : ni 4K ni musique, le film monté est le résultat"
+   },
+   {
+    "le": 1791483324,
+    "etape": "decoupage",
+    "plans": 2
+   },
+   {
+    "le": 1791484647,
+    "etape": "maitre_depart_regles_ignorees",
+    "refus": "{'message': 'Règles non suivies : plan 1, règle 6 : Compté : a lantern ×0.', 'regles': [{'plan': 1, 'regles': [{'n': 0, 'regle': \"Tout le travail part de l'histoire traduite en anglais ; seules les répliques gardent leur langue.\", 'ok': True, 'pourquoi': ''}, {'n': 1, 'regle': 'Chaque personnage ou objet présent au début du plan est nommé dans le texte du plan.', 'ok': True, 'pourquoi': ''}, {'n': 2, 'regle': 'Aucune remarque bloquante du relecteur ne reste sur le plan.', 'ok': True, 'pourquoi': ''}, {'n': 3, 'regle': 'Deux personnages ne partent pas du même endroit du cadre.', 'ok': True, 'pourquoi': ''}, {'n': 4, 'regle': 'Chaque personnage qui parle a sa fiche, avec un profil voix dans la langue de ses répliques, et sa voix part avec le plan.', 'ok': None, 'pourquoi': 'Pas de réplique dans ce plan.'}, {'n': 5, 'regle': \"Rien n'est créé deux fois : ce qui est déjà à l'image au début du plan (posé au début, ou sur la dernière image du plan d'avant pour une suite) n'y entre pas, n'y apparaît pas et repart de là où il était.\", 'ok': True, 'pourquoi': ''}, {'n': 6, 'regle': \"Chaque personnage et chaque objet présent au début apparaît une fois, et une seule, sur l'image de départ.\", 'ok': False, 'pourquoi': 'Compté : a lantern ×0.'}, {'n': 7, 'regle': \"Sur l'image de départ, le visage de chaque personnage ressemble à sa fiche.\", 'ok': True, 'pourquoi': ''}, {'n': 8, 'regle': \"Ni texte, ni bulle, ni légende ajoutés sur l'image de départ.\", 'ok': True, 'pourquoi': ''}, {'n': 13, '"
+   },
+   {
+    "le": 1791484647,
+    "etape": "maitre_regles",
+    "refus": "{'message': 'Règles non suivies : plan 1, règle 6 : Compté : a lantern ×0.', 'regles': [{'plan': 1, 'regles': [{'n': 0, 'regle': \"Tout le travail part de l'histoire traduite en anglais ; seules les répliques gardent leur langue.\", 'ok': True, 'pourquoi': ''}, {'n': 1, 'regle': 'Chaque personnage ou objet présent au début du plan est nommé dans le texte du plan.', 'ok': True, 'pourquoi': ''}, {'n': 2, 'regle': 'Aucune remarque bloquante du relecteur ne reste sur le plan.', 'ok': True, 'pourquoi': ''}, {'n': 3, 'regle': 'Deux personnages ne partent pas du même endroit du cadre.', 'ok': True, 'pourquoi': ''}, {'n': 4, 'regle': 'Chaque personnage qui parle a sa fiche, avec un profil voix dans la langue de ses répliques, et sa voix part avec le plan.', 'ok': None, 'pourquoi': 'Pas de réplique dans ce plan.'}, {'n': 5, 'regle': \"Rien n'est créé deux fois : ce qui est déjà à l'image au début du plan (posé au début, ou sur la dernière image du plan d'avant pour une suite) n'y entre pas, n'y apparaît pas et repart de là où il était.\", 'ok': True, 'pourquoi': ''}, {'n': 6, 'regle': \"Chaque personnage et chaque objet présent au début apparaît une fois, et une seule, sur l'image de départ.\", 'ok': False, 'pourquoi': 'Compté : a lantern ×0.'}, {'n': 7, 'regle': \"Sur l'image de départ, le visage de chaque personnage ressemble à sa fiche.\", 'ok': True, 'pourquoi': ''}, {'n': 8, 'regle': \"Ni texte, ni bulle, ni légende ajoutés sur l'image de départ.\", 'ok': True, 'pourquoi': ''}, {'n': 13, '"
+   },
+   {
+    "le": 1791485435,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "a114114145de4c1bac6f4aea20f46f8d",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791485594,
+    "etape": "deplier",
+    "clips": [
+     "ce6ee02e6061463aa58fa81a832b89d5",
+     "2836050bb7604382aff427731fcc8eaa"
+    ],
+    "cles": [
+     [
+      0,
+      61
+     ],
+     [
+      63,
+      123
+     ]
+    ],
+    "retouches": {
+     "1": "aucun personnage nommé : image du maître",
+     "2": "aucun personnage nommé : image du maître"
+    },
+    "departs": {
+     "1": "8c3b6da8f35c623a5b3e0519",
+     "2": "a050a9f4f8c346b1175887f3"
+    },
+    "continus": null
+   },
+   {
+    "le": 1791485811,
+    "etape": "clip",
+    "plan": 1,
+    "job": "ce6ee02e6061463aa58fa81a832b89d5",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791485986,
+    "etape": "clip",
+    "plan": 2,
+    "job": "2836050bb7604382aff427731fcc8eaa",
+    "verdict": "defaut",
+    "defauts": [
+     "La lanterne est allumée au lieu d'être éteinte comme demandé."
+    ]
+   },
+   {
+    "le": 1791486245,
+    "etape": "clip_rejoue",
+    "plan": 2,
+    "job": "e78c9ad1a2d3464391c49bfdeadd12fa",
+    "verdict": "defaut",
+    "defauts": [
+     "La lanterne est allumée alors que la consigne stipule qu'elle doit être éteinte.",
+     "Changement brusque de plan et saut de position du personnage et de l'escalier."
+    ],
+    "causes": [
+     "video"
+    ]
+   },
+   {
+    "le": 1791486252,
+    "etape": "montage",
+    "job": "3e677b9b61004a2cab0a7c8139d22868",
+    "muets": [],
+    "lieux": [
+     "sea",
+     "staircase"
+    ],
+    "fond": {
+     "lieux": [
+      {
+       "lieu": "sea",
+       "clips": [
+        1
+       ],
+       "fond": [
+        0.0,
+        5.15
+       ],
+       "fond_db": -41.1,
+       "porte_db": [
+        -35.1
+       ]
+      },
+      {
+       "lieu": "staircase",
+       "clips": [
+        2
+       ],
+       "fond": [
+        5.17,
+        10.32
+       ],
+       "fond_db": -44.6,
+       "porte_db": [
+        -38.6
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "le": 1791486252,
+    "etape": "fini"
+   },
+   {
+    "le": 1791486766,
+    "etape": "repris",
+    "film": "d1511960317e4c97aba1d2d5dd4c25d7",
+    "depuis": "deplier",
+    "message": "repris de d1511960317e4c97aba1d2d5dd4c25d7 à deplier"
+   },
+   {
+    "le": 1791487087,
+    "etape": "deplier",
+    "clips": [
+     "a807afe4272047c59c5d58a9bd1d8838",
+     "725e66c3334644fdbff66da1dc30210a"
+    ],
+    "cles": [
+     [
+      0,
+      61
+     ],
+     [
+      63,
+      123
+     ]
+    ],
+    "retouches": {
+     "1": "retouchée par l'image du Studio (1 fiches), contrôle ok au dessin 1",
+     "2": "retouchée par l'image du Studio (1 fiches), contrôle ok au dessin 3"
+    },
+    "departs": {
+     "1": "b6b668b7a20693a58125c673",
+     "2": "2f7d4acace8b03e916a6e3a5"
+    },
+    "continus": null
+   },
+   {
+    "le": 1791487483,
+    "etape": "clip",
+    "plan": 1,
+    "job": "a807afe4272047c59c5d58a9bd1d8838",
+    "verdict": "defaut",
+    "defauts": [
+     "Une lanterne allumée entre par la droite du cadre, suspendue dans le vide à une tige noire anonyme, au lieu d'être tenue éteinte par la main gauche du gardien.",
+     "Un bras ou support mécanique inconnu entre par la droite pour apporter une lanterne allumée au personnage au lieu qu'il la tienne dès le départ éteinte.",
+     "La lanterne disparaît totalement de la scène après avoir été prise en main."
+    ]
+   },
+   {
+    "le": 1791487871,
+    "etape": "clip_rejoue",
+    "plan": 1,
+    "job": "beb3205dedd34e05a9e8e942624a768e",
+    "verdict": "defaut",
+    "defauts": [
+     "L'escalier en colimaçon et sa structure en arrière-plan disparaissent soudainement du décor.",
+     "La lanterne est allumée alors qu'elle devait être éteinte."
+    ],
+    "causes": [
+     "video"
+    ]
+   },
+   {
+    "le": 1791487923,
+    "etape": "clip",
+    "plan": 2,
+    "job": "725e66c3334644fdbff66da1dc30210a",
+    "verdict": "defaut",
+    "defauts": [
+     "Personnage : le vieux gardien de phare est présent en double simultanément dans le plan, à gauche et au centre droit sur l'escalier."
+    ]
+   },
+   {
+    "le": 1791488210,
+    "etape": "clip_rejoue",
+    "plan": 2,
+    "job": "da8e5eae58814bbdb31600ce6dcd9de5",
+    "verdict": "ok",
+    "defauts": [],
+    "causes": []
+   },
+   {
+    "le": 1791488216,
+    "etape": "montage",
+    "job": "e4266fad6a9c4794918d39e2a6ff5c7f",
+    "muets": [],
+    "lieux": [
+     "sea",
+     "staircase"
+    ],
+    "fond": {
+     "lieux": [
+      {
+       "lieu": "sea",
+       "clips": [
+        1
+       ],
+       "fond": null,
+       "raison": "aucun passage sans voix de 2 s"
+      },
+      {
+       "lieu": "staircase",
+       "clips": [
+        2
+       ],
+       "fond": [
+        7.92,
+        10.32
+       ],
+       "fond_db": -45.8,
+       "porte_db": [
+        -39.8
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "le": 1791488216,
+    "etape": "fini"
+   },
+   {
+    "le": 1791489689,
+    "etape": "repris",
+    "film": "5ee36e625a20482baf2e37927a62f284",
+    "depuis": "maitre",
+    "message": "repris de 5ee36e625a20482baf2e37927a62f284 à maitre"
+   },
+   {
+    "le": 1791490077,
+    "etape": "maitre_regles",
+    "refus": "{'message': \"Règles non suivies : plan 1, règle 5 : le vieux gardien de phare est déjà à l'image au début, et le plan le fait entrer. ; plan 2, règle 2 : Le gardien commence au premier plan gauche et monte l'escalier à l'arrière-plan droit sans marcher vers lui.\", 'regles': [{'plan': 1, 'regles': [{'n': 0, 'regle': \"Tout le travail part de l'histoire traduite en anglais ; seules les répliques gardent leur langue.\", 'ok': True, 'pourquoi': ''}, {'n': 1, 'regle': 'Chaque personnage ou objet présent au début du plan est nommé dans le texte du plan.', 'ok': True, 'pourquoi': ''}, {'n': 2, 'regle': 'Aucune remarque bloquante du relecteur ne reste sur le plan.', 'ok': True, 'pourquoi': ''}, {'n': 3, 'regle': 'Deux personnages ne partent pas du même endroit du cadre.', 'ok': True, 'pourquoi': ''}, {'n': 4, 'regle': 'Chaque personnage qui parle a sa fiche, avec un profil voix dans la langue de ses répliques, et sa voix part avec le plan.', 'ok': None, 'pourquoi': 'Pas de réplique dans ce plan.'}, {'n': 5, 'regle': \"Rien n'est créé deux fois : ce qui est déjà à l'image au début du plan (posé au début, ou sur la dernière image du plan d'avant pour une suite) n'y entre pas, n'y apparaît pas et repart de là où il était.\", 'ok': False, 'pourquoi': \"le vieux gardien de phare est déjà à l'image au début, et le plan le fait entrer.\"}, {'n': 6, 'regle': \"Chaque personnage et chaque objet présent au début apparaît une fois, et une seule, sur l'image de départ.\", 'ok': True, 'pourquoi': ''}, {'"
+   },
+   {
+    "le": 1791490275,
+    "etape": "maitre",
+    "essai": 1,
+    "job": "21cd6fe43e1c46dbbdfdf6ac2bcda8dc",
+    "verdict": "ok",
+    "defauts": []
+   },
+   {
+    "le": 1791490532,
+    "etape": "deplier",
+    "clips": [
+     "034a01efa46a4030bd44db92571ea74b",
+     "9f38021c2c004c78a9be6f66e190b813"
+    ],
+    "cles": [
+     [
+      0,
+      61
+     ],
+     [
+      63,
+      123
+     ]
+    ],
+    "retouches": {
+     "1": "retouchée par Qwen (1 fiches), contrôle ok au dessin 2",
+     "2": "retouchée par l'image du Studio (1 fiches), contrôle ok au dessin 1"
+    },
+    "departs": {
+     "1": "094c533bd35e5394dfded2ec",
+     "2": "a5d326220e48c822438f1954"
+    },
+    "continus": null
+   }
+  ],
+  "erreur": "",
+  "essai": true,
+  "reglages": {
+   "plans_max": 2,
+   "longueur_maitre": 124,
+   "definition": "480p",
+   "definition_maitre": "480p",
+   "essais_maitre": 1,
+   "routage": true
+  },
+  "fiches": [
+   {
+    "id": "7b3cf6310b37",
+    "nom": "le vieux gardien de phare",
+    "description": "Un homme âgé au visage ridé et buriné par le vent, aux cheveux blancs clairsemés, de constitution robuste, vêtu d'un épais pull marin en laine et d'une veste de ciré."
+   }
+  ],
+  "repris_de": {
+   "film": "5ee36e625a20482baf2e37927a62f284",
+   "etape": "maitre"
+  },
+  "plans": [
+   {
+    "image_paroles": "Wide shot in the late afternoon sun over the sea: le vieux gardien de phare stands in the foreground on the left, facing right, holding a lantern in his left hand, upright by its handle, switched off; the spiral staircase stands in the background on the right, facing the camera.",
+    "ambiance": "Wind blowing, heavy footsteps on stone stairs.",
+    "enchainement": "coupe",
+    "elements": [
+     {
+      "nom": "le vieux gardien de phare",
+      "debut": "in the foreground on the left, facing right, standing",
+      "mouvement": "walks in and stops, facing right, standing",
+      "fin": "in the foreground on the left, facing right, standing"
+     },
+     {
+      "nom": "a lantern",
+      "debut": "off-frame",
+      "mouvement": "is handed over",
+      "fin": "in his left hand, held upright by its handle, switched off"
+     },
+     {
+      "nom": "the spiral staircase",
+      "debut": "in the background on the right, facing the camera",
+      "mouvement": "none",
+      "fin": "in the background on the right, facing the camera"
+     }
+    ],
+    "camera": {
+     "mouvement": "monte",
+     "amplitude": "",
+     "vitesse": "lente"
+    }
+   },
+   {
+    "image_paroles": "Medium shot at night under a starry sky: le vieux gardien de phare stands in the foreground on the left, facing right, holding a lantern in his left hand, upright by its handle, switched off; the spiral staircase stands in the background on the right, facing the camera. Le vieux gardien de phare climbs the spiral staircase.",
+    "ambiance": "Echoing footsteps on metal stairs, distant waves.",
+    "enchainement": "suite",
+    "elements": [
+     {
+      "nom": "le vieux gardien de phare",
+      "debut": "in the foreground on the left, facing right, standing",
+      "mouvement": "steps forward, climbs three steps of the spiral staircase, and stops",
+      "fin": "in the middle ground in the center, facing right, standing"
+     },
+     {
+      "nom": "a lantern",
+      "debut": "in his left hand, held upright by its handle, switched off",
+      "mouvement": "moves up with his hand",
+      "fin": "in his left hand, held upright by its handle, switched off"
+     },
+     {
+      "nom": "the spiral staircase",
+      "debut": "in the background on the right, facing the camera",
+      "mouvement": "none",
+      "fin": "in the background on the right, facing the camera"
+     }
+    ],
+    "camera": {
+     "mouvement": "suit",
+     "amplitude": "petite",
+     "vitesse": ""
+    }
+   }
+  ],
+  "maitres": [
+   {
+    "job": "21cd6fe43e1c46dbbdfdf6ac2bcda8dc",
+    "verdict": "ok",
+    "defauts": []
+   }
+  ],
+  "maitre": {
+   "job": "21cd6fe43e1c46dbbdfdf6ac2bcda8dc",
+   "verdict": "ok",
+   "defauts": []
+  },
+  "clips": [
+   {
+    "job": "034a01efa46a4030bd44db92571ea74b"
+   },
+   {
+    "job": "9f38021c2c004c78a9be6f66e190b813"
+   }
+  ]
+ }
+}

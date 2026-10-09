@@ -4618,12 +4618,33 @@ def video_h3_depart_voir(did: str, authorization: Optional[str] = Header(default
     return {"image": "data:image/%s;base64," % genre + base64.b64encode(octets).decode()}
 
 
+# Où dessine Qwen : « maison » (la carte d'ici) pour le maître et le dépliage d'un film tourné ici, posé par leurs
+# routes d'après `ou` ; « modal » partout ailleurs. Nuit du 08/10 (dsh3-14) : le film d151, tourné ici, louait
+# une A100-80GB chez Modal pour chaque image de départ.
+from contextvars import ContextVar   # ici et non en tête : PLAN.md renvoie à des numéros de ligne de ce fichier
+
+_QWEN_OU: ContextVar = ContextVar("qwen_ou", default="modal")
+
+
+async def _qwen_ici(code: str, quoi: str) -> bytes:
+    """Un dessin Qwen-Image 2.1 (script de retouche_qwen, `maison=True`) sur la carte d'ici, à son tour dans la
+    file de la carte, comme le personnage peint d'un tour : rien de loué. HTTPException s'il ne rend rien."""
+    try:
+        sortie = await asyncio.to_thread(_tour360_ici, "qwen-ici-" + uuid.uuid4().hex[:12], code, quoi, quoi)
+    except tour360.Arret as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if "retouche.png" not in sortie:
+        raise HTTPException(502, "%s n'a rien rendu." % quoi)
+    return sortie["retouche.png"]
+
+
 async def _image_de_depart(demande: dict) -> tuple:
     """(data-URI, moteur) de l'image de départ d'un plan : Qwen-Image 2.1 sur Modal d'abord
     (propriétaire, 05/10 : « qwen est meilleur pour le job » ; jalon 0 bis, clip 6 : ArcFace 0,562
-    contre 0,408), l'image du routeur (Gemini, gratuite) si Modal manque, refuse ou n'a plus de budget.
-    H3_DEPART_QWEN=false garde le routeur seul."""
-    if modal_configured() and os.getenv("H3_DEPART_QWEN", "true").strip().lower() != "false":
+    contre 0,408), sur la carte d'ici pour un film tourné ici (_QWEN_OU) ; l'image du routeur (Gemini,
+    gratuite) si Qwen manque, refuse ou n'a plus de budget. H3_DEPART_QWEN=false garde le routeur seul."""
+    ici = _QWEN_OU.get() == "maison"
+    if (ici or modal_configured()) and os.getenv("H3_DEPART_QWEN", "true").strip().lower() != "false":
         try:
             base, refs, texte = retouche_qwen.depuis_demande_image(demande, demande.get("lieu_jointe"))
             png = await _qwen_image(base, refs, texte)
@@ -4635,7 +4656,11 @@ async def _image_de_depart(demande: dict) -> tuple:
 
 
 async def _qwen_image(base: bytes, refs: list, texte: str) -> bytes:
-    """Un dessin Qwen-Image 2.1 sur une carte Modal (le script de retouche_qwen), compté sur « video »."""
+    """Un dessin Qwen-Image 2.1 sur une carte Modal (le script de retouche_qwen), compté sur « video » ; sur la
+    carte d'ici pour un film tourné ici (_QWEN_OU)."""
+    if _QWEN_OU.get() == "maison":
+        return await _qwen_ici(retouche_qwen.construire_script(base, refs, texte, int.from_bytes(os.urandom(4), "big"),
+                                                               maison=True), "L'image de départ Qwen")
     jid = "depart-" + uuid.uuid4().hex[:12]
     code = retouche_qwen.construire_script(base, refs, texte, int.from_bytes(os.urandom(4), "big"))
     try:
@@ -6246,11 +6271,34 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     scenario = await _histoire_en_anglais(scenario)
-    reponse = await _chat_du_studio(video_h3.consigne_decoupage(scenario, fiches), "le découpage en plans")
+    consigne = video_h3.consigne_decoupage(scenario, fiches)
+    reponse = await _chat_du_studio(consigne, "le découpage en plans")
     try:
         plans = video_h3.exiger_cadrages(video_h3.lire_decoupage(reponse, scenario))
     except ValueError as exc:
         raise HTTPException(502, str(exc)) from exc
+    # 08/10, film eb1712 : « A character » au lieu de la fiche ; le maître a peint quelqu'un d'autre. Redemandé une
+    # fois avec la raison (en essai aussi : le film automatique n'y redemande pas), puis refusé en le disant.
+    # 08/10, films d151 et b2faa : la lanterne hors champ au début, « is handed over » sans personne pour la tendre.
+    # Même redemande, une seule pour les deux fautes.
+    sans_nom = video_h3.personnes_sans_nom(plans, fiches)
+    sans_depart = video_h3.objets_sans_depart(plans, fiches)
+    if sans_nom or sans_depart:
+        raisons = " ".join(([video_h3.raison_sans_nom(sans_nom, fiches, anglais=True)] if sans_nom else [])
+                           + ([video_h3.raison_objets_sans_depart(sans_depart, anglais=True)] if sans_depart else []))
+        reponse = await _chat_du_studio(consigne + "\n\nYour previous answer could not be used: " + raisons
+                                        + " Try again.", "le découpage en plans")
+        try:
+            plans = video_h3.exiger_cadrages(video_h3.lire_decoupage(reponse, scenario))
+        except ValueError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        sans_nom = video_h3.personnes_sans_nom(plans, fiches)
+        if sans_nom:
+            raise HTTPException(502, video_h3.raison_sans_nom(sans_nom, fiches))
+        sans_depart = video_h3.objets_sans_depart(plans, fiches)
+        if sans_depart:
+            raise HTTPException(502, video_h3.raison_objets_sans_depart(sans_depart))
+    nommes = json.loads(json.dumps(plans))
     continuite = await _continuite(plans, scenario)
     plans, continuite, relecture = await _relire_et_corriger(plans, continuite, scenario)
     # Second tour (29/09, gare : la seconde relecture a demandé le geste qui ouvre le
@@ -6260,12 +6308,26 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     if relecture.get("corrige") and continuite.get("ok") is False:
         plans, continuite, second = await _relire_et_corriger(plans, continuite, scenario)
         relecture["second_tour"] = second
+    # Une correction du relecteur qui a retiré un nom : le plan d'avant la relecture revient (un 502 ici
+    # arrêterait tout le film automatique, dsh3-14, 08/10).
+    retablis = [k for k, _ in video_h3.personnes_sans_nom(plans, fiches)]
+    if retablis:
+        plans = ([nommes[k - 1] if k in retablis else p for k, p in enumerate(plans, 1)]
+                 if len(plans) == len(nommes) else nommes)
+    # Même chose pour un objet que la relecture a remis hors champ (spec C, dsh3-14, 08/10) ; les plans d'avant la
+    # relecture ont passé objets_sans_depart plus haut.
+    objets_retablis = sorted({k for k, _, _ in video_h3.objets_sans_depart(plans, fiches)})
+    if objets_retablis:
+        plans = ([nommes[k - 1] if k in objets_retablis else p for k, p in enumerate(plans, 1)]
+                 if len(plans) == len(nommes) else nommes)
     plans, marques = await _marquer_repliques(plans)
     plans, scissions = await _scinder_repliques(plans)
     # 03/10, propriétaire : « les attributs sont toujours avec des images, jamais en texte ».
     plans, tenues = video_h3.sans_tenue_du_texte(plans, scenario)
     return dict({"plans": plans, "continuite": continuite, "relecture": relecture, "histoire_anglais": scenario,
-                 "marques": marques, "scissions": scissions}, **({"tenue_retiree": tenues} if tenues else {}))
+                 "marques": marques, "scissions": scissions}, **({"tenue_retiree": tenues} if tenues else {}),
+                **({"nom_retabli": retablis} if retablis else {}),
+                **({"objet_retabli": objets_retablis} if objets_retablis else {}))
 
 
 async def _scinder_repliques(plans: list) -> tuple:
@@ -6965,7 +7027,7 @@ async def _depart_controle(plan: dict, corps: dict) -> dict:
             return d
         if meilleur is None or len(fautes) < len(meilleur[0]):
             meilleur = (fautes, d)
-        corps["a_eviter"] = fautes[:video_h3.A_EVITER_MAX]
+        corps["a_eviter"] = (list(plan.get("a_eviter_depart") or []) + fautes)[:video_h3.A_EVITER_MAX]
     return meilleur[1]
 
 
@@ -6990,7 +7052,8 @@ async def _departs_des_coupes(plans: list, commun: dict) -> bool:
             d = await _depart_controle(p, {"texte": video_h3.texte_depart(p), "fiches": ids,
                                            "decor": None if lieu else decor, "meubles": decor if lieu else None,
                                            "lieu": lieu, "coupe": bool(lieu and k),
-                                           "elements": p.get("elements") or [], "plans": textes, "plan": k + 1})
+                                           "elements": p.get("elements") or [], "plans": textes, "plan": k + 1,
+                                           "a_eviter": p.get("a_eviter_depart") or []})
             p.update(image_depart=d["id"], description_depart=d["texte"])
             pose = True
         decor = p["image_depart"]
@@ -7505,6 +7568,7 @@ async def video_h3_maitre(request: Request, authorization: Optional[str] = Heade
         raise HTTPException(400, str(exc)) from exc
     ou = _ou_h3(corps)
     _h3_peut(ou)
+    _QWEN_OU.set(ou)
     # Le maître part de l'image du plan 1 ; les autres plans n'en ont pas besoin (leurs images
     # sont celles du maître).
     if await _departs_des_coupes(plans[:1], commun):
@@ -7524,7 +7588,12 @@ async def video_h3_maitre(request: Request, authorization: Optional[str] = Heade
                 commun, musique, a_tourner = _scenario_prepare(corps, plans)
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
-    regles = await _garde_des_regles(plans, commun, forcer, rapport=rapport)
+    # Les images de départ déjà faites, jointes au refus : la redemande « tourner quand même » les reprend au lieu
+    # d'en redessiner (film d151, 08/10 : 3 départs de plus chez Modal, jetés par le 409).
+    departs = {str(k): {c: p.get(c) or "" for c in ("image_depart", "description_depart")}
+               for k, p in enumerate(plans, 1) if p.get("image_depart")}
+    regles = await _garde_des_regles(plans, commun, forcer, rapport=rapport,
+                                     refus={"departs": departs} if departs else None)
     await _scenario_traduire(a_tourner, musique)
     anglais = video_h3.suites_du_maitre(
         [dict(p, image_paroles=t["payload"]["image_paroles"], ambiance=t["payload"].get("ambiance", ""))
@@ -7570,6 +7639,7 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
     if definition not in video_h3.DEFINITIONS:
         raise HTTPException(400, "Définition non proposée.")
     ou = _ou_h3(corps)
+    _QWEN_OU.set(ou)
     film = chemin.read_bytes()
     plans = maitre["plans"]
     # `plans` : les numéros à (re)tourner seulement (un plan que le juge a refusé) ; tous sinon.
@@ -7647,12 +7717,12 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
             # déplié n'a pas de coupe. Une fin imposée (suite après) garde « premiere_derniere ».
             # Seulement les fiches que le plan nomme (comme la retouche) : un plan sans personne n'en reçoit
             # aucune (« Le jardin de verre », 03/10 : une photo envoyée a fait traverser le champ à Mila).
-            texte_plan = str(plans[k].get("image_paroles") or "").casefold()
+            # Nommées dans le texte ou les éléments : le texte du maître est traduit (d151, video_h3.nomme_la_fiche).
             # Ni celles d'un personnage resté faux dans l'image de départ (absent, doublé, autre dessin) :
             # essais A, C, D, E du plan 6, 04/10, ses photos face à un autre dessin ont fait des doubles à
             # chaque fois. Le clip le suit alors tel que l'image le montre.
             mal = {n.casefold() for n in faux}
-            nommees = [f for f in fiches_film if video_h3.fiche_lire(f)["nom"].casefold() in texte_plan
+            nommees = [f for f in fiches_film if video_h3.nomme_la_fiche(plans[k], video_h3.fiche_lire(f)["nom"])
                        and video_h3.fiche_lire(f)["nom"].casefold() not in mal]
             if not suite_apres and nommees:
                 nb_photos, visages_seuls = video_h3.photos_avec_depart(nommees)
@@ -7752,8 +7822,10 @@ RETOUCHE_MOTEURS = ("google", "qwen", "google")
 
 async def _retouche_qwen(jid: str, image: bytes, nommes: list, a_eviter: list, etats: str = "") -> bytes:
     """L'image redessinée par Qwen-Image 2.1 sur une carte Modal (retouche_qwen), d'après la première
-    photo et la planche de chaque fiche. HTTPException si Modal manque, refuse ou ne rend rien."""
-    if not jid or not modal_configured():
+    photo et la planche de chaque fiche ; sur la carte d'ici pour un film tourné ici (_QWEN_OU).
+    HTTPException si Modal manque, refuse ou ne rend rien."""
+    ici = _QWEN_OU.get() == "maison"
+    if not jid or not (ici or modal_configured()):
         raise HTTPException(503, "Modal n'est pas branché : pas de retouche Qwen.")
     personnages, refs = [], []
     for fid in nommes:
@@ -7764,7 +7836,11 @@ async def _retouche_qwen(jid: str, image: bytes, nommes: list, a_eviter: list, e
         if urls:
             personnages.append((f["nom"], len(urls)))
             refs += [base64.b64decode(u.split(",", 1)[1]) for u in urls]
-    code = retouche_qwen.construire_script(image, refs, retouche_qwen.consigne(personnages, a_eviter, etats))
+    code = retouche_qwen.construire_script(image, refs, retouche_qwen.consigne(personnages, a_eviter, etats),
+                                           maison=ici)
+    if ici:
+        # un travail à lui (`jid` est celui du dépliage, dont la fiche ne doit pas être réécrite)
+        return await _qwen_ici(code, "La retouche Qwen")
     try:
         budget_modal.verifier("video", retouche_qwen.GPU, retouche_qwen.DUREE_MAX_S, retouche_qwen.MEMOIRE_MB,
                               quoi="La retouche Qwen", coeurs=retouche_qwen.COEURS)
@@ -7813,8 +7889,8 @@ async def _retoucher_depart(image: bytes, commun: dict, plan: dict, definition: 
     plus redemandé, le dessin aux moins de personnages faux, puis aux moins de fautes, est gardé ; `faux`
     reçoit les noms des personnages restés faux dans ce dessin. Tout refusé : l'image du maître, et le dit."""
     ids = [f for f in (commun.get("fiches") or [commun.get("fiche")]) if f]
-    texte = str(plan.get("image_paroles") or "")
-    nommes = [f for f in ids if video_h3.fiche_lire(f)["nom"].casefold() in texte.casefold()]
+    # Le texte ou les éléments (le maître garde ses plans traduits, film d151 : video_h3.nomme_la_fiche).
+    nommes = [f for f in ids if video_h3.nomme_la_fiche(plan, video_h3.fiche_lire(f)["nom"])]
     if not nommes:
         return image, "aucun personnage nommé : image du maître"
     a_eviter = [str(r) for r in remarques if r][:video_h3.A_EVITER_MAX]
@@ -7903,6 +7979,7 @@ _FILMS_AUTO_FILS: dict = {}
 
 
 def _film_auto_lancer(etat: dict) -> dict:
+    film_auto.drapeau_arret(DOSSIER_FILMS_AUTO, etat["id"]).unlink(missing_ok=True)  # une reprise repart
     film = film_auto.Film(etat, DOSSIER_FILMS_AUTO, _film_auto_appel, _film_auto_chat)
     film.ecrire()
     fil = threading.Thread(target=film.derouler, daemon=True)
@@ -7937,9 +8014,11 @@ async def video_h3_film_auto(request: Request, authorization: Optional[str] = He
 
 @app.get("/video-h3/film/auto/{fid}")
 def video_h3_film_auto_etat(fid: str, authorization: Optional[str] = Header(default=None)):
+    """L'état du film, et `journal_replie` : le journal à lire, les lignes copiées du film source pliées en une."""
     _h3_ou_404()
     auth(authorization)
-    return _film_auto_lire(fid)
+    etat = _film_auto_lire(fid)
+    return dict(etat, journal_replie=film_auto.journal_replie(etat.get("journal")))
 
 
 @app.post("/video-h3/film/auto/{fid}/reprendre")
@@ -8012,6 +8091,21 @@ async def video_h3_film_auto_maitre(fid: str, request: Request, authorization: O
     etat["maitre_choisi"] = job
     film_auto.Film(etat, DOSSIER_FILMS_AUTO, _film_auto_appel, _film_auto_chat).ecrire()
     return etat
+
+
+@app.post("/video-h3/film/auto/{fid}/arreter")
+def video_h3_film_auto_arreter(fid: str, authorization: Optional[str] = Header(default=None)):
+    """Arrête un film en cours avant son prochain travail ou sa prochaine étape (statut « arrete », erreur
+    film_auto.ARRET_DEMANDE) ; le travail en cours finit seul. Le film se reprend ensuite par /reprendre.
+    dsh3-14, 08/10 : d151 tournait Qwen chez Modal sans moyen de l'arrêter proprement."""
+    _h3_ou_404()
+    auth(authorization)
+    etat = _film_auto_lire(fid)
+    fil = _FILMS_AUTO_FILS.get(fid)
+    if etat.get("statut") != "en cours" or fil is None or not fil.is_alive():
+        raise HTTPException(409, "Ce film n'est pas en cours.")
+    film_auto.drapeau_arret(DOSSIER_FILMS_AUTO, fid).touch()
+    return {"id": fid, "arret_demande": True}
 
 
 # --- Le tour 360° d'un décor (06/10) : photo -> panorama -> cartes -> tronçons H3 -> montage (tour360.py) ---------
@@ -8177,7 +8271,7 @@ def _tour360_peindre(ou: str):
         return sortie["pano.png"], dict(json.loads(sortie["ajout.json"]), avant=vue, apres=peinte)
 
     def gros_plan(pano: bytes, cap: float, fx: float, boite, texte: str, images: list, graine: int,
-                  mode: str = "retouche") -> bytes:
+                  mode: str = "retouche"):
         """Le gros plan d'une coupe (tour360.Tour._gros_plan) : la vue de ce cap recadrée sur le haut du corps de la
         personne (boîte `boite`), la pièce floutée, puis la personne repeinte de près par Qwen avec ses photos sous
         un masque à sa largeur, à la taille des vues du tour. Sans masque, Qwen ajoutait la personne des photos à
@@ -8206,10 +8300,26 @@ def _tour360_peindre(ou: str):
             raise ValueError(str(exc)) from exc
         if "retouche.png" not in sortie:
             raise ValueError("Qwen n'a rendu aucun gros plan.")
-        tampon = io.BytesIO()
+        net = io.BytesIO()
         Image.open(io.BytesIO(sortie["retouche.png"])).convert("RGB").resize(
-            (tour360.VUE_L, tour360.VUE_H), Image.LANCZOS).save(tampon, "PNG")
-        return tampon.getvalue()
+            (tour360.VUE_L, tour360.VUE_H), Image.LANCZOS).save(net, "PNG")
+        if mode != "references":
+            return net.getvalue()
+        # sans masque, Qwen redessine toute la pièce : la personne et ce qu'elle tient sur la pièce floue, avant le
+        # juge (tour360_composite.recollage, torch : un travail, comme le décor exact) ; (png, rapport) au journal
+        jid = "tour360-gros-plan-recolle-" + uuid.uuid4().hex[:12]
+        code = tour360.construire_recollage(net.getvalue(), tampon.getvalue(), maison=ou == "maison")
+        try:
+            if ou == "maison":
+                sortie = _tour360_ici(jid, code, "Le recollage du gros plan", "Tour 360° : gros plan (recollage)")
+            else:
+                sortie = _tour360_modal(jid, code, "Le recollage du gros plan", tour360.GPU_COMPOSITE,
+                                        tour360.DUREE_MESURE_S, tour360.MEMOIRE_COMPOSITE_MB, tour360.COEURS_COMPOSITE)
+        except tour360.Arret as exc:
+            raise ValueError(str(exc)) from exc
+        if "recolle.json" not in sortie:
+            raise ValueError("Le recollage du gros plan n'a rendu aucun rapport.")
+        return sortie.get("recolle.png") or net.getvalue(), json.loads(sortie["recolle.json"])
     peindre.gros_plan = gros_plan
     return peindre
 

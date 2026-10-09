@@ -644,16 +644,18 @@ RACCORDS_MESURES = {("05169655", "cf58ee8a"): 1.73, ("9c1d99ed", "cf58ee8a"): 1.
 FILMS_JUGES = json.loads((Path(__file__).parent / "fixtures" / "films_auto_juges.json").read_text(encoding="utf-8"))
 
 
-def rejouer_routage(fa, tmp_path, fid, film=None):
+def rejouer_routage(fa, tmp_path, fid, film=None, plans_du_film=None, jugements=None, deplies=None):
     """Film._deplies_par_cause sur un film enregistré : chaque jugement est celui du travail réel ; un rejeu que le
-    film n'a pas fait reçoit le dernier jugement réel de son plan (H3 refait la même chose)."""
+    film n'a pas fait reçoit le dernier jugement réel de son plan (H3 refait la même chose). `plans_du_film` :
+    {"plans", "fiches"} mis dans l'état ; `jugements` remplace ceux de la fixture ; `deplies` reçoit le corps de
+    chaque demande de rejeu."""
     f = FILMS_JUGES[fid]
     j = {e["etape"]: e for e in f["journal"] if e["etape"] in ("maitre", "deplier")}
     plans = {}
     for e in f["journal"]:
         if e["etape"] in ("clip", "clip_rejoue"):
             plans.setdefault(e["plan"], []).append(e["job"])
-    jugements, faits, n = dict(f["jugements"]), {k: 0 for k in plans}, [0]
+    jugements, faits, n = dict(jugements or f["jugements"]), {k: 0 for k in plans}, [0]
 
     def studio(methode, chemin, corps=None):
         if methode == "GET":
@@ -664,6 +666,8 @@ def rejouer_routage(fa, tmp_path, fid, film=None):
         if chemin.endswith("/juger"):
             return 200, jugements[chemin.split("/")[-2]]
         if chemin.endswith("/deplier"):
+            if deplies is not None:
+                deplies.append(corps)
             k = corps["plans"][0]
             faits[k] += 1
             reels = plans[k]
@@ -675,6 +679,7 @@ def rejouer_routage(fa, tmp_path, fid, film=None):
             return 200, {"clips": [jid]}
         return 404, {"detail": chemin}
     etat = fa.nouvel_etat("Rejeu du film %s." % fid, essai=True, routage=True)
+    etat.update(plans_du_film or {})
     etat["clips"] = [{"job": plans[k][0]} for k in sorted(plans)]
     cles = j["deplier"].get("cles") or []
     for k, c in enumerate(etat["clips"]):
@@ -718,6 +723,92 @@ def test_le_raccord_casse_du_robot_perdu_est_dit_avant_le_montage(fa, tmp_path):
     casses = [e for e in etat["journal"] if e["etape"] == "raccord_casse"]
     assert [(e["plan"], e["ecart"]) for e in casses] == [(8, RACCORDS_MESURES[(etat["clips"][6]["job"][:8], "68635c34")])]
     assert "raccord_origine" not in [e["etape"] for e in etat["journal"]]
+
+
+# Les fiches et les plans des 16 films de FILMS_JUGES, lus au Studio le 08/10 (5 films arrêtés avant le découpage).
+FILMS_PLANS = json.loads((Path(__file__).parent / "fixtures" / "films_auto_plans.json").read_text(encoding="utf-8"))["films"]
+
+
+def test_sur_les_16_films_juges_aucune_faute_de_personnage_n_etait_dite_texte(fa, tmp_path):
+    """Spec D1 (dsh3-14, 08/10), mesurée sur les jugements réels : 35 fautes de personnage, toutes « video » (32 dans
+    un plan qui nomme une fiche) ; la règle ne change aucun verdict enregistré."""
+    nomme_la_fiche = importlib.import_module("video_h3").nomme_la_fiche
+    vues, changees = {}, []
+    for fid, f in FILMS_JUGES.items():
+        etat = fa.nouvel_etat("Rejeu du film %s." % fid, essai=True)
+        etat.update(FILMS_PLANS[fid] or {})
+        film = fa.Film(etat, tmp_path, None, chat, dormir=lambda s: None)
+        n_clip = 0
+        for e in f["journal"]:
+            n_clip += e["etape"] == "clip"
+            if e["etape"] not in ("clip", "clip_rejoue") or e["job"] not in f["jugements"]:
+                continue
+            k = e.get("plan") or n_clip   # avant le 08/10, les clips dans l'ordre des plans
+            details = [dict(x) for x in f["jugements"][e["job"]]["defauts"] if isinstance(x, dict)]
+            avant = [x.get("cause") for x in details]
+            film._identite_vers_image(k - 1, details)
+            changees += [(fid, k, x["quoi"]) for x, c in zip(details, avant) if x.get("cause") != c]
+            plans = etat.get("plans") or []
+            plan = plans[k - 1] if k <= len(plans) else None
+            for x in details:
+                if fa._personnage_faux(x.get("quoi")):
+                    cle = (x.get("cause"), plan is not None and any(nomme_la_fiche(plan, g["nom"])
+                                                                    for g in etat.get("fiches") or []))
+                    vues[cle] = vues.get(cle, 0) + 1
+    assert changees == []
+    assert vues == {("video", True): 32, ("video", False): 3}
+
+
+# Le seul cas réel vu (dsh3-14) : film 5167994355d0, repris d'eb1712, rejeu du plan 1 (73868265), la jeune femme au
+# lieu du gardien dite « texte » ; le texte disait « A character », la fiche n'y était pas nommée.
+JUGE_5167 = json.loads((Path(__file__).parent / "fixtures" / "juge_personnage_texte_5167.json").read_text(encoding="utf-8"))
+
+
+def test_le_cas_reel_de_5167_reste_texte_et_passe_image_une_fois_la_fiche_nommee(fa, tmp_path):
+    def causes(plans):
+        etat = dict(fa.nouvel_etat("Rejeu du film 5167.", essai=True), plans=plans, fiches=JUGE_5167["fiches"])
+        details = [dict(x) for x in JUGE_5167["jugement"]["defauts"]]
+        fa.Film(etat, tmp_path, None, chat, dormir=lambda s: None)._identite_vers_image(JUGE_5167["plan"] - 1, details)
+        return [x["cause"] for x in details], [e["etape"] for e in etat["journal"]]
+    assert causes(JUGE_5167["plans"]) == (["texte", "video", "video"], [])   # « A character » : le texte en cause
+    nomme = json.loads(json.dumps(JUGE_5167["plans"]).replace("A character", "Le vieux gardien de phare"))
+    assert causes(nomme) == (["image", "video", "video"], ["cause_identite"])
+
+
+def _eb1712_personnage_texte():
+    """Les jugements réels d'eb1712, la jeune femme au lieu du gardien du plan 1 dite « texte » (le cas de la spec)."""
+    jugements = json.loads(json.dumps(FILMS_JUGES["eb1712859bf84052914f5f6d9fe0cc67"]["jugements"]))
+    for jid in ("05169655", "9c1d99ed"):
+        for x in next(v for k, v in jugements.items() if k.startswith(jid))["defauts"]:
+            if "au lieu du vieux gardien" in x["quoi"]:
+                x["cause"] = "texte"
+    return jugements
+
+
+def test_une_faute_de_personnage_dite_texte_va_a_la_retouche_quand_le_plan_nomme_la_fiche(fa, tmp_path):
+    fid = "eb1712859bf84052914f5f6d9fe0cc67"
+    nomme = json.loads(json.dumps(FILMS_PLANS[fid], ensure_ascii=False).replace(
+        "A character", "Le vieux gardien de phare").replace("a character", "le vieux gardien de phare"))
+    deplies = []
+    etat = rejouer_routage(fa, tmp_path, fid, plans_du_film=nomme, jugements=_eb1712_personnage_texte(),
+                           deplies=deplies)
+    identite = [e for e in etat["journal"] if e["etape"] == "cause_identite"]
+    assert [(e["plan"], e["cause"]) for e in identite] == [(1, "image")] * 2   # le premier jugement, puis le rejeu
+    femme = identite[0]["quoi"]
+    assert femme in deplies[0]["remarques"]["1"] and femme not in str(deplies[0].get("corrections"))
+    # le maître l'avait déjà : la cause amont reste dite, et le plan 2 n'est pas rejoué pour elle seule
+    assert [(e["plan"], e["cause_amont"]) for e in etat["journal"] if e["etape"] == "cause_amont"] == \
+        [(1, "maitre"), (2, "maitre")]
+
+
+def test_sans_la_fiche_nommee_la_faute_de_personnage_reste_texte(fa, tmp_path):
+    """eb1712 tel qu'il était (« A character » dans le texte) : le texte est bien en cause, il est réécrit."""
+    fid = "eb1712859bf84052914f5f6d9fe0cc67"
+    deplies = []
+    etat = rejouer_routage(fa, tmp_path, fid, plans_du_film=FILMS_PLANS[fid], jugements=_eb1712_personnage_texte(),
+                           deplies=deplies)
+    assert "cause_identite" not in [e["etape"] for e in etat["journal"]]
+    assert any("au lieu du vieux gardien" in q for q in deplies[0]["corrections"]["1"])
 
 
 def test_aucun_film_enregistre_n_est_coupe_sans_la_fin_de_ses_fautes(fa, tmp_path):
@@ -813,6 +904,34 @@ def test_un_film_repris_d_une_etape_ne_refait_pas_l_avant(fa, tmp_path):
         fa.reprendre_de(dict(source, faites=["personnages"]), "deplier")
 
 
+# L'état réel du film b2faa (08/10, pendant son dépliage) : 40 lignes, dont trois « repris » d'anciens films.
+B2FAA = json.loads((Path(__file__).parent / "fixtures" / "film_b2faa.json").read_text(encoding="utf-8"))["film"]
+
+
+def test_un_film_repris_de_b2faa_plie_le_journal_copie_en_une_ligne(fa):
+    """Spec D2 (dsh3-14, 08/10) : chaque ligne copiée porte `herite`, rien n'est retiré du JSON, et le journal à lire
+    commence par « journal de b2faa… (40 étapes) », puis la ligne « repris » du nouveau film."""
+    source = json.loads(json.dumps(B2FAA))
+    etat = fa.reprendre_de(source, "decoupage")
+    assert source == B2FAA   # la source est intacte
+    copie, neuf = etat["journal"][:-1], etat["journal"][-1]
+    assert len(copie) == len(B2FAA["journal"]) == 40
+    assert all(e["herite"] == B2FAA["id"] for e in copie)
+    assert [{k: v for k, v in e.items() if k != "herite"} for e in copie] == B2FAA["journal"]
+    assert neuf["etape"] == "repris" and "herite" not in neuf
+    lu = fa.journal_replie(etat["journal"])
+    assert lu[0] == {"replie": True, "herite": B2FAA["id"], "etapes": 40,
+                     "texte": "journal de %s (40 étapes)" % B2FAA["id"]}
+    assert lu[1:] == [neuf]
+    # Repris une seconde fois : le journal copié vient tout entier du film d'avant, une seule ligne encore.
+    encore = fa.reprendre_de(dict(etat, faites=["personnages"]), "decoupage")
+    lu = fa.journal_replie(encore["journal"])
+    assert [x.get("texte") or x["etape"] for x in lu] == ["journal de %s (41 étapes)" % etat["id"], "repris"]
+    # Un journal sans copie se lit tel quel ; un film d'avant le 08/10 aussi (b2faa n'a aucun `herite`).
+    assert fa.journal_replie(B2FAA["journal"]) == B2FAA["journal"]
+    assert fa.journal_replie([]) == []
+
+
 def test_une_suite_n_est_jamais_coupee(fa):
     """Film eb1712, « glitch vers 5 s » : la coupe du début d'une suite retire le mouvement qui raccorde."""
     v = _verdict((0.0, 0.125, "Un éclair blanc.", "video"))
@@ -848,3 +967,145 @@ def test_une_jonction_cassee_reprend_le_premier_essai_qui_raccorde(fa, tmp_path)
     # sous le seuil : vérifié, rien ne change
     etat = _film_raccords(fa, tmp_path, {("a2", "b1"): 1.6})
     assert [(e["etape"], e["ecart"]) for e in etat["journal"] if e["etape"].startswith("raccord")] == [("raccord", 1.6)]
+
+
+def test_les_fiches_d_une_sequence_se_trouvent_sans_la_casse(fa):
+    """08/10, eb1712 : le découpage nomme désormais la fiche ; le maître ne reçoit que les fiches nommées."""
+    gardien, autre = {"id": "a", "nom": "le vieux gardien de phare"}, {"id": "b", "nom": "Mila"}
+    film = type("F", (), {"etat": {"fiches": [gardien, autre]}})()
+    assert fa.Film._fiches_de(film, "Medium shot. Le vieux gardien de phare climbs the steps.") == [gardien]
+    # aucune nommée (« A character ») : toutes, comme avant
+    assert fa.Film._fiches_de(film, "Medium shot. A character climbs the steps.") == [gardien, autre]
+
+
+def test_le_film_auto_decoupe_par_la_route_qui_exige_le_nom_des_fiches(fa, tmp_path):
+    """08/10, eb1712 : le contrôle du nom vit dans /video-h3/scenario/decouper ; le film y passe, fiches comprises,
+    et son refus (« ne nomme pas les personnages de leurs fiches ») arrête un essai en le disant."""
+    refus = ("Le découpage ne nomme pas les personnages de leurs fiches (plan 1 : « A character » au lieu de "
+             "« le vieux gardien de phare ») : réessayez.")
+
+    class Anonyme(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/scenario/decouper":
+                self.appels.append((methode, chemin, corps))
+                return 502, {"detail": refus}
+            return super().__call__(methode, chemin, corps)
+    studio = Anonyme()
+    etat = fa.nouvel_etat("Leila trouve un robot.", essai=True, duree_s=30)
+    fa.Film(etat, tmp_path, studio, chat_sf, dormir=lambda s: None).derouler()
+    decoupes = [x for m, c, x in studio.appels if c == "/video-h3/scenario/decouper"]
+    # chaque séquence reçoit les fiches qu'elle nomme
+    assert len(decoupes) == 1 and decoupes[0]["fiches"] and set(decoupes[0]["fiches"]) <= {f["id"] for f in etat["fiches"]}
+    assert etat["statut"] == "arrete" and "ne nomme pas les personnages" in etat["erreur"]
+    # Hors essai : deux demandes de plus, chacune notée avec la raison.
+    etat = fa.nouvel_etat("Leila trouve un robot.", duree_s=30)
+    fa.Film(etat, tmp_path, Anonyme(), chat_sf, dormir=lambda s: None).derouler()
+    assert [j.get("erreur", "")[:40] for j in etat["journal"] if j["etape"] == "decoupage_reessaye"] == [refus[:40]] * 2
+
+
+def test_tourner_quand_meme_reprend_les_images_de_depart_du_refus(fa, tmp_path):
+    """Film d151, 08/10 : le 409 des règles jetait les images de départ ; le POST forcé en redessinait 3 chez
+    Modal. Il reprend celles que le refus joint ; l'essai suivant redessine la sienne (il repart sans forcer)."""
+    depart = {"image_depart": "a" * 24, "description_depart": "un escalier de phare"}
+
+    class Refus(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/maitre" and not corps.get("forcer"):
+                self.appels.append((methode, chemin, json.loads(json.dumps(corps))))
+                return 409, {"detail": {"message": "Règles non suivies : plan 1, règle 6 : Compté : a lantern ×0.",
+                                        "regles": [], "passe_droit": True, "departs": {"1": depart}}}
+            return super().__call__(methode, chemin, corps)
+    studio = Refus(verdicts_maitre=("defaut", "ok"))
+    etat = fa.nouvel_etat("Oscar allume le phare.")
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    maitres = [x for m, c, x in studio.appels if c == "/video-h3/maitre"]
+    # hors essai : le départ refusé est d'abord redemandé (DEPART_REDEMANDES), puis forcé avec le dernier départ
+    forces = [x for x in maitres if x["forcer"]]
+    assert len(forces) == 2 and all(x["plans"][0]["image_depart"] == "a" * 24 for x in forces)
+    assert all("image_depart" not in p for x in maitres if not x["forcer"] for p in x["plans"])
+    assert fa.avec_departs([{"image_paroles": "x"}], {"detail": "texte"}) == [{"image_paroles": "x"}]
+
+
+def test_un_film_arrete_a_la_demande_finit_son_travail_puis_se_reprend(fa, tmp_path):
+    """dsh3-14, 08/10 : d151 tournait Qwen chez Modal sans moyen de l'arrêter. Le drapeau posé par /arreter
+    est lu avant chaque nouveau travail : le maître lancé finit seul, rien d'autre ne part."""
+    etat = fa.nouvel_etat("Oscar allume le phare.")
+
+    class Arrete(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            rendu = super().__call__(methode, chemin, corps)
+            if chemin == "/video-h3/maitre":
+                fa.drapeau_arret(tmp_path, etat["id"]).touch()   # demandé pendant que le maître tourne
+            return rendu
+    studio = Arrete()
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "arrete" and etat["erreur"] == fa.ARRET_DEMANDE
+    assert "maitre" not in etat["faites"] and "decoupage" in etat["faites"]
+    apres = [(m, c) for m, c, _x in studio.appels[[c for _m, c, _x in studio.appels].index("/video-h3/maitre") + 1:]]
+    assert all(m == "GET" for m, _c in apres), apres   # ni juge ni dépliage après la demande
+    # Reprise (la route efface le drapeau) : le film repart de « maitre » et finit.
+    fa.drapeau_arret(tmp_path, etat["id"]).unlink()
+    etat.update(statut="en cours", erreur="")
+    fa.Film(etat, tmp_path, FauxStudio(), chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+
+
+def test_le_drapeau_d_arret_se_lit_aussi_entre_deux_etapes(fa, tmp_path):
+    etat = fa.nouvel_etat("Oscar allume le phare.")
+    fa.drapeau_arret(tmp_path, etat["id"]).touch()
+    studio = FauxStudio()
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "arrete" and etat["erreur"] == fa.ARRET_DEMANDE
+    assert etat["faites"] == [] and not studio.appels
+
+
+REGLE6_D151 = json.loads((Path(__file__).parent / "fixtures" / "regle6_d151.json").read_text(encoding="utf-8"))
+
+
+def test_un_objet_compte_absent_du_depart_se_redessine_avec_sa_raison(fa):
+    """d151 (08/10) : « plan 1, règle 6 : Compté : a lantern ×0 » ignoré en essai ; la lanterne absente du départ,
+    le gardien l'a prise hors champ dans le clip. Le refus réel, le plan 1 réel."""
+    absents = fa.objets_absents_du_depart(REGLE6_D151["detail"], REGLE6_D151["plan"], REGLE6_D151["fiches"])
+    assert [o for o, _r in absents] == ["a lantern"]
+    assert "holding a lantern in his left hand" in absents[0][1] and absents[0][1].startswith("a lantern is missing")
+    # Le même texte vu par str() (le film lit le détail tel que le Studio le rend) ; une personne de fiche, un
+    # compte ×2, un nom hors du tableau et « personne(s) que le texte ne nomme pas » n'en sont pas.
+    detail = {"message": "Règles non suivies : plan 1, règle 6 : Compté : le vieux gardien de phare ×0, a lantern ×2, "
+                         "a boat ×0, 1 personne(s) que le texte ne nomme pas. ; plan 2, règle 6 : Compté : a lantern ×0."}
+    assert fa.objets_absents_du_depart(detail, REGLE6_D151["plan"], REGLE6_D151["fiches"]) == []
+    assert fa.objets_absents_du_depart({"message": "plan 1, règle 7 : faible."}, REGLE6_D151["plan"], []) == []
+
+
+def test_en_essai_le_depart_sans_l_objet_est_redessine_une_fois_puis_tourne(fa, tmp_path):
+    """dsh3-14, 08/10 : en essai, les règles restent indicatives, sauf un objet nommé ×0 sur le départ : UN dessin
+    de plus avec la raison, puis « tourner quand même » s'il manque encore."""
+    plan = dict(REGLE6_D151["plan"], enchainement="coupe")
+
+    class Lanterne(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/scenario/decouper":
+                self.appels.append((methode, chemin, corps))
+                return 200, {"plans": [plan, dict(plan, enchainement="suite")]}
+            if chemin == "/video-h3/maitre" and not corps.get("forcer"):
+                self.appels.append((methode, chemin, json.loads(json.dumps(corps))))
+                return 409, {"detail": REGLE6_D151["detail"]}
+            return super().__call__(methode, chemin, corps)
+    studio = Lanterne()
+    studio.fiches = [dict(REGLE6_D151["fiches"][0], angles=["face"], cree_le="2026-10-08 18:00:00")]
+    etat = fa.nouvel_etat("Le vieux gardien de phare monte l'escalier avec une lanterne.", essai=True)
+
+    def chat_gardien(consigne):
+        if "characters" in consigne:
+            return ('{"personnages": [{"nom": "le vieux gardien de phare", "description": "un vieil homme",'
+                    ' "genre": "personne"}]}')
+        return chat(consigne)
+    fa.Film(etat, tmp_path, studio, chat_gardien, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    maitres = [x for m, c, x in studio.appels if c == "/video-h3/maitre"]
+    assert [x["forcer"] for x in maitres] == [False, False, True]
+    assert "a_eviter_depart" not in maitres[0]["plans"][0]
+    assert maitres[1]["plans"][0]["a_eviter_depart"][0].startswith("a lantern is missing")
+    etapes = [j["etape"] for j in etat["journal"]]
+    assert etapes.count("maitre_depart_redessine") == 1
+    assert next(j for j in etat["journal"] if j["etape"] == "maitre_depart_redessine")["objets"] == ["a lantern"]

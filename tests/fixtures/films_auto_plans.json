@@ -1,0 +1,846 @@
+{
+ "source": "Les fiches et les plans (texte, noms des elements) des 16 films de films_auto_juges.json, lus le 08/10 dans /config/h3-films-auto du Studio (lecture seule).",
+ "films": {
+  "065bc96d509344099c351f110635681c": {
+   "fiches": [
+    {
+     "nom": "Oscar"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "At twilight, inside the lighthouse interior seen in a medium shot, Oscar, standing in the foreground at the center, facing left, holding nothing, walks to the spiral staircase on the right, stops, stands facing right. The spiral staircase stands in the background at the right. The large lantern is in the background at the center, unlit.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the spiral staircase"
+      },
+      {
+       "nom": "the large lantern"
+      },
+      {
+       "nom": "the small red fishing boat"
+      }
+     ]
+    },
+    {
+     "image_paroles": "At twilight, inside the lighthouse interior seen in a medium shot, Oscar, standing in the foreground at the right, facing right, holding nothing, his right hand turns the switch on the large lantern. The spiral staircase is in the background at the left. The large lantern lights up, shining brightly.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the spiral staircase"
+      },
+      {
+       "nom": "the large lantern"
+      },
+      {
+       "nom": "the small red fishing boat"
+      }
+     ]
+    },
+    {
+     "image_paroles": "At night under a starry sky, on the balcony of the lighthouse seen in a wide shot, Oscar stands in the foreground at the left, facing right, holding nothing, looks out to sea, smiling calmly. The small red fishing boat is in the background at the right, facing left, riding a rough sea, steers towards the port on the left, bouncing on the waves, then rides in the middle ground at the center, facing left, riding a rough sea.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the spiral staircase"
+      },
+      {
+       "nom": "the large lantern"
+      },
+      {
+       "nom": "the small red fishing boat"
+      }
+     ]
+    },
+    {
+     "image_paroles": "In the morning sun, on the balcony of the lighthouse seen in a medium shot, Oscar stands in the foreground at the left, facing right, holding a coffee cup in his right hand, his right hand lifts the coffee cup to his mouth, he drinks, then lowers the cup. The small red fishing boat is at the dock in the background at the right, facing left, moored securely.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the spiral staircase"
+      },
+      {
+       "nom": "the large lantern"
+      },
+      {
+       "nom": "the small red fishing boat"
+      }
+     ]
+    }
+   ]
+  },
+  "07de220b828f418490d01fbf2ae912bb": {
+   "fiches": [
+    {
+     "nom": "Leila"
+    },
+    {
+     "nom": "Pixel"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "Wide shot, night, starry garden: Leila left, stands facing right, looking up. A silver capsule falls from off-frame, hits the right grass, and lies still. Leila turns her head down, looking at the grass.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "the only small silver capsule"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot. Starry night garden. Leila left, faces capsule right. Capsule closed. Leila walks to capsule, stops. Medium shot. Leila crouches, grips closed capsule lid, lifts, swings open.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "the capsule"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot, night, starry garden. Leila stands foreground left, facing right, watching. Pixel lies middle ground right inside an open capsule, facing left, sleeping.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      },
+      {
+       "nom": "the open capsule"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide night: Leila center bench faces right. Pixel left on grass, rises, floats. Leila turns to Pixel. Med: Pixel floats, Leila faces Pixel. Pixel beams wall. Leila looks up. Wide: Pixel floats, beams wall. Leila smiles at star map.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot. At hill top, night, starry sky. Leila and Pixel stand in middle ground, facing forward, heads turned toward each other. Leila turns her head to Pixel.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Medium shot, hill top, night, moonlight, starry sky. Leila stands foreground right, holding a flashlight down. Pixel floats midground right, facing left. Leila points the flashlight up; Pixel floats left, then bobs while Leila tilts the flashlight up and down signaling.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      },
+      {
+       "nom": "the only flashlight"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot, hill top, night, starry sky. Foreground: Leila stands center, facing background. Background: spaceship hovers above clouds, casting a light beam. Middle ground: Pixel stands center, faces background, lifts off, and flies up the light beam into the spaceship.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      },
+      {
+       "nom": "huge spaceship"
+      },
+      {
+       "nom": "light beam"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot, night. Leila stands left, faces right, smiling at the starry sky. Medium shot: Leila stands left, faces right, watching a shooting star cross left to right.",
+     "elements": [
+      {
+       "nom": "Leila"
+      }
+     ]
+    }
+   ]
+  },
+  "11dc48511b1f4a749f97e9a312bcc34a": {
+   "fiches": [
+    {
+     "nom": "Oscar"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "Wide shot in the lighthouse, at twilight under a dark sky with fading light: Oscar, in the lighthouse, at the bottom of the spiral staircase, standing in the foreground, facing right, walks up the spiral staircase and stops, standing on the upper landing, facing left. The large lantern stands in the lighthouse, on the upper landing, standing in the background at the left, unlit.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the large lantern"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Medium shot in the lighthouse, at twilight under a dark sky with fading light: Oscar, in the lighthouse, on the upper landing, standing, facing left, takes a match from his pocket with his right hand, strikes the match against the wall, touches the wick of the large lantern, then stands still, facing left. The large lantern stands in the lighthouse, on the upper landing, standing in the background at the left, unlit, is touched by the match, ignites, and shines brightly, illuminating the room.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the large lantern"
+      }
+     ]
+    }
+   ]
+  },
+  "14a0994b494640f5b49c36b19745a56a": {
+   "fiches": [
+    {
+     "nom": "Oscar"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "Medium shot on the top landing of the lighthouse at dusk with dim lighting: Oscar stands at the left, facing right toward the large lantern, which stands unlit on the right. Oscar turns the switch on the lantern with his right hand, lighting it up to shine a bright beam of light.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the large lantern"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot on a choppy sea at dusk under a starry sky. The beam of light shines in across the choppy sea. The small red fishing boat sails in, spots the beam of light, turns its bow toward the port, and drives forward across the waves toward the port.",
+     "elements": [
+      {
+       "nom": "the beam of light"
+      },
+      {
+       "nom": "a small red fishing boat"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Medium shot on the gallery of the lighthouse in the morning sun: Oscar stands at the left, facing right, holding a ceramic mug filled with coffee in his right hand, while a small red fishing boat is moored at the dock at the right. Oscar raises the ceramic mug to his lips, takes a sip of coffee, lowers the mug, and looks ahead.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the ceramic mug"
+      },
+      {
+       "nom": "a small red fishing boat"
+      }
+     ]
+    }
+   ]
+  },
+  "2f0f6242e49e4a72bbe4e1689547d267": {
+   "fiches": [
+    {
+     "nom": "Oscar"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "At twilight under a dark blue sky, in a medium shot, Oscar stands in the foreground on the left of the spiral staircase in profile facing right, and the large lantern stands in the background on the right on the upper landing unlit. Oscar walks up the spiral staircase and stops standing on the upper landing of the spiral staircase facing right. Oscar's right hand turns the switch on the large lantern, which lights up, casting a bright beam across the room.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the large lantern"
+      }
+     ]
+    },
+    {
+     "image_paroles": "At twilight under a starry sky, in a wide shot, the small red fishing boat is in the background on the left on a rough sea with tall dark waves moving forward, and the beam of light is off-frame. The beam of light sweeps across the dark sea from the left and hits the small red fishing boat. The small red fishing boat rides a wave, turns its bow towards the right, and steers straight towards the right.",
+     "elements": [
+      {
+       "nom": "the small red fishing boat"
+      },
+      {
+       "nom": "the beam of light"
+      }
+     ]
+    },
+    {
+     "image_paroles": "At dawn in the morning sun, in a medium shot, Oscar stands in the foreground on the left on the gallery of the lighthouse in profile facing right holding a ceramic mug in his right hand upright and full, and the small red fishing boat is in the background on the right moored securely at the wooden dock on a calm sea resting still. Oscar raises the ceramic mug to his lips, drinks, and lowers the ceramic mug.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the ceramic mug"
+      },
+      {
+       "nom": "the small red fishing boat"
+      }
+     ]
+    }
+   ]
+  },
+  "4075e1b30f0e4c7da3ed8702d961145b": {
+   "fiches": [
+    {
+     "nom": "Leila"
+    },
+    {
+     "nom": "Pixel"
+    }
+   ],
+   "plans": []
+  },
+  "4c343455f7b9470888caea79758ecc45": {
+   "fiches": [
+    {
+     "nom": "Leila"
+    },
+    {
+     "nom": "Pixel"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "Wide shot. In a garden at night, under a starry sky in the moonlight, Leila stands in the centre foreground, facing the camera. She turns her head up towards the dark sky. Slowed by retro-thrusters, the only small silver capsule descends slowly through the air, then lands softly on the grassy ground in the centre background, and lies still there.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "the only small silver capsule"
+      }
+     ]
+    },
+    {
+     "image_paroles": "In the morning sun, medium shot. Leila is in the foreground on the left, kneeling, facing right, looking at the open capsule. Pixel is in the foreground on the right, sleeping inside the open capsule, facing up. The open capsule is in the foreground on the right, resting on the ground, open. Leila tilts her head slightly.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      },
+      {
+       "nom": "the open capsule"
+      }
+     ]
+    },
+    {
+     "image_paroles": "In the evening sun, a wide shot shows Pixel in the foreground on the left, facing right, floating in the air above the ground, and the wall of the house in the background on the right, facing left. Pixel floats in the air above the ground, projecting a twinkling star map onto the wall of the house.",
+     "elements": [
+      {
+       "nom": "Pixel"
+      },
+      {
+       "nom": "the wall of the house"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot at night under a starry sky, on the dark grass at the top of the hill. Leila stands in the foreground on the left, facing right. Pixel stands in the foreground on the right, facing left. Leila walks uphill and stops, standing, facing right in the middle ground on the left. Pixel walks uphill and stops, standing, facing left in the middle ground on the right.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Medium shot. At night under a starry sky, Leila stands in the foreground at the center, facing the camera, holding the only flashlight in her right hand, pointing vertically upwards, switched off. Her right thumb slides the switch of the flashlight, a bright light beam shines upwards into the dark sky, and she looks up smiling.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "the only flashlight"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot in the afternoon sun, the hill is in the foreground, stretching across the lower frame. The immense spaceship with soft lights appears off-frame, descends through the clouds above the hill until it stops and hovers in the upper background, centered.",
+     "elements": [
+      {
+       "nom": "the immense spaceship with soft lights"
+      },
+      {
+       "nom": "the hill"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Medium shot, in the morning sun: Pixel, on the left in the foreground, facing right, runs in a circle around Leila, standing upright facing the camera in the center of the frame, and stops on the left in the foreground, facing right, while the descending beam of light shines steadily down in the background. Medium shot, in the morning sun: Pixel, on the left in the foreground, facing right, jumps up into the descending beam of light in the background and rises upward, coming to rest at the top of the frame, while Leila, standing upright in the center of the frame facing the camera, turns her head to look up.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      },
+      {
+       "nom": "the descending beam of light"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot in the evening under a starry sky: Leila stands in the foreground on the left on the grass, facing right, looking up at the dark sky in the background. The shooting star flashes across the dark sky from top left to bottom right, then vanishes.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "the dark sky"
+      },
+      {
+       "nom": "the grass"
+      },
+      {
+       "nom": "the shooting star"
+      }
+     ]
+    }
+   ]
+  },
+  "4cf19f25d3bb4f7caeae099935621abd": {
+   "fiches": [
+    {
+     "nom": "Oscar"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "At dusk, in the lighthouse interior, wide shot, Oscar stands in the foreground on the left, facing right, holding nothing in his hands. The spiral staircase stands in the background on the right. The large lantern is in the background above the staircase, unlit. Oscar walks to the spiral staircase in the background, stops, stands facing right.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the spiral staircase"
+      },
+      {
+       "nom": "the large lantern"
+      }
+     ]
+    },
+    {
+     "image_paroles": "At dusk, in the lighthouse interior, medium shot, Oscar stands in the background on the right, facing right, holding nothing in his hands. The spiral staircase stands in the background on the right. The large lantern is in the background above the staircase, unlit. Oscar climbs the spiral staircase, reaches the top, stands facing right, raises his right hand, presses the switch of the large lantern downward with his right index finger, lowers his right arm to his side, and the large lantern turns on and shines bright light.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the spiral staircase"
+      },
+      {
+       "nom": "the large lantern"
+      }
+     ]
+    },
+    {
+     "image_paroles": "At night under a starry sky, wide shot, out at sea, the only small red fishing boat is on the left, floating on a rough sea, facing right. The lighthouse stands in the background on the right, shining its beam of light across the sea. The only small red fishing boat pitches on the rough sea, spots the beam of light from the lighthouse in the background on the right, and steers right towards the port.",
+     "elements": [
+      {
+       "nom": "the only small red fishing boat"
+      },
+      {
+       "nom": "the lighthouse"
+      }
+     ]
+    },
+    {
+     "image_paroles": "In the morning sun, wide shot, on the gallery of the lighthouse, Oscar stands in the foreground on the left, facing right, holding a cup of coffee in his right hand. The cup of coffee is held by Oscar in his right hand in the foreground on the left. The only small red fishing boat is moored at the dock in the background on the right, facing left. Oscar raises the cup of coffee to his mouth with his right hand, takes a sip, lowers the cup, stands facing right looking towards the dock.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the cup of coffee"
+      },
+      {
+       "nom": "the only small red fishing boat"
+      }
+     ]
+    }
+   ]
+  },
+  "51dc4f2017d2473f83ecc26c230fa2a8": {
+   "fiches": [
+    {
+     "nom": "Oscar"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "Wide shot. At dusk in the evening chill under a dark sky, Oscar is at the bottom of the spiral staircase of the lighthouse, in the foreground on the left, seen in profile facing right, standing, holding nothing, and the large lantern is at the top of the spiral staircase of the lighthouse, in the background on the right, standing, switched off. Oscar climbs the spiral staircase step by step, stops at the top in front of the large lantern on the right, standing, facing right, and his right index finger flips the toggle switch on the base of the large lantern, while the large lantern turns on and shines bright light.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the large lantern"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot. At dusk under a dark sky, the small red fishing boat is out at sea, in the background on the left, seen in profile facing right, floating on a rough sea with waves. The small red fishing boat intercepts the beam of light from the lighthouse, then steers towards the port on the right, and sails forward.",
+     "elements": [
+      {
+       "nom": "the small red fishing boat"
+      }
+     ]
+    }
+   ]
+  },
+  "594d9946be584441ba28e8cc0ea811cb": {
+   "fiches": [
+    {
+     "nom": "Leila"
+    },
+    {
+     "nom": "Pixel"
+    }
+   ],
+   "plans": []
+  },
+  "661320250521489facaf554a5abe6171": {
+   "fiches": [
+    {
+     "nom": "Leila"
+    },
+    {
+     "nom": "Pixel"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "Wide shot, night. In the garden, Leila stands center foreground, facing camera. A silver capsule falls from sky, hits grass center background, bounces, lies still. Leila looks up.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "the only small silver capsule"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot, night, starry garden. Leila stands centre background facing camera, a closed silver capsule in foreground. She walks forward, stops facing it. Close-up. She grips the lid, opens it, rests her hand by her side.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "the silver capsule"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot of the garden behind the house at night under a starry sky. Leila stands in the foreground on the left, facing right. Pixel lies sleeping in the open capsule in the background on the right, facing left. Leila watches Pixel sleeping.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot, night: Pixel stands left, facing right. House wall stands right. Pixel presses chest button, rises, and a twinkling star map projects onto the wall, staying still.",
+     "elements": [
+      {
+       "nom": "Pixel"
+      },
+      {
+       "nom": "the wall of the house"
+      },
+      {
+       "nom": "a twinkling star map"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot, summer night, starry sky behind house. Leila stands left, facing right. Pixel stands right, facing left. Leila smiles down at Pixel. Pixel wags tail.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot. Summer night. Hilltop behind house. Leila stands center, facing forward, head tilted up, holding switched-off flashlight down. She lifts it. Close-up. Leila presses and releases switch 3 times, flashing light up.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "the only flashlight"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot. Hill, starry night. Leila centre foreground, facing camera. Pixel left, facing right, circles Leila. Spaceship descends. Medium shot. Hovers, shines light. Pixel right flies up.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      },
+      {
+       "nom": "the spaceship"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot of a hill top behind a house on a summer night under a starry sky. Leila stands in the foreground, facing right, smiling. A shooting star crosses the upper sky left to right, then fades out. Leila turns her head up toward the sky.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "the shooting star"
+      }
+     ]
+    }
+   ]
+  },
+  "a8ce953270da4ae3b67dd6afb5894157": {
+   "fiches": [
+    {
+     "nom": "Oscar"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "Medium shot. At twilight under a darkening sky, Oscar stands in the foreground on the left, seen in profile facing right, holding nothing, and climbs the steps to reach the top of the stone spiral staircase in the background on the right, facing the large lantern which stands unlit; Oscar's right hand grips the switch and clicks it, the bulb turns on, casting a beam of light outward, and the large lantern stands lit with a beam of light shining outward.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the large lantern"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot. At twilight under a darkening sky, out at sea on a rough sea, the small red fishing boat is in the background in the centre, seen in three-quarters profile facing left, bobbing on waves, heading left; the beam of light enters from off-frame, sweeps across the sea, strikes the small red fishing boat from the right, and illuminates it as it rides the rough waves, pitches, rolls, and steers towards the left edge to stop in the foreground on the left, seen in three-quarters profile facing left, bobbing on waves, stopped facing left.",
+     "elements": [
+      {
+       "nom": "the small red fishing boat"
+      },
+      {
+       "nom": "the beam of light"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Medium shot. At dawn in the morning sun, on the stone gallery of the lighthouse, Oscar stands in the foreground on the left, seen in profile facing right, holding a ceramic coffee mug in his right hand, upright, filled with dark coffee; the small red fishing boat is at the wooden dock below the lighthouse in the background on the right, seen in profile facing left, moored and floating on calm water; Oscar turns his head slightly to look outward, lifts the ceramic coffee mug to his mouth, sips from it, lowers it, and holds it upright in his right hand.",
+     "elements": [
+      {
+       "nom": "Oscar"
+      },
+      {
+       "nom": "the ceramic coffee mug"
+      },
+      {
+       "nom": "the small red fishing boat"
+      }
+     ]
+    }
+   ]
+  },
+  "ab1c68aaa0ae49458a1be41efdc16701": {
+   "fiches": [
+    {
+     "nom": "Leila"
+    },
+    {
+     "nom": "Pixel"
+    }
+   ],
+   "plans": []
+  },
+  "d3e2bf9a299d464bb02f72a558ff43db": {
+   "fiches": [
+    {
+     "nom": "Leila"
+    },
+    {
+     "nom": "Pixel"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "Wide shot. At night, Leila stands center in a garden behind a house under a starry sky, facing up, tilts down, turns left, smiles.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "the garden behind the house"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot, night, starry sky, garden behind house. Leila stands centre background, facing camera. She walks forward to centre foreground, facing camera. Silver capsule rests on grass, lid closed. Leila's right hand lifts lid open, lets go.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "the small silver capsule"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot, starry night garden: Leila left, facing right, looks at open capsule right. Pixel lies inside right, facing left, blue eyes dim. Leila turns head, smiles.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      },
+      {
+       "nom": "the open capsule"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Medium shot, night, starry garden. Leila stands left, facing right. Pixel stands right, facing left. Pixel rises, stops; Leila turns head. Pixel projects star map.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      },
+      {
+       "nom": "the wall of the house"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot, night. Leila stands left, Pixel right; both face horizon. Leila turns right, Pixel left.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      }
+     ]
+    },
+    {
+     "image_paroles": "WS, night, starry hill. Leila stands left, facing right, holding unlit flashlight. Pixel stands right, facing left. Leila points flashlight up, flashes light. Pixel watches.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      },
+      {
+       "nom": "the only flashlight"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot, night, starry hill behind house: Leila centre, facing camera. Pixel left, facing right, runs around Leila to right, facing left. Leila looks up. Pixel jumps, flies off; Leila stands, looking up.",
+     "elements": [
+      {
+       "nom": "Leila"
+      },
+      {
+       "nom": "Pixel"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Wide shot, night, starry sky, top of hill behind house. Leila centre foreground stands facing camera, smiling looking up.",
+     "elements": [
+      {
+       "nom": "Leila"
+      }
+     ]
+    }
+   ]
+  },
+  "e3e0b6bc23194abaa8f2e0b07469246d": {
+   "fiches": [
+    {
+     "nom": "Leila"
+    },
+    {
+     "nom": "Pixel"
+    }
+   ],
+   "plans": []
+  },
+  "eb1712859bf84052914f5f6d9fe0cc67": {
+   "fiches": [
+    {
+     "nom": "le vieux gardien de phare"
+    }
+   ],
+   "plans": [
+    {
+     "image_paroles": "Medium shot in the spiral staircase of the lighthouse at night. A character stands in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards, and climbs the steps until stopped standing in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards.",
+     "elements": [
+      {
+       "nom": "a character"
+      },
+      {
+       "nom": "the only lantern"
+      }
+     ]
+    },
+    {
+     "image_paroles": "Medium shot in the spiral staircase of the lighthouse at night. A character stands in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards, and climbs the steps until stopped standing in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards.",
+     "elements": [
+      {
+       "nom": "a character"
+      },
+      {
+       "nom": "the only lantern"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

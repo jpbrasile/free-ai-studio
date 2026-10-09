@@ -1,0 +1,476 @@
+{
+ "plan": {
+  "piece": [
+   -4.4,
+   4.6,
+   -9.6,
+   20.8
+  ],
+  "plafond": 11.0,
+  "murs": "Pale grey and cream ashlar limestone walls with tall arched window recesses, a floor of large worn grey flagstones, and a high open timber roof of dark oak arched braces, purlins and rafters resting on carved stone corbels",
+  "elements": [
+   {
+    "nom": "dais",
+    "genre": "escalier",
+    "description": "A wide low stone dais of pale grey limestone reached by three broad shallow steps across the far end of the hall",
+    "emprise": [
+     -3.0,
+     3.0,
+     14.4,
+     20.8
+    ],
+    "hauteur": [
+     0.0,
+     0.6
+    ]
+   },
+   {
+    "nom": "throne",
+    "genre": "objet",
+    "description": "A tall carved dark oak throne with a high straight back and a red and gold upholstered panel, standing alone on the stone dais",
+    "emprise": [
+     -0.5,
+     0.5,
+     19.5,
+     20.3
+    ],
+    "hauteur": [
+     0.6,
+     2.5
+    ]
+   },
+   {
+    "nom": "tapisserie_fond",
+    "genre": "tableau",
+    "description": "A large rectangular medieval tapestry in deep blue, green and red wool showing a heraldic coat of arms with rampant beasts inside a floral border, hung on the far wall behind the throne",
+    "emprise": [
+     -1.85,
+     1.85,
+     20.77,
+     20.8
+    ],
+    "hauteur": [
+     1.1,
+     4.3
+    ]
+   },
+   {
+    "nom": "vitrail",
+    "genre": "fenetre",
+    "description": "A tall pointed-arch stained glass window with three lancets of pale blue, red and gold glass set high in the far stone wall",
+    "emprise": [
+     -0.9,
+     0.9,
+     20.72,
+     20.8
+    ],
+    "hauteur": [
+     4.6,
+     7.4
+    ]
+   },
+   {
+    "nom": "table_banquet",
+    "genre": "table",
+    "description": "A very long narrow dark oak trestle banquet table with heavy square legs, set with brown earthenware jugs, goblets and plates along its whole length",
+    "emprise": [
+     2.1,
+     3.1,
+     5.1,
+     14.1
+    ],
+    "hauteur": [
+     0.0,
+     0.75
+    ]
+   },
+   {
+    "nom": "banc_table_g",
+    "genre": "chaise",
+    "description": "A long plain dark oak plank bench on splayed trestle legs running beside the banquet table",
+    "emprise": [
+     1.675,
+     2.025,
+     5.3,
+     13.9
+    ],
+    "hauteur": [
+     0.0,
+     0.45
+    ]
+   },
+   {
+    "nom": "banc_table_d",
+    "genre": "chaise",
+    "description": "A long plain dark oak plank bench on trestle legs between the banquet table and the fireplace wall",
+    "emprise": [
+     3.125,
+     3.475,
+     5.3,
+     13.9
+    ],
+    "hauteur": [
+     0.0,
+     0.45
+    ]
+   },
+   {
+    "nom": "cheminee",
+    "genre": "cheminee",
+    "description": "A huge stone fireplace with a sloping pale limestone hood blackened by soot, a deep brick-lined hearth with a blazing log fire on iron firedogs",
+    "emprise": [
+     3.6,
+     4.6,
+     6.0,
+     9.0
+    ],
+    "hauteur": [
+     0.0,
+     4.5
+    ]
+   },
+   {
+    "nom": "tapisserie_g1",
+    "genre": "tableau",
+    "description": "A large faded medieval tapestry in dark red, ochre and green showing heraldic shields among foliage, hung on the stone wall",
+    "emprise": [
+     -4.4,
+     -4.37,
+     3.5,
+     6.5
+    ],
+    "hauteur": [
+     1.2,
+     4.0
+    ]
+   },
+   {
+    "nom": "fenetre_g1",
+    "genre": "fenetre",
+    "description": "A tall narrow round-arched window with small leaded panes, set at the back of a deep stone recess with a broad sill",
+    "emprise": [
+     -4.4,
+     -4.32,
+     7.6,
+     8.6
+    ],
+    "hauteur": [
+     0.9,
+     3.9
+    ]
+   },
+   {
+    "nom": "tapisserie_g2",
+    "genre": "tableau",
+    "description": "A tall narrow faded tapestry in muted green, brown and blue showing a hunting scene, hung on the stone wall between the arched windows",
+    "emprise": [
+     -4.4,
+     -4.37,
+     10.2,
+     13.2
+    ],
+    "hauteur": [
+     0.8,
+     4.3
+    ]
+   },
+   {
+    "nom": "fenetre_g2",
+    "genre": "fenetre",
+    "description": "A tall narrow round-arched window glowing with daylight inside a deep stone recess",
+    "emprise": [
+     -4.4,
+     -4.32,
+     14.5,
+     15.5
+    ],
+    "hauteur": [
+     0.9,
+     3.9
+    ]
+   },
+   {
+    "nom": "banc_g",
+    "genre": "chaise",
+    "description": "A dark oak high-backed settle bench with carved panels and arm rests, standing against the stone wall",
+    "emprise": [
+     -4.4,
+     -3.7,
+     9.2,
+     10.8
+    ],
+    "hauteur": [
+     0.0,
+     1.1
+    ]
+   },
+   {
+    "nom": "torche_g",
+    "genre": "lampe",
+    "description": "A tall black wrought-iron standing torch on a tripod foot with an open flame at the top",
+    "emprise": [
+     -3.9,
+     -3.5,
+     6.2,
+     6.6
+    ],
+    "hauteur": [
+     0.0,
+     2.0
+    ]
+   },
+   {
+    "nom": "porte",
+    "genre": "porte",
+    "description": "A large round-arched double door of vertical dark oak planks with heavy black wrought-iron scroll hinges and a central iron lock plate, framed by a pale stone arch",
+    "emprise": [
+     -0.95,
+     0.95,
+     -9.6,
+     -9.56
+    ],
+    "hauteur": [
+     0.0,
+     2.9
+    ]
+   },
+   {
+    "nom": "fenetre_porte_g",
+    "genre": "fenetre",
+    "description": "A narrow round-arched leaded window in a deep stone recess beside the great door",
+    "emprise": [
+     1.7,
+     2.3,
+     -9.6,
+     -9.52
+    ],
+    "hauteur": [
+     0.7,
+     2.4
+    ]
+   },
+   {
+    "nom": "fenetre_porte_d",
+    "genre": "fenetre",
+    "description": "A narrow round-arched leaded window in a deep stone recess beside the great door",
+    "emprise": [
+     -2.1,
+     -1.5,
+     -9.6,
+     -9.52
+    ],
+    "hauteur": [
+     0.7,
+     2.4
+    ]
+   },
+   {
+    "nom": "banc_dos_g",
+    "genre": "chaise",
+    "description": "A dark carved oak settle bench with a panelled back and arm rests against the stone wall under a window",
+    "emprise": [
+     3.7,
+     4.6,
+     -6.1,
+     -4.5
+    ],
+    "hauteur": [
+     0.0,
+     1.0
+    ]
+   },
+   {
+    "nom": "tapisserie_dos_g",
+    "genre": "tableau",
+    "description": "A large faded tapestry in dark red, brown and blue with figures among foliage, hung on the stone wall",
+    "emprise": [
+     4.57,
+     4.6,
+     -5.9,
+     -3.7
+    ],
+    "hauteur": [
+     1.3,
+     4.3
+    ]
+   },
+   {
+    "nom": "cheminee_dos",
+    "genre": "cheminee",
+    "description": "A second large stone fireplace with a tall pointed pale limestone hood stained by soot and a brick-lined hearth holding a small blazing fire on an iron grate",
+    "emprise": [
+     -4.4,
+     -3.4,
+     -8.7,
+     -5.9
+    ],
+    "hauteur": [
+     0.0,
+     4.8
+    ]
+   },
+   {
+    "nom": "banc_dos_d",
+    "genre": "chaise",
+    "description": "A low plain dark oak bench without a back standing against the stone wall",
+    "emprise": [
+     -4.4,
+     -3.8,
+     -5.3,
+     -3.9
+    ],
+    "hauteur": [
+     0.0,
+     0.45
+    ]
+   },
+   {
+    "nom": "coffre",
+    "genre": "meuble",
+    "description": "A heavy dark oak chest bound with black iron straps, standing against the pale stone wall",
+    "emprise": [
+     -4.4,
+     -3.7,
+     -0.15,
+     1.15
+    ],
+    "hauteur": [
+     0.0,
+     0.7
+    ]
+   },
+   {
+    "nom": "tapisserie_cote_d",
+    "genre": "tableau",
+    "description": "A faded medieval tapestry in dark red, ochre and green with a heraldic shield, hung on the pale stone wall",
+    "emprise": [
+     4.57,
+     4.6,
+     -0.75,
+     1.75
+    ],
+    "hauteur": [
+     1.3,
+     4.3
+    ]
+   }
+  ],
+  "personnage": {
+   "x": 2.875,
+   "z": 4.5,
+   "nom": "Leila"
+  }
+ },
+ "plan_valide": true,
+ "mesure": {
+  "lacet": 0.0,
+  "hauteur": 1.6
+ },
+ "reglages_camera": {
+  "camera": "tour_droite",
+  "duree_s": 30,
+  "cap_depart": 0.0,
+  "angle": 90.0
+ },
+ "camera": null,
+ "personnage": {
+  "fiche": "c978c4e9daaa",
+  "pres_de": "cheminee",
+  "action": "slowly turning the pages of a book held in the hands",
+  "tenue": "a deep green wool gown with gold embroidery, a white linen wimple, and dark leather shoes",
+  "marche": true,
+  "coupe": true,
+  "gros_plan": "references"
+ },
+ "faites": [
+  "consigne",
+  "mesure",
+  "plan",
+  "panorama",
+  "cartes"
+ ],
+ "journal_personnage": [
+  {
+   "le": 1791499407,
+   "etape": "personnage_demande"
+  },
+  {
+   "le": 1791499407,
+   "etape": "personnage_au_plan",
+   "x": 4.225,
+   "z": 5.0,
+   "nom": "Leila"
+  },
+  {
+   "le": 1791499541,
+   "etape": "peinture_refusee",
+   "demi": 5.0,
+   "cap": 40.2,
+   "raison": "un meuble se mêle à la personne : torch"
+  },
+  {
+   "le": 1791499541,
+   "etape": "personnage_deplace",
+   "x": 2.1,
+   "z": 4.5
+  },
+  {
+   "le": 1791499655,
+   "etape": "personnage_marche",
+   "x": 0.288,
+   "z": 5.346,
+   "cap_fin": 3.1
+  },
+  {
+   "le": 1791499768,
+   "etape": "peinture_arret_refusee",
+   "cap": 3.1,
+   "raison": "la personne n'est pas entière : the top of the head is cut off"
+  },
+  {
+   "le": 1791499880,
+   "etape": "personnage_arret_peint",
+   "cap": 3.1
+  },
+  {
+   "le": 1791500194,
+   "etape": "arrete"
+  },
+  {
+   "le": 1791500378,
+   "etape": "peinture_refusee",
+   "demi": 6.1,
+   "cap": 25.0,
+   "raison": "un meuble se mêle à la personne : The upper part of the person's head merges into the stone fireplace structure"
+  },
+  {
+   "le": 1791500378,
+   "etape": "personnage_deplace",
+   "x": 4.225,
+   "z": 5.0
+  },
+  {
+   "le": 1791500503,
+   "etape": "peinture_refusee",
+   "demi": 5.0,
+   "cap": 40.2,
+   "raison": "un meuble se mêle à la personne : torch"
+  },
+  {
+   "le": 1791500503,
+   "etape": "personnage_deplace",
+   "x": 2.875,
+   "z": 4.5
+  },
+  {
+   "le": 1791500623,
+   "etape": "arrete"
+  },
+  {
+   "le": 1791500804,
+   "etape": "arrete"
+  }
+ ],
+ "erreur": "Leila ne peut pas marcher depuis sa place : pas de sol libre à côté d'elle, à contre-sens du tour.",
+ "source": "tour 7f01ef57bf074832bfcb4a2f40650552, fiche e6b6390e8305, lu le 09/10 après le 3e arrêt (01:06)"
+}

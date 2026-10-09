@@ -1,0 +1,80 @@
+{
+ "source": "travail maître a114114145de4c1bac6f4aea20f46f8d du film d1511960317e4c97aba1d2d5dd4c25d7 (08/10), video.maitre tel que /deplier le lit",
+ "fiches": [
+  {
+   "id": "7b3cf6310b37",
+   "nom": "le vieux gardien de phare"
+  }
+ ],
+ "commun": {
+  "fiche": "7b3cf6310b37",
+  "fiches": null,
+  "langue": null,
+  "langues": null,
+  "definition": "480p"
+ },
+ "plans": [
+  {
+   "image_paroles": "Wide shot in the late afternoon sun over the sea: the old lighthouse keeper stands in the foreground on the left, facing right, holding a lantern in his left hand, upright by its handle, switched off; the spiral staircase stands in the background on the right, facing the camera.",
+   "ambiance": "Wind blowing, heavy footsteps on stone stairs.",
+   "enchainement": "coupe",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "in the foreground on the left, facing right, standing",
+     "mouvement": "walks in and stops, facing right, standing",
+     "fin": "in the foreground on the left, facing right, standing"
+    },
+    {
+     "nom": "a lantern",
+     "debut": "off-frame",
+     "mouvement": "is handed over",
+     "fin": "in his left hand, held upright by its handle, switched off"
+    },
+    {
+     "nom": "the spiral staircase",
+     "debut": "in the background on the right, facing the camera",
+     "mouvement": "none",
+     "fin": "in the background on the right, facing the camera"
+    }
+   ],
+   "camera": {
+    "mouvement": "monte",
+    "amplitude": "",
+    "vitesse": "lente"
+   },
+   "image_depart": "8ebd4686d9e22934c010a082",
+   "description_depart": "Photo réaliste, cadrage paysage 16:9, image nette, début de la scène : Wide shot in the late afternoon sun over the sea. le vieux gardien de phare : in the foreground on the left, facing right, standing. the spiral staircase : in the background on the right, facing the camera."
+  },
+  {
+   "image_paroles": "Medium shot at night under a starry sky: the old lighthouse keeper stands in the foreground on the left, facing right, holding a lantern in his left hand, upright by its handle, switched off; the spiral staircase stands in the background on the right, facing the camera. The old lighthouse keeper climbs the spiral staircase.",
+   "ambiance": "Echoing footsteps on metal stairs, distant waves.",
+   "enchainement": "coupe",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "in the foreground on the left, facing right, standing",
+     "mouvement": "steps forward, climbs three steps of the spiral staircase, and stops",
+     "fin": "in the middle ground in the center, facing right, standing"
+    },
+    {
+     "nom": "a lantern",
+     "debut": "in his left hand, held upright by its handle, switched off",
+     "mouvement": "moves up with his hand",
+     "fin": "in his left hand, held upright by its handle, switched off"
+    },
+    {
+     "nom": "the spiral staircase",
+     "debut": "in the background on the right, facing the camera",
+     "mouvement": "none",
+     "fin": "in the background on the right, facing the camera"
+    }
+   ],
+   "camera": {
+    "mouvement": "suit",
+    "amplitude": "petite",
+    "vitesse": ""
+   }
+  }
+ ]
+}

@@ -7,6 +7,7 @@ que rien de ComfyUI (GPL-3.0) n'est importé par le code du Studio.
 import ast
 import asyncio
 import base64
+import inspect
 import json
 import re
 import shutil
@@ -684,6 +685,83 @@ def test_l_image_de_depart_passe_par_qwen_et_retombe_sur_le_routeur(h3, monkeypa
     monkeypatch.setenv("H3_DEPART_QWEN", "false")
     monkeypatch.setattr(h3, "_qwen_image", qwen)
     assert client(h3).post("/video-h3/depart", headers=CLE, json={"texte": "x"}).json()["moteur"] == "Gemini (routeur)"
+
+
+def test_un_film_tourne_ici_dessine_qwen_sur_la_carte_d_ici(h3, monkeypatch):
+    """Nuit du 08/10 (dsh3-14) : le film d151, tourné ici, louait une A100-80GB chez Modal pour chaque image de
+    départ (« pas de carte L40S en 240 s »). Le maître et le dépliage d'un film « ici » dessinent ici."""
+    ici, scripts = [], []
+
+    def tour_ici(jid, code, quoi, titre):
+        ici.append((jid, quoi))
+        return {"retouche.png": b"png"}
+    monkeypatch.setattr(h3, "_tour360_ici", tour_ici)
+    monkeypatch.setattr(h3, "modal_configured", lambda: False)
+
+    def modal(*a, **kw):
+        raise AssertionError("rien chez Modal")
+    monkeypatch.setattr(h3, "modal_execute", modal)
+    construire = h3.retouche_qwen.construire_script
+    monkeypatch.setattr(h3.retouche_qwen, "construire_script",
+                        lambda *a, **kw: scripts.append(kw.get("maison")) or construire(*a, **kw))
+    fid = h3.video_h3.fiche_creer("Leila", "x")["id"]
+    h3.video_h3.fiche_poser_image(fid, "face", PNG)
+    image = base64.b64decode(PNG)
+
+    async def dans(ou, appel):
+        h3._QWEN_OU.set(ou)
+        return await appel()
+    assert asyncio.run(dans("maison", lambda: h3._qwen_image(image, [image], "x"))) == b"png"
+    assert asyncio.run(dans("maison", lambda: h3._retouche_qwen("jid-du-depliage", image, [fid], []))) == b"png"
+    # un travail à lui, jamais la fiche du dépliage
+    assert [q for _, q in ici] == ["L'image de départ Qwen", "La retouche Qwen"]
+    assert all(j.startswith("qwen-ici-") for j, _ in ici) and scripts == [True, True]
+    # Hors d'un film tourné ici : Modal, comme avant (ici absent : refusé sans rien lancer).
+    with pytest.raises(h3.HTTPException):
+        asyncio.run(h3._retouche_qwen("j", image, [fid], []))
+    assert len(ici) == 2
+    # Les deux routes du film posent le lieu d'après leur `ou`.
+    for route in (h3.video_h3_maitre_deplier, h3.video_h3_maitre):
+        assert "_QWEN_OU.set(ou)" in inspect.getsource(route)
+
+
+def test_le_refus_des_regles_du_maitre_rend_ses_images_de_depart(h3, monkeypatch):
+    """Film d151, 08/10 : le 409 des règles jetait les 3 images de départ jugées ; « tourner quand même » en
+    redessinait 3 autres, chez Modal. Le refus les joint ; renvoyées, elles ne sont pas redessinées."""
+    monkeypatch.setattr(h3, "_garde_licence_h3", lambda: None)
+    monkeypatch.setattr(h3, "_h3_peut", lambda *a, **k: None)
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+    h3.video_h3.fiche_poser_image(fid, "face", PNG)
+    dessins = []
+
+    async def controle(plan, corps):
+        dessins.append(corps["plan"])
+        import numpy as np
+        vraie = base64.b64encode(_png_essai(np.full((480, 832, 3), 90, dtype=np.uint8))).decode()
+        return {"id": h3.video_h3.depart_poser(vraie), "texte": "un escalier de phare"}
+    monkeypatch.setattr(h3, "_depart_controle", controle)
+    rapport = [{"plan": 1, "regles": [{"n": 6, "ok": False, "pourquoi": "Compté : a lantern ×0."}]}]
+
+    async def verifier(plans, commun, **kw):
+        return rapport
+
+    async def corriger(plans, commun, rapport):
+        return plans, rapport, None
+    monkeypatch.setattr(h3, "_verifier_scenario", verifier)
+    monkeypatch.setattr(h3, "_corriger_avant_tournage", corriger)
+    plan = {"image_paroles": "Medium shot. Le vieux gardien de phare climbs the steps.", "ambiance": "",
+            "enchainement": "coupe"}
+    r = client(h3).post("/video-h3/maitre", headers=CLE, json={"plans": [plan], "fiches": [fid], "ou": "maison"})
+    assert r.status_code == 409, r.text
+    assert "règle 6" in r.json()["detail"]["message"]
+    departs = r.json()["detail"]["departs"]
+    assert list(departs) == ["1"] and departs["1"]["description_depart"] == "un escalier de phare"
+    assert h3.video_h3.depart_lire(departs["1"]["image_depart"])
+    assert dessins == [1]
+    # Renvoyée avec son image de départ : rien n'est redessiné.
+    r = client(h3).post("/video-h3/maitre", headers=CLE,
+                        json={"plans": [dict(plan, **departs["1"])], "fiches": [fid], "ou": "maison"})
+    assert r.status_code == 409 and dessins == [1]
 
 
 def test_le_client_fait_refaire_l_image_en_disant_ce_qui_change(h3, monkeypatch):
@@ -1740,6 +1818,242 @@ def test_une_correction_qui_retire_les_mots_cites_est_gardee_meme_a_compte_egal(
     monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([decoupe, probleme, corrige_mal, reste], []))
     d = client(h3).post("/video-h3/scenario/decouper", headers=CLE, json={"scenario": scenario}).json()
     assert d["relecture"]["corrige"] is False
+
+
+# Le découpage enregistré du film eb1712 (08/10) : la fiche « le vieux gardien de phare » écrite « A character ».
+EB1712 = json.loads((Path(__file__).parent / "fixtures" / "decoupage_eb1712.json").read_text(encoding="utf-8"))
+
+
+def _eb1712_nomme(plans: list, nom: str = "le vieux gardien de phare") -> list:
+    texte = json.dumps(plans, ensure_ascii=False)
+    return json.loads(texte.replace("A character", nom[0].upper() + nom[1:]).replace("a character", nom))
+
+
+def test_le_decoupage_d_eb1712_est_refuse_tel_quel_et_accepte_une_fois_nomme(h3):
+    """08/10, dsh3-14 (accord du propriétaire) : « corrige le personnage non nommé dans les plans »."""
+    v = h3.video_h3
+    fiches, plans = EB1712["fiches"], EB1712["plans"]
+    assert v.personnes_sans_nom(plans, fiches) == [(1, "A character"), (2, "A character")]
+    assert v.personnes_sans_nom(_eb1712_nomme(plans), fiches) == []
+    # Sans fiche, rien n'est exigé ; le nom seulement dans `elements` ne suffit pas.
+    assert v.personnes_sans_nom(plans, []) == []
+    seulement_elements = json.loads(json.dumps(plans))
+    for p in seulement_elements:
+        p["elements"][0]["nom"] = "le vieux gardien de phare"
+    assert [k for k, _ in v.personnes_sans_nom(seulement_elements, fiches)] == [1, 2]
+    assert "plan 1 : « A character »" in v.raison_sans_nom(v.personnes_sans_nom(plans, fiches), fiches)
+    # La consigne dit le nom mot pour mot, même quand il dit un âge.
+    consigne = v.distribution(fiches)
+    assert "le vieux gardien de phare" in consigne and "word for word" in consigne
+    assert '"a character"' in consigne and "says an age or a trade" in consigne
+
+
+@pytest.mark.parametrize("forme", ["the old man", "a lone figure", "an elderly woman", "the keeper",
+                                   "the lighthouse keeper", "a guard", "a young girl", "the boy", "a small child",
+                                   "a stranger", "someone", "A character"])
+def test_une_personne_sans_nom_se_voit_aussi_avec_un_adjectif(h3, forme):
+    fiches = EB1712["fiches"]
+    plan = {"image_paroles": "Medium shot. %s climbs the steps with the only lantern." % forme, "elements": []}
+    assert [k for k, _ in h3.video_h3.personnes_sans_nom([plan], fiches)] == [1]
+    # Le texte nomme déjà la fiche : l'autre personne est un figurant, le plan passe.
+    figurant = {"image_paroles": "Medium shot. Le vieux gardien de phare climbs the steps; %s waits below." % forme,
+                "elements": [{"nom": "le vieux gardien de phare"}, {"nom": forme}]}
+    assert h3.video_h3.personnes_sans_nom([figurant], fiches) == []
+
+
+def test_sans_personne_rien_n_est_exige(h3):
+    plan = {"image_paroles": "Wide shot. The only lantern hangs from the stone wall; the sea is dark.",
+            "elements": [{"nom": "the only lantern"}]}
+    assert h3.video_h3.personnes_sans_nom([plan], EB1712["fiches"]) == []
+
+
+# Le plan 1 du film d151 (08/10), le même qu'à b2faa : « a lantern » off-frame, « is handed over », gardien seul.
+D151 = json.loads((Path(__file__).parent / "fixtures" / "regle6_d151.json").read_text(encoding="utf-8"))
+
+
+def _lanterne(plan: dict, **champs) -> dict:
+    p = json.loads(json.dumps(plan))
+    for e in p["elements"]:
+        if e["nom"] == "a lantern":
+            e.update(champs)
+    return p
+
+
+def test_le_plan_1_de_d151_est_refuse_lanterne_tenue_dans_le_texte_et_tendue_sans_personne(h3):
+    """dsh3-14, 08/10 (spec C) : l'objet tenu dès la première phrase, ou tendu sans personne pour le tendre."""
+    v = h3.video_h3
+    fiches, plan = D151["fiches"], D151["plan"]
+    assert v.objets_sans_depart([plan], fiches) == [(1, "a lantern", "tenu")]
+    assert ("plan 1 : objet tenu dans le texte mais hors champ au début : a lantern"
+            in v.raison_objets_sans_depart(v.objets_sans_depart([plan], fiches)))
+    # Le texte ne la tient plus : reste la lanterne tendue par personne.
+    sans_main = dict(plan, image_paroles=plan["image_paroles"].replace(
+        ", holding a lantern in his left hand, upright by its handle, switched off", ""))
+    assert v.objets_sans_depart([sans_main], fiches) == [(1, "a lantern", "tendu")]
+    assert ("plan 1 : objet tendu sans personne qui le tend : a lantern"
+            in v.raison_objets_sans_depart(v.objets_sans_depart([sans_main], fiches)))
+    assert 'is handed over but no other character' in v.raison_objets_sans_depart([(1, "a lantern", "tendu")],
+                                                                                   anglais=True)
+    # Corrigé comme le demande la consigne : en main dès le début.
+    en_main = _lanterne(plan, debut="in his left hand, held upright by its handle, switched off", mouvement="none")
+    assert v.objets_sans_depart([en_main], fiches) == []
+    assert "starts IN HAND" in v.consigne_decoupage("x", fiches)
+
+
+def test_une_lanterne_tendue_par_un_second_personnage_passe(h3):
+    v = h3.video_h3
+    fiches = D151["fiches"] + [{"id": "f2", "nom": "la jeune fille"}]
+    plan = json.loads(json.dumps(D151["plan"]))
+    plan["image_paroles"] = ("Wide shot in the late afternoon sun over the sea: le vieux gardien de phare stands in "
+                             "the foreground on the left, facing right; la jeune fille comes from the right and hands "
+                             "him a lantern.")
+    plan["elements"].append({"nom": "la jeune fille", "debut": "in the middle ground on the right, facing left",
+                             "mouvement": "walks to him and hands him a lantern", "fin": "foreground, centre"})
+    assert v.objets_sans_depart([plan], fiches) == []
+    # Le second personnage retiré du plan : refusé.
+    plan["elements"].pop()
+    assert v.objets_sans_depart([plan], fiches) == [(1, "a lantern", "tendu")]
+
+
+def test_un_objet_qui_entre_vraiment_passe(h3):
+    v = h3.video_h3
+    plan = {"image_paroles": "Wide shot in the lighthouse room at night: le vieux gardien de phare sits in the "
+                             "foreground on the left, facing right; the wooden door in the background on the right "
+                             "swings open and a black cat runs in.",
+            "elements": [{"nom": "le vieux gardien de phare", "debut": "in the foreground on the left, sitting",
+                          "mouvement": "turns his head", "fin": "in the foreground on the left, sitting"},
+                         {"nom": "the wooden door", "debut": "closed, in the background on the right",
+                          "mouvement": "swings open", "fin": "open, in the background on the right"},
+                         {"nom": "a black cat", "debut": "off-frame", "mouvement": "runs in from the right",
+                          "fin": "in the middle ground, centre, sitting"}]}
+    assert v.objets_sans_depart([plan], D151["fiches"]) == []
+    # La lanterne déjà en main d'eb1712 aussi.
+    assert v.objets_sans_depart(EB1712["plans"], EB1712["fiches"]) == []
+    # Une première phrase qui ne dit que le cadrage : on lit aussi la suivante.
+    cadrage = dict(plan, image_paroles="Wide shot. Le vieux gardien de phare sits, holding a book.",
+                   elements=plan["elements"] + [{"nom": "a book", "debut": "off-frame", "mouvement": "none"}])
+    assert v.objets_sans_depart([cadrage], D151["fiches"]) == [(1, "a book", "tenu")]
+
+
+def test_la_lanterne_sans_depart_est_redemandee_une_fois_puis_refusee(h3, monkeypatch, sans_traduction):
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+    faux = json.dumps([D151["plan"]], ensure_ascii=False)
+    juste = json.dumps([_lanterne(D151["plan"], debut="in his left hand, held upright by its handle, switched off",
+                                  mouvement="none")], ensure_ascii=False)
+    rien = '{"etats": [], "problemes": []}'
+    vus = []
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([faux, juste, rien, rien, rien], vus))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    assert r.json()["plans"][0]["elements"][1]["debut"].startswith("in his left hand")
+    redemande = json.dumps(vus[1], ensure_ascii=False)
+    assert "could not be used" in redemande and 'a lantern\\\" is held from the first sentence' in redemande
+    vus.clear()
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([faux, faux, rien], vus))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 502 and "objet tenu dans le texte mais hors champ au début : a lantern" in r.json()["detail"]
+    assert len(vus) == 2
+
+
+def test_une_relecture_qui_remet_la_lanterne_hors_champ_rend_le_plan_d_avant(h3, monkeypatch, sans_traduction):
+    """dsh3-14, 08/10 : même retour que pour un nom retiré, noté `objet_retabli`."""
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+    juste = json.dumps([_lanterne(D151["plan"], debut="in his left hand, held upright by its handle, switched off",
+                                  mouvement="none")], ensure_ascii=False)
+    # Le relecteur réécrit le texte (sinon sa correction n'est pas gardée) et remet la lanterne hors champ, tendue.
+    faux = json.dumps([dict(D151["plan"], image_paroles=D151["plan"]["image_paroles"].replace(
+        "holding a lantern in his left hand, upright by its handle, switched off", "and is handed a lantern"))],
+        ensure_ascii=False)
+    probleme = '{"etats": [], "problemes": [{"plan": 1, "quoi": "La lanterne doit arriver."}]}'
+    rien = '{"etats": [], "problemes": []}'
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([juste, probleme, faux, rien, rien], []))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["relecture"]["corrige"] is True and d["objet_retabli"] == [1]
+    assert d["plans"][0]["elements"][1]["debut"].startswith("in his left hand")
+    assert "nom_retabli" not in d
+
+
+def test_une_relecture_qui_retire_le_nom_rend_le_plan_d_avant(h3, monkeypatch, sans_traduction):
+    """dsh3-14, 08/10 : un 502 après la relecture arrêterait tout le film automatique ; le plan nommé revient."""
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+    nomme = json.dumps(_eb1712_nomme(EB1712["plans"]), ensure_ascii=False)
+    anonyme = json.dumps(EB1712["plans"], ensure_ascii=False)
+    probleme = '{"etats": [], "problemes": [{"plan": 2, "quoi": "Le plan 2 refait le plan 1."}]}'
+    rien = '{"etats": [], "problemes": []}'
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([nomme, probleme, anonyme, rien, rien], []))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["relecture"]["corrige"] is True and d["nom_retabli"] == [1, 2]
+    assert all("Le vieux gardien de phare" in p["image_paroles"] for p in d["plans"])
+
+
+def test_le_decoupage_anonyme_est_redemande_une_fois_avec_la_raison(h3, monkeypatch, sans_traduction):
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+    anonyme = json.dumps(EB1712["plans"], ensure_ascii=False)
+    nomme = json.dumps(_eb1712_nomme(EB1712["plans"]), ensure_ascii=False)
+    rien = '{"etats": [], "problemes": []}'
+    vus = []
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([anonyme, nomme, rien, rien, rien], vus))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    assert all(p["image_paroles"].startswith("Medium shot in the spiral staircase") for p in r.json()["plans"])
+    assert all("Le vieux gardien de phare" in p["image_paroles"] for p in r.json()["plans"])
+    redemande = json.dumps(vus[1], ensure_ascii=False)
+    assert "could not be used" in redemande and 'shot 1 says \\"A character\\"' in redemande
+    # Deux fois anonyme : refusé en le disant, pas de troisième demande.
+    vus.clear()
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([anonyme, anonyme, rien], vus))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 502 and "ne nomme pas les personnages de leurs fiches" in r.json()["detail"]
+    assert len(vus) == 2
+
+
+def test_le_depliage_retrouve_le_nom_de_la_fiche_sans_la_casse(h3, monkeypatch):
+    """Le départ d'un plan n'est retouché que si son texte nomme une fiche (casefold) ; eb1712 n'en nommait aucune."""
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+
+    def trouve(nommes):
+        raise LookupError(nommes)
+    monkeypatch.setattr(h3, "_photos_des_fiches", trouve)
+    _, dit = asyncio.run(h3._retoucher_depart(b"x", {"fiches": [fid]}, EB1712["plans"][0], ""))
+    assert dit == "aucun personnage nommé : image du maître"
+    with pytest.raises(LookupError, match=fid):
+        asyncio.run(h3._retoucher_depart(b"x", {"fiches": [fid]}, _eb1712_nomme(EB1712["plans"])[0], ""))
+
+
+MAITRE_D151 = json.loads((Path(__file__).parent / "fixtures" / "maitre_d151.json").read_text(encoding="utf-8"))
+
+
+def test_le_depliage_d_un_maitre_traduit_trouve_la_fiche_dans_ses_elements(h3, monkeypatch):
+    """Film d151 (08/10) : le découpage nommait « le vieux gardien de phare », le maître a gardé ses plans traduits
+    (« the old lighthouse keeper ») ; le dépliage notait « aucun personnage nommé » aux 2 plans, sans retouche et
+    sans les photos de la fiche. Les plans tels que /deplier les lit (video.maitre du travail a1141141)."""
+    fid = h3.video_h3.fiche_creer(MAITRE_D151["fiches"][0]["nom"], "x")["id"]
+    for plan in MAITRE_D151["plans"]:
+        assert "le vieux gardien de phare" not in plan["image_paroles"].casefold()   # le texte est traduit
+        assert h3.video_h3.nomme_la_fiche(plan, "le vieux gardien de phare")
+        assert not h3.video_h3.nomme_la_fiche(plan, "Leila")
+
+        def trouve(nommes):
+            raise LookupError(nommes)
+        monkeypatch.setattr(h3, "_photos_des_fiches", trouve)
+        with pytest.raises(LookupError, match=fid):
+            asyncio.run(h3._retoucher_depart(b"x", dict(MAITRE_D151["commun"], fiche=fid), plan, ""))
+    # Les photos des fiches au dépliage suivent la même lecture que la retouche.
+    assert "video_h3.nomme_la_fiche(plans[k]" in inspect.getsource(h3.video_h3_maitre_deplier)
 
 
 def test_le_relecteur_d_avant_tournage_voit_les_images_de_depart(h3, monkeypatch):
@@ -3688,7 +4002,7 @@ def test_le_depliage_retouche_l_image_du_maitre_d_apres_les_fiches(h3, monkeypat
     qwen = []
     construire = h3.retouche_qwen.construire_script
     monkeypatch.setattr(h3.retouche_qwen, "construire_script",
-                        lambda image, refs, texte: qwen.append((refs, texte)) or construire(image, refs, texte))
+                        lambda image, refs, texte, **kw: qwen.append((refs, texte)) or construire(image, refs, texte, **kw))
 
     def modal(j, code, gpu, internet, **kw):
         assert j == jid and kw["gpu_type"] == "L40S" and kw["usage"] is None and kw["volume"] == v.VOLUME
@@ -3977,6 +4291,14 @@ def test_un_film_coupe_par_un_redemarrage_se_reprend(h3, monkeypatch, tmp_path):
     monkeypatch.setattr(h3.film_auto, "Film", Film)
     fid = "e" * 32
     Film({"id": fid, "statut": "en cours"}, tmp_path / "films").ecrire()   # coupé : aucun fil ici
+    # L'état lu par la page : le journal tel quel, et sa lecture pliée (spec D2, 08/10).
+    journal = [{"etape": "decoupage", "herite": "s" * 32}, {"etape": "maitre", "herite": "s" * 32},
+               {"etape": "repris", "film": "s" * 32}]
+    Film({"id": "f" * 32, "statut": "fini", "journal": journal}, tmp_path / "films").ecrire()
+    lu = client(h3).get("/video-h3/film/auto/%s" % ("f" * 32), headers=CLE).json()
+    assert lu["journal"] == journal
+    assert [x.get("texte") or x["etape"] for x in lu["journal_replie"]] == ["journal de %s (2 étapes)" % ("s" * 32),
+                                                                            "repris"]
     c = client(h3)
     assert c.post("/video-h3/film/auto/%s/reprendre" % fid, headers=CLE).status_code == 200
     r = c.post("/video-h3/film/auto/%s/reprendre" % fid, headers=CLE)   # son fil tourne : refus
@@ -7997,6 +8319,38 @@ def test_le_personnage_se_colle_dans_le_studio_sans_carte(h3, monkeypatch, tmp_p
     assert not list((tmp_path / "jobs").iterdir())     # le script portait le panorama : rien n'est gardé
 
 
+def test_le_gros_plan_par_references_recolle_la_personne_avant_le_juge(h3, monkeypatch, tmp_path):
+    # 08/10, spec 3 : après Qwen, un travail (torch) pose la personne et ce qu'elle tient sur la pièce floue
+    import io
+
+    import numpy as np
+    from PIL import Image
+    monkeypatch.setattr(h3, "JOBS", tmp_path / "jobs")
+    pano = np.random.default_rng(0).integers(0, 255, (256, 512, 3), dtype=np.uint8)
+    qwen = _png_essai(np.full((h3.tour360.VUE_H, h3.tour360.VUE_L, 3), 200, np.uint8))
+    lances = []
+
+    def ici(jid, script, quoi, titre):
+        lances.append((jid, script))
+        if "recolle" in jid:
+            return {"recolle.png": b"\x89PNG recolle", "recolle.json": json.dumps({"recolle": True, "objets": []})}
+        return {"retouche.png": qwen}
+    monkeypatch.setattr(h3, "_tour360_ici", ici)
+    gros_plan = h3._tour360_peindre("maison").gros_plan
+    png, rapport = gros_plan(_png_essai(pano), 30.0, 700.0, (600, 200, 680, 600), "texte", [qwen], 11, mode="references")
+    assert png == b"\x89PNG recolle" and rapport["recolle"] is True
+    assert [j.rsplit("-", 1)[0] for j, _ in lances] == ["tour360-gros-plan-qwen", "tour360-gros-plan-recolle"]
+    d = json.loads(base64.b64decode(re.search(r'b64decode\("([A-Za-z0-9+/=]+)"\)', lances[1][1]).group(1)))
+    # l'entrée de Qwen (la pièce floue) et son image, à la taille des vues ; ici, sans Internet
+    assert d["mode"] == "recoller" and d["internet"] is False
+    assert Image.open(io.BytesIO(base64.b64decode(d["image"]))).size == (h3.tour360.VUE_L, h3.tour360.VUE_H)
+    assert Image.open(io.BytesIO(base64.b64decode(d["entree"]))).size == (h3.tour360.VUE_L, h3.tour360.VUE_H)
+    # le mode retouche (sous masque) n'a pas de recollage : l'image seule, comme avant
+    lances.clear()
+    seul = gros_plan(_png_essai(pano), 30.0, 700.0, (600, 200, 680, 600), "texte", [qwen], 11)
+    assert isinstance(seul, bytes) and len(lances) == 1
+
+
 def test_un_script_du_tour_dans_le_studio_qui_echoue_arrete_le_tour_avec_son_erreur(h3, monkeypatch, tmp_path):
     monkeypatch.setattr(h3, "JOBS", tmp_path / "jobs")
     script = "import os, sys\nfrom pathlib import Path\n" \
@@ -8172,3 +8526,61 @@ def test_le_juge_dit_la_fin_de_chaque_faute_et_les_fautes_de_personnage(h3):
                  "deux femmes identiques portant chacune une lanterne", "Leila dédoublée"):
         assert v.PERSONNAGE_FAUX.search(faux), faux
     assert not v.PERSONNAGE_FAUX.search("le ballon traverse le filet")
+
+
+def test_la_route_d_arret_pose_le_drapeau_d_un_film_en_cours_et_la_reprise_l_efface(h3, monkeypatch, tmp_path):
+    """dsh3-14, 08/10 : arrêter un film auto sans tuer le travail en cours, puis le reprendre."""
+    monkeypatch.setattr(h3, "DOSSIER_FILMS_AUTO", tmp_path / "films")
+    monkeypatch.setattr(h3, "_FILMS_AUTO_FILS", {})
+    fin = threading.Event()
+
+    class Film:
+        def __init__(self, etat, dossier, *a):
+            self.etat, self.dossier = etat, dossier
+
+        def ecrire(self):
+            self.dossier.mkdir(parents=True, exist_ok=True)
+            (self.dossier / (self.etat["id"] + ".json")).write_text(json.dumps(self.etat), encoding="utf-8")
+
+        def derouler(self):
+            fin.wait(5)
+    monkeypatch.setattr(h3.film_auto, "Film", Film)
+    fid = "e" * 32
+    drapeau = h3.film_auto.drapeau_arret(tmp_path / "films", fid)
+    Film({"id": fid, "statut": "en cours"}, tmp_path / "films").ecrire()   # coupé : aucun fil ici
+    c = client(h3)
+    r = c.post("/video-h3/film/auto/%s/arreter" % fid, headers=CLE)
+    assert r.status_code == 409 and "pas en cours" in r.json()["detail"]
+    assert c.post("/video-h3/film/auto/%s/reprendre" % fid, headers=CLE).status_code == 200
+    r = c.post("/video-h3/film/auto/%s/arreter" % fid, headers=CLE)
+    assert r.status_code == 200 and r.json() == {"id": fid, "arret_demande": True}
+    assert drapeau.exists()
+    fin.set()
+    h3._FILMS_AUTO_FILS[fid].join(5)
+    assert c.post("/video-h3/film/auto/%s/reprendre" % fid, headers=CLE).status_code == 200
+    assert not drapeau.exists()
+    assert c.post("/video-h3/film/auto/%s/arreter" % ("z" * 32), headers=CLE).status_code == 404
+
+
+def test_la_raison_d_un_depart_redessine_va_au_premier_dessin_et_reste_aux_suivants(h3, monkeypatch):
+    """d151 (08/10) : « a lantern ×0 » ; film_auto renvoie le plan avec `a_eviter_depart`, que le Studio garde
+    (verifier_plans) et donne au dessin de l'image de départ, avant les fautes du juge."""
+    v = h3.video_h3
+    raison = 'a lantern is missing from the image: it must be there as the shot says: "holding a lantern"'
+    plans = v.verifier_plans([{"image_paroles": "Wide shot. The keeper holds a lantern.", "a_eviter_depart": [raison]}])
+    assert plans[0]["a_eviter_depart"] == [raison]
+    demandes = []
+
+    async def depart(corps):
+        demandes.append(dict(corps))
+        return {"id": v.depart_poser(PNG), "image": PNG, "texte": "d%d" % len(demandes)}
+    monkeypatch.setattr(h3, "_depart_redemande", depart)
+    reponses = iter(['{"ok": false, "fautes": ["pas de lanterne"]}', '{"ok": true, "fautes": []}'])
+
+    async def juge(consigne, quoi="", images=None, modele=""):
+        return next(reponses)
+    monkeypatch.setattr(h3, "_chat_du_studio", juge)
+    fid = v.fiche_creer("le vieux gardien de phare", "x")["id"]
+    assert asyncio.run(h3._departs_des_coupes(plans, {"fiche": fid}))
+    assert demandes[0]["a_eviter"] == [raison]
+    assert demandes[1]["a_eviter"] == [raison, "pas de lanterne"]
