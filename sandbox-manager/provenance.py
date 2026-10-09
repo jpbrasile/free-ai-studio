@@ -38,6 +38,15 @@ def empreinte_fichier(chemin) -> str:
     return h.hexdigest()
 
 
+def empreinte_octets(octets: bytes) -> str:
+    """La même empreinte qu'empreinte_fichier d'un fichier fait de ces octets (une image reçue en base64)."""
+    return hashlib.sha256(octets).hexdigest()
+
+
+def _est_sha256(valeur) -> bool:
+    return isinstance(valeur, str) and len(valeur) == 64 and all(c in "0123456789abcdef" for c in valeur)
+
+
 def cle_etape(nom, entrees: dict, reglages: dict, version) -> str:
     """La clé d'une étape : `entrees` va de nom à empreinte. Comme `cache.cle` de QFlow, les entrées et les
     réglages sont hachés à part, puis la clé hache le tout."""
@@ -45,14 +54,29 @@ def cle_etape(nom, entrees: dict, reglages: dict, version) -> str:
                       "version": version})
 
 
-def fiche_provenance(graphe_comfy: dict, texte_invite: str, entrees: dict, reglages: dict) -> dict:
-    """{graphe, invite, entrees{nom: sha256}, reglages, cle, cree_le}. `entrees` va de nom à chemin.
-    `cree_le` (secondes depuis 1970) sert à verifier_suite ; il n'entre pas dans la clé."""
+def fiche_provenance(graphe_comfy: dict, texte_invite: str, entrees: dict, reglages: dict,
+                     empreintes: dict = None, latent_sortie: str = None) -> dict:
+    """{graphe, invite, entrees{nom: sha256}, reglages, cle, cree_le[, latent_sortie]}. `entrees` va de nom à
+    chemin ; `empreintes` de nom à sha256 déjà calculé (empreinte_octets d'une image reçue en base64) : les deux se
+    mêlent dans `entrees`, et la fiche est celle qu'auraient donnée des fichiers des mêmes octets. Un nom dans les
+    deux, ou une empreinte qui n'est pas un sha256 hexadécimal minuscule : ValueError.
+    `cree_le` (secondes depuis 1970) sert à verifier_suite ; il n'entre pas dans la clé. `latent_sortie` (le latent
+    gardé d'un groupe de tour) non plus : comme `sortie`, c'est un produit, pas une entrée."""
+    empreintes = empreintes or {}
+    for nom, valeur in empreintes.items():
+        if nom in entrees:
+            raise ValueError("entrée %r donnée deux fois (chemin et empreinte)" % nom)
+        if not _est_sha256(valeur):
+            raise ValueError("empreinte de %r : pas un sha256 hexadécimal minuscule (%r)" % (nom, valeur))
     sha = {nom: empreinte_fichier(chemin) for nom, chemin in entrees.items()}
+    sha.update(empreintes)
     cle = cle_etape("clip_h3", sha, {"graphe": empreinte(graphe_comfy), "invite": texte_invite,
                                      "reglages": reglages}, VERSION)
-    return {"graphe": graphe_comfy, "invite": texte_invite, "entrees": sha, "reglages": reglages,
-            "cle": cle, "cree_le": time.time()}
+    fiche = {"graphe": graphe_comfy, "invite": texte_invite, "entrees": sha, "reglages": reglages,
+             "cle": cle, "cree_le": time.time()}
+    if latent_sortie is not None:
+        fiche["latent_sortie"] = latent_sortie
+    return fiche
 
 
 def chemin_fiche(clip) -> str:

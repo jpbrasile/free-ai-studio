@@ -72,6 +72,72 @@ def test_fiche_provenance(p, tmp_path):
                                           {"longueur": 124, "graine": 11})["cle"]
 
 
+def test_empreinte_octets_egale_celle_du_fichier(p, tmp_path):
+    octets = bytes(range(256)) * 5000  # plus d'un bloc de lecture (1 Mio)
+    assert p.empreinte_octets(octets) == p.empreinte_fichier(_fichier(tmp_path, "x.png", octets))
+    assert p.empreinte_octets(b"") == p.empreinte_fichier(_fichier(tmp_path, "vide.png", b""))
+
+
+def test_fiche_depuis_empreintes_egale_fiche_depuis_fichiers(p, tmp_path):
+    """W3 : le Studio reçoit les images en base64 et ne les écrit pas ; la fiche faite de leurs empreintes est celle
+    qu'auraient donnée des fichiers des mêmes octets, chemins et empreintes mêlés compris."""
+    a = _fichier(tmp_path, "a.png", b"abc")
+    b = _fichier(tmp_path, "b.png", b"def")
+    g, invite, reglages = {"10": {}}, "an invite", {"longueur": 124}
+    par_fichiers = p.fiche_provenance(g, invite, {"Picture 1": str(a), "Picture 2": str(b)}, reglages)
+    par_empreintes = p.fiche_provenance(g, invite, {}, reglages, empreintes={
+        "Picture 1": p.empreinte_octets(b"abc"), "Picture 2": p.empreinte_octets(b"def")})
+    meles = p.fiche_provenance(g, invite, {"Picture 1": str(a)}, reglages,
+                               empreintes={"Picture 2": p.empreinte_octets(b"def")})
+    for f in (par_empreintes, meles):
+        assert {k: v for k, v in f.items() if k != "cree_le"} == {
+            k: v for k, v in par_fichiers.items() if k != "cree_le"}
+
+
+def test_empreintes_douteuses_refusees(p, tmp_path):
+    a = _fichier(tmp_path, "a.png", b"abc")
+    with pytest.raises(ValueError, match="deux fois"):
+        p.fiche_provenance({}, "", {"Picture 1": str(a)}, {}, empreintes={"Picture 1": p.empreinte_octets(b"abc")})
+    for douteuse in ("YWJj", "ABC" * 21 + "D", p.empreinte_octets(b"abc").upper(), None):
+        with pytest.raises(ValueError, match="sha256"):
+            p.fiche_provenance({}, "", {}, {}, empreintes={"Picture 1": douteuse})
+
+
+def test_latent_sortie_dans_la_fiche_hors_de_la_cle(p):
+    sans = p.fiche_provenance({}, "x", {}, {"longueur": 124})
+    avec = p.fiche_provenance({}, "x", {}, {"longueur": 124}, latent_sortie="L1")
+    assert "latent_sortie" not in sans and avec["latent_sortie"] == "L1"
+    assert avec["cle"] == sans["cle"]
+
+
+def test_verifier_suite_sur_fiches_faites_d_empreintes(p, tmp_path):
+    """Les deux règles de départ, avec des fiches faites comme le branchement W3 : empreintes, latent_sortie."""
+    src = _clip(p, tmp_path, "s.mp4", 124, 100.0)
+    cible = tmp_path / "c.mp4"
+    sortie = p.lire_fiche(src)["sortie"]
+    fiche = p.fiche_provenance({}, "x", {}, {"longueur": 141},
+                               empreintes={"source": sortie, "raccord.mp4": p.empreinte_octets(b"r")})
+    p.ecrire_fiche(cible, dict(fiche, cree_le=200.0))
+    assert p.verifier_suite(src, cible) == []
+    fiche = p.fiche_provenance({}, "x", {}, {"longueur": 141}, empreintes={"source": p.empreinte_octets(b"autre")})
+    p.ecrire_fiche(cible, dict(fiche, cree_le=200.0))
+    assert p.verifier_suite(src, cible) == ["la cible ne part pas de cette source"]
+    # groupe de tour : latent gardé écrit par fiche_provenance, repris par la suivante sous latent_avant
+    latent = p.empreinte_octets(b"latent du groupe 1")
+    g1, g2 = tmp_path / "g1.mp4", tmp_path / "g2.mp4"
+    f1 = p.fiche_provenance({}, "x", {}, {"groupe": True, "longueur": 243, "longueurs": [124, 141]},
+                            latent_sortie=latent)
+    p.ecrire_fiche(g1, dict(f1, cree_le=100.0))
+    f2 = p.fiche_provenance({}, "x", {}, {"groupe": True, "longueur": 119, "longueurs": [141]},
+                            empreintes={"latent_avant": latent})
+    p.ecrire_fiche(g2, dict(f2, cree_le=200.0))
+    assert p.verifier_suite(g1, g2) == []
+    f2 = p.fiche_provenance({}, "x", {}, {"groupe": True, "longueur": 119, "longueurs": [141]},
+                            empreintes={"latent_avant": p.empreinte_octets(b"un autre latent")})
+    p.ecrire_fiche(g2, dict(f2, cree_le=200.0))
+    assert p.verifier_suite(g1, g2) == ["la cible ne part pas du latent de cette source"]
+
+
 def test_ecrire_puis_lire_fiche(p, tmp_path):
     clip = _fichier(tmp_path, "clip.mp4", b"v")
     chemin = p.ecrire_fiche(clip, {"cle": "k", "cree_le": 1.0})
