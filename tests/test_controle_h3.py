@@ -96,7 +96,30 @@ def test_mise_en_page_base_en(c):
 def test_chaque_faute_a_un_niveau(c):
     fautes = c.controler(ref(c, BASE.replace("N/A", "Soft lute music."), images=10), tour=True)
     assert fautes and all(f["niveau"] in ("faute", "ecart_connu") for f in fautes)
-    assert c.bloquantes(fautes) == [f for f in fautes if f["niveau"] == "faute"]
+    franches = [f for f in fautes if f["niveau"] == "faute"]
+    assert c.fautes_franches(fautes) == franches
+    assert c.bloquantes(fautes) == [f for f in franches if f["cle"] in c.REGLES_BLOQUANTES]
+    assert c.a_brancher(fautes) == [f for f in franches if f["cle"] not in c.REGLES_BLOQUANTES]
+
+
+def test_chaque_regle_est_bloquante_ou_a_brancher(c):
+    """Propriétaire, 09/10 : le blocage s'allume règle par règle, une ligne de REGLES_BLOQUANTES chacune. Toute clé
+    écrite par le contrôle est dans l'un des deux ensembles, jamais les deux."""
+    cles = set(re.findall(r'cle="(\w+)"', (RACINE / "sandbox-manager" / "controle_h3.py").read_text(encoding="utf-8")))
+    assert cles and cles == set(c.REGLES_BLOQUANTES) | set(c.REGLES_A_BRANCHER)
+    assert not set(c.REGLES_BLOQUANTES) & set(c.REGLES_A_BRANCHER)
+    # les règles encore vues dans les demandes récentes (rejeu W2) attendent leur cause corrigée
+    assert {"degres", "sujet_decrit", "retention", "sans_carte"} <= set(c.REGLES_A_BRANCHER)
+    # vivantes sur des chemins réels (film d'histoire courte, mode Références à la main) : leur cause d'abord
+    assert {"mots", "sections"} <= set(c.REGLES_A_BRANCHER)
+    # vivantes sur un plan réel jugé « ok » (dsh3-14, a)
+    assert {"nom", "fond_continu"} <= set(c.REGLES_A_BRANCHER)
+    # produites par le générateur lui-même (revue b de dsh3-14) ; keep_moving : rien n'empêche le chat de l'écrire
+    # (revue W2, 5)
+    assert {"prefixe_tache", "plans", "is_A", "son_phrases", "keep_moving"} <= set(c.REGLES_A_BRANCHER)
+    # celles que le générateur ne produit pas bloquent d'emblée ; locuteurs, resserrée sur la numérotation par film
+    # (propriétaire, 09/10), ne refuse qu'un (Sx) qu'aucune personne du clip n'a
+    assert {"longueur", "repliques", "locuteurs"} <= c.REGLES_BLOQUANTES
 
 
 def test_depend_de_video_h3_repliques(c):
@@ -167,6 +190,19 @@ def test_sujet_defini_jamais_decrit(c):
     _un(c.controler(ref(c, s)), "§3", "<Subject 5> définie mais absente de detailed_description")
 
 
+def test_une_fiche_declaree_absente_du_plan_est_dite_sans_bloquer(c):
+    """video_h3 écrit « <Subject N>: … » sans « (appears in [Shot 1]) » pour une fiche que le plan ne nomme pas
+    (W2, 09/10, règle restreinte) : ni sa ligne de garde ni la description ne sont des fautes ; un écart connu
+    le dit (le gardien du phare, nommé autrement par le plan, s'y voit encore)."""
+    s = BASE.replace("<Subject 5>, a heavy dark oak chest, stands", "a heavy dark oak chest stands")
+    s = s.replace("As the camera turns, <Subject 5> drifts", "As the camera turns, the chest drifts")
+    s = s.replace("<Subject 5> (appears in [Shot 1]): fully_preserved", "<Subject 5>: fully_preserved")
+    fautes = c.controler(ref(c, s))
+    assert c.bloquantes(fautes) == [], fautes
+    _un(fautes, "§3", "<Subject 5> déclarée absente du plan")
+    assert [f["niveau"] for f in fautes] == [c.ECART_CONNU]
+
+
 def test_image_citee_sans_entree(c):
     _un(c.controler(ref(c, BASE, images=8)), "§3", "<Picture 9> mais 8 Picture")
 
@@ -204,6 +240,63 @@ def test_les_gens_bougent_sans_marcher(c):
     assert fin in BASE
     _un(c.controler(ref(c, BASE.replace(fin, "while the people keep moving."))), "§3", "without walking")
     assert c.controler(ref(c, BASE.replace(fin, "while the people keep moving, without walking."))) == []
+    # à brancher (revue W2, 5) : le chat peut l'écrire de lui-même dans un plan de foule
+    _dite_non_bloquante(c, c.controler(ref(c, BASE.replace(fin, "while the people keep moving."))), "keep_moving")
+
+
+def test_parenthese_de_retention_facultative_pour_un_sujet_absent_seulement(c):
+    """Revue W2, 4 : video_h3 omet « (appears in [Shot 1]) » pour une fiche que le plan ne nomme pas ; un sujet
+    présent dans detailed_description garde sa parenthèse."""
+    ligne = "<Subject 5> (appears in [Shot 1]): fully_preserved"
+    tete, desc = BASE.split("detailed_description:", 1)
+    assert ligne in tete and "<Subject 5>" in desc
+    _un(c.controler(ref(c, BASE.replace(ligne, "<Subject 5>: fully_preserved"))), "§3", "<Subject 5> doit avoir une ligne")
+    # le même sujet absent de detailed_description : la ligne sans parenthèse est lue
+    absent = tete.replace(ligne, "<Subject 5>: fully_preserved") + "detailed_description:" + desc.replace(
+        "<Subject 5>", "the chest")
+    assert not [f for f in c.controler(ref(c, absent)) if f["cle"] == "retention"]
+
+
+# --- Revue (b) de dsh3-14, 09/10 : ce que le générateur produit lui-même ne bloque pas ----------------------------
+
+def _dite_non_bloquante(c, fautes, cle):
+    assert cle in c.REGLES_A_BRANCHER and any(f["cle"] == cle for f in fautes), fautes
+    assert c.bloquantes(fautes) == [], c.bloquantes(fautes)
+
+
+def test_le_prefixe_audio_reference_du_studio_est_dit_sans_bloquer(c):
+    """video_h3.sujets_des_fiches écrit « audio reference » dès qu'une voix ou le son du lieu part."""
+    assert '["audio reference"] if voix_dites or son_lieu' in (RACINE / "sandbox-manager" / "video_h3.py").read_text(
+        encoding="utf-8")
+    s = BASE.replace("[keyframe completion + reference generation]",
+                     "[keyframe completion + reference generation + audio reference]")
+    _dite_non_bloquante(c, c.controler(ref(c, s)), "prefixe_tache")
+
+
+def test_le_shot_1_cite_dans_un_tour_a_gros_plan_est_dit_sans_bloquer(c):
+    """tour360._invite_clip, coupe vers un gros plan, une personne qui n'était pas dans le clip d'avant : « In [Shot 1]
+    <Subject N> … » vient après l'ouverture [Shot 1] et avant [Shot 2]."""
+    assert '"In [Shot 1] %s %s, standing still' in (RACINE / "sandbox-manager" / "tour360.py").read_text(
+        encoding="utf-8")
+    groupe = TOUR["invites"][1]
+    s = groupe.replace("The person already in view slows down",
+                       "In [Shot 1] <Subject 2> slows down, standing still. The person already in view slows down")
+    _dite_non_bloquante(c, c.controler(ref(c, s, images=3)), "plans")
+
+
+def test_une_piece_du_chat_en_majuscule_est_dite_sans_bloquer(c):
+    """tour360._invite_clip écrit « <Subject 1> is %s » avec la pièce rendue par le chat, sans _minuscule."""
+    s = BASE.replace("<Subject 1> is the great hall", "<Subject 1> is The great hall")
+    _dite_non_bloquante(c, c.controler(ref(c, s)), "is_A")
+
+
+def test_l_ambiance_d_un_maitre_de_cinq_plans_est_dite_sans_bloquer(c):
+    """video_h3.texte_maitre fait une phrase par ambiance de plan : cinq ambiances, cinq phrases."""
+    plans = [dict(p, ambiance=a) for p, a in zip(MAITRE["plans"] * 5, ("Crickets chirping", "Waves crash",
+                                                                       "Wind blows", "A door creaks", "Rain falls"))]
+    son = c.video_h3.texte_maitre(plans)["ambiance"]
+    s = BASE.replace("Log fires crackle softly in the hearths; the quiet echo of a large stone hall.", son)
+    _dite_non_bloquante(c, c.controler(ref(c, s)), "son_phrases")
 
 
 def test_aucun_nom_de_fiche(c):
@@ -232,7 +325,8 @@ def test_un_element_nomme_sans_carte_est_une_faute(c):
     # sans image : faute, le nom cherché sans son article
     f = c.controler(ref(c, BASE), elements=[{"nom": "a bench", "image": False}])
     _un(f, "§3 bis", "« bench » nommé sans carte")
-    assert c.bloquantes(f)
+    # pas encore branchée (point 5 à sa cause d'abord) : une faute dite, non bloquante
+    assert c.fautes_franches(f) and c.a_brancher(f) and not c.bloquantes(f)
     # un nom seul vaut « sans image » ; un élément que le texte ne nomme pas n'est pas une faute
     _un(c.controler(ref(c, BASE), elements=["bench"]), "§3 bis", "« bench »")
     assert c.controler(ref(c, BASE), elements=["bookshelf"]) == []
@@ -342,6 +436,21 @@ def test_repliques(c):
     _un(c.controler(ref(c, bon.replace("</d>", ""))), "§5", "<d> et </d>")
     _un(c.controler(ref(c, bon.replace("[English] ", ""))), "§5", "sans [Langue]")
     _un(c.controler(ref(c, bon.replace("(S1)", "(S2)"))), "§5", "S1 à S1 sans trou")
+    # sans nombre de personnes (invite à la main, tour) : S1, S2… sans trou, et le trou bloque
+    trou = c.controler(ref(c, bon.replace("(S1)", "(S2)")))
+    assert [f["cle"] for f in trou] == ["locuteurs"] and c.bloquantes(trou) == trou
+    assert {f["cle"] for f in c.controler(ref(c, bon.replace("[English] ", "")))} == {"repliques"}
+
+
+def test_locuteurs_numerotes_par_film(c):
+    """Propriétaire, 09/10 : video_h3.balises_paroles donne à chaque personne le même (Sx) dans tous les plans ; un
+    clip à deux personnes où seule la seconde parle porte (S2) seul. Seul un (Sx) au-delà des personnes du clip bloque."""
+    bon = BASE.replace("the lips stay closed;", "<Subject 2> (S1) says, <d>[English] Here.</d>;")
+    assert c.controler(ref(c, bon.replace("(S1)", "(S2)")), personnes=2) == []
+    trop = c.controler(ref(c, bon.replace("(S1)", "(S3)")), personnes=2)
+    assert [f["cle"] for f in trop] == ["locuteurs"] and c.bloquantes(trop) == trop
+    _un(trop, "§5", "S3 : le clip n'a que 2 personne(s)")
+    assert [f["cle"] for f in c.controler(ref(c, bon), personnes=0)] == ["locuteurs"]
 
 
 def test_duree_sur_la_grille(c):

@@ -19,7 +19,9 @@ un écart du Studio au skill, en attente d'une décision du propriétaire). `blo
 Écart connu (08/10) : le texte à image clé du Studio (video_h3.texte_maitre…) n'a pas la mise en page de base-en
 (§2) ; la changer change ce que reçoit H3, à essayer sur un film.
 
-Pas encore branché : ni app.py ni video_h3.py ne l'appellent.
+Branché (09/10) : app._controle_h3, au départ de chaque clip H3 (_travail_h3) et de chaque groupe de tour. Une
+faute d'une règle de REGLES_BLOQUANTES refuse le départ (409) ; les autres sont dites dans la fiche du travail et
+au journal du serveur.
 """
 import re
 
@@ -47,17 +49,79 @@ FAUTE, ECART_CONNU = "faute", "ecart_connu"
 CHAMPS_BASE = ("integrated_multimodal_description", "overall_soundscape", "non_diegetic_music")
 _ALIGNEMENT = re.compile(r"^(For the target video, at 0\.00 seconds|How the reference pictures align with the "
                          r"target video)")
-# La phrase en degrés écrite par tour360._invite_clip (définition des clés de fin et de la vue de fin).
+# La phrase en degrés qu'écrivait tour360._invite_clip avant W2 (09/10) : un tour.json d'avant peut encore la porter.
 _DEGRES_TOUR = re.compile(r"after the camera has turned about \d+ degrees")
 
 
-def _faute(fautes, regle, quoi, clip=None, niveau=FAUTE):
+# Les règles qui BLOQUENT le départ (409), une par ligne (propriétaire, 09/10, par dsh3-14) : une règle propre sur
+# les demandes au format actuel (rejeu W2 des 246 demandes enregistrées, 09/10) bloque d'emblée ; une règle encore
+# vue dans les demandes récentes ne bloque qu'une fois sa cause corrigée ET prouvée par un test et un rejeu. Une
+# faute d'une règle hors de cet ensemble est dite (journal, fiche du travail), jamais bloquante (`a_brancher`).
+# Revue de chaque règle contre le générateur (dsh3-14, b, 09/10) : une règle ne bloque que si rien dans le Studio
+# ne la produit. Exclues par le code : longueur (video_h3.preparer refuse hors grille), noeud_h3 (video_h3.graphe),
+# invite_vide (preparer refuse une invite vide), images_max (preparer et tour360_chaine refusent au-delà de 9),
+# musique_tour (le tour écrit toujours N/A). Les autres ne viennent que d'un balisage H3 tapé tel quel par la
+# personne (<d>, <Subject 5>) : le Studio ne l'écrit jamais.
+REGLES_BLOQUANTES = frozenset({
+    "longueur",                 # longueur hors de la grille (l'aperçu du tour reste un écart connu)
+    "noeud_h3", "invite_vide", "images_max", "musique_tour",
+    "etiquette_hors_ref2va", "etiquette_non_definie", "etiquettes_entrees", "repliques",
+    "locuteurs",                # resserrée : un (Sx) qu'aucune personne du clip n'a (numérotation par film)
+})
+# À brancher, chacune après sa cause corrigée, son test et son rejeu (la passer alors dans REGLES_BLOQUANTES) ;
+# "base_en" n'a que des écarts connus (§2, décision du propriétaire en attente).
+REGLES_A_BRANCHER = {
+    "degres": "tour360._invite_clip sans degrés (09/10) ; rejeu d'un tour à faire",
+    "sujet_decrit": "l'alias de la traduction (gardien du phare, FRICTIONS l.148)",
+    "retention": "l'alias de la traduction (gardien du phare, FRICTIONS l.148)",
+    "sans_carte": "point 5 : carte faite avant le clip, ou plan bloqué (blocked_reasons)",
+    # propres sur les demandes enregistrées, mais vivantes sur des chemins réels (suite des tests, 09/10) :
+    "mots": "rien ne garantit 350-500 mots : un film d'histoire courte (textes de plan de 38 à 59 mots, "
+            "test_un_scenario_se_tourne_plan_par_plan_et_se_recolle) ; cause : le générateur écrit 350-500 ou le "
+            "Studio redemande au chat avant l'envoi",
+    "sections": "le mode Références à la main n'écrit pas les six sections "
+                "(test_en_mode_references_le_clip_part_traduit) ; cause : ce mode écrit les six sections",
+    # vivantes sur un plan réel jugé « ok » (rejeu de dsh3-97, test_un_plan_reel_deplie_part_et_note_sa_faute) :
+    "nom": "un plan en premiere / premiere_derniere dont la fiche n'a pas d'étiquette (refusée par le juge, « son "
+           "nom reste ») envoie le nom (14a099 plan 1, « Oscar ») ; cause : le nom devient l'étiquette ou une "
+           "description",
+    "fond_continu": "l'ambiance du découpage va telle quelle dans overall_soundscape (661320 plan 4, « soft "
+                    "electronic hum ») ; cause : l'ambiance s'écrit sans fond continu, ou le découpage réécrit le "
+                    "bourdonnement",
+    "keep_moving": "le chat écrit detailed_description (découpage, développement, traduction) et rien ne l'empêche "
+                   "d'écrire « the people keep moving » : un plan de foule du film automatique serait refusé ; "
+                   "cause : une ligne de consigne (revue W2, 5)",
+    # produites par le générateur lui-même (revue b, 09/10) :
+    "prefixe_tache": "video_h3.sujets_des_fiches écrit « audio reference » dès qu'une voix ou le son du lieu part, "
+                     "absent de TACHES ; cause : le guide l'admet (TACHES) ou le générateur ne l'écrit plus",
+    "plans": "tour360._invite_clip écrit « In [Shot 1] » au milieu du texte d'un tour à gros plan, compté comme un "
+             "plan ; cause : la règle ne compte que les en-têtes de plan, ou le tour l'écrit autrement",
+    "is_A": "tour360._invite_clip écrit « <Subject 1> is %s » avec la pièce du chat telle quelle (« The Great "
+            "Hall ») ; cause : la pièce passe en minuscule (tour360._minuscule)",
+    "son_phrases": "video_h3.texte_maitre fait une phrase par ambiance de plan : un maître de 5 plans et plus "
+                   "dépasse 4 phrases ; cause : l'ambiance du maître se résume en 1 à 4 phrases",
+    "base_en": "écart connu seulement (§2)",
+}
+
+
+def _faute(fautes, regle, quoi, clip=None, niveau=FAUTE, cle=""):
     fautes.append({"regle": regle, "quoi": quoi if clip is None else "clip %s : %s" % (clip, quoi),
-                   "niveau": niveau})
+                   "niveau": niveau, "cle": cle})
+
+
+def fautes_franches(fautes) -> list:
+    """Les fautes (pas les écarts connus), bloquantes ou non."""
+    return [f for f in fautes if f.get("niveau") == FAUTE]
 
 
 def bloquantes(fautes) -> list:
-    return [f for f in fautes if f.get("niveau") == FAUTE]
+    """Les fautes dont la règle bloque (REGLES_BLOQUANTES)."""
+    return [f for f in fautes_franches(fautes) if f.get("cle") in REGLES_BLOQUANTES]
+
+
+def a_brancher(fautes) -> list:
+    """Les fautes d'une règle pas encore branchée : dites, non bloquantes."""
+    return [f for f in fautes_franches(fautes) if f.get("cle") not in REGLES_BLOQUANTES]
 
 
 def _base_en(fautes, texte, images, clip):
@@ -65,11 +129,11 @@ def _base_en(fautes, texte, images, clip):
     lignes = texte.strip().split("\n")
     if images:
         if not _ALIGNEMENT.match(lignes[0]) or len(lignes) < 2 or lignes[1].strip():
-            _faute(fautes, "§2", "pas de ligne d'alignement de base-en suivie d'une ligne vide", clip, ECART_CONNU)
+            _faute(fautes, "§2", "pas de ligne d'alignement de base-en suivie d'une ligne vide", clip, ECART_CONNU, cle="base_en")
     vus = [m.group(1) for m in re.finditer(r"^(%s):" % "|".join(CHAMPS_BASE), texte, re.M)]
     if vus != list(CHAMPS_BASE):
         _faute(fautes, "§2", "champs de base-en %s au lieu de %s" % (vus or "absents", ", ".join(CHAMPS_BASE)),
-               clip, ECART_CONNU)
+               clip, ECART_CONNU, cle="base_en")
 
 
 def _hors_repliques(texte):
@@ -101,30 +165,37 @@ def _plans(fautes, texte, clip):
     for k, m in enumerate(_PLAN.finditer(texte), 1):
         n = int(m.group(1))
         if n != k:
-            _faute(fautes, "§2", "[Shot %d] vient en %de position" % (n, k), clip)
+            _faute(fautes, "§2", "[Shot %d] vient en %de position" % (n, k), clip, cle="plans")
         if n == 1 and m.group(2):
-            _faute(fautes, "§2", "[Shot 1] porte une date", clip)
+            _faute(fautes, "§2", "[Shot 1] porte une date", clip, cle="plans")
         if n > 1:
             if not m.group(2):
-                _faute(fautes, "§2", "[Shot %d] sans « At mm:ss.sss »" % n, clip)
+                _faute(fautes, "§2", "[Shot %d] sans « At mm:ss.sss »" % n, clip, cle="plans")
                 continue
             t = int(m.group(3)) * 60 + float(m.group(4))
             if avant is not None and t <= avant:
-                _faute(fautes, "§2", "[Shot %d] à %.3f s, pas après le plan d'avant" % (n, t), clip)
+                _faute(fautes, "§2", "[Shot %d] à %.3f s, pas après le plan d'avant" % (n, t), clip, cle="plans")
             avant = t
 
 
-def _repliques(fautes, texte, clip):
-    """§5 : <d>[Langue] …</d> fermées, locuteurs S1, S2… sans trou."""
+def _repliques(fautes, texte, clip, personnes=None):
+    """§5 : <d>[Langue] …</d> fermées ; locuteurs. Numérotation PAR FILM (propriétaire, 09/10) :
+    video_h3.balises_paroles donne à chaque personne le même (Sx) dans tous les plans, un clip où seul le second
+    parle porte (S2) seul. `personnes` : combien de personnes le clip reçoit (ses fiches de personne) ; un (Sx) au-delà
+    n'est celui de personne. Sans ce nombre (invite écrite à la main, tour), S1, S2… sans trou."""
     if texte.count("<d>") != texte.count("</d>"):
-        _faute(fautes, "§5", "<d> et </d> en nombre différent", clip)
+        _faute(fautes, "§5", "<d> et </d> en nombre différent", clip, cle="repliques")
     for m in video_h3._REPLIQUE_D.finditer(texte):
         if not re.match(r"<d>\s*\[[^\]]+\]", m.group(1)):
-            _faute(fautes, "§5", "réplique sans [Langue] : %s" % m.group(1)[:60], clip)
+            _faute(fautes, "§5", "réplique sans [Langue] : %s" % m.group(1)[:60], clip, cle="repliques")
     ids = sorted({int(s.strip()[1:]) for m in _LOCUTEUR.finditer(texte) for s in m.group(1).split(",")})
-    if ids and ids != list(range(1, len(ids) + 1)):
+    if ids and personnes is not None:
+        if ids[-1] > personnes or ids[0] < 1:
+            _faute(fautes, "§5", "identifiant de locuteur S%d : le clip n'a que %d personne(s)" % (ids[-1], personnes),
+                   clip, cle="locuteurs")
+    elif ids and ids != list(range(1, len(ids) + 1)):
         _faute(fautes, "§5", "identifiants de locuteur %s : attendu S1 à S%d sans trou"
-               % (", ".join("S%d" % i for i in ids), len(ids)), clip)
+               % (", ".join("S%d" % i for i in ids), len(ids)), clip, cle="locuteurs")
 
 
 def _references(fautes, texte, entrees, tour, clip):
@@ -132,51 +203,63 @@ def _references(fautes, texte, entrees, tour, clip):
     s, ordre = _sections(texte)
     manque = [n for n in SECTIONS if n not in s]
     if manque:
-        _faute(fautes, "§3", "section(s) absente(s) : %s" % ", ".join(manque), clip)
+        _faute(fautes, "§3", "section(s) absente(s) : %s" % ", ".join(manque), clip, cle="sections")
     if [n for n in ordre if n in SECTIONS] != [n for n in SECTIONS if n in ordre]:
-        _faute(fautes, "§3", "sections dans le désordre : %s" % ", ".join(ordre), clip)
+        _faute(fautes, "§3", "sections dans le désordre : %s" % ", ".join(ordre), clip, cle="sections")
     defs = s.get("subject_definitions", "")
     reste = "\n".join(v for k, v in s.items() if k != "subject_definitions")
     definies = {(m.group(1), int(m.group(2))) for m in _ETIQUETTE.finditer(defs)}
     propres = {(m.group(1), int(m.group(2))) for m in re.finditer(r"^<(\w+) (\d+)> is\b", defs, re.M)}
     for kind, n in sorted({(m.group(1), int(m.group(2))) for m in _ETIQUETTE.finditer(reste)} - definies):
-        _faute(fautes, "§3", "<%s %d> utilisée sans définition" % (kind, n), clip)
+        _faute(fautes, "§3", "<%s %d> utilisée sans définition" % (kind, n), clip, cle="etiquette_non_definie")
+    garde = s.get("retention_analysis", "")
     for kind, n in sorted(e for e in propres if e[0] == "Subject"):
-        if "<Subject %d>" % n not in s.get("detailed_description", ""):
-            _faute(fautes, "§3", "<Subject %d> définie mais absente de detailed_description" % n, clip)
+        if "<Subject %d>" % n in s.get("detailed_description", ""):
+            continue
+        # « <Subject N>: … » sans « (appears in [Shot 1]) » : une fiche que le plan ne nomme pas, voulu par
+        # video_h3 (toutes les fiches partent avec chaque plan) ; dite, non bloquante. Rejeu du 09/10 : les 4 cas
+        # sont le gardien du phare, que le plan nomme « the old lighthouse keeper » (FRICTIONS l.148, l'alias).
+        if re.search(r"^<Subject %d>: " % n, garde, re.M):
+            _faute(fautes, "§3", "<Subject %d> déclarée absente du plan (sans « appears in ») et absente de "
+                   "detailed_description" % n, clip, ECART_CONNU, cle="sujet_decrit")
+        else:
+            _faute(fautes, "§3", "<Subject %d> définie mais absente de detailed_description" % n, clip, cle="sujet_decrit")
     for kind, n in sorted(definies | {(m.group(1), int(m.group(2))) for m in _ETIQUETTE.finditer(reste)}):
         if kind in entrees and n > entrees[kind]:
-            _faute(fautes, "§3", "<%s %d> mais %d %s reçue(s) par le nœud" % (kind, n, entrees[kind], kind), clip)
+            _faute(fautes, "§3", "<%s %d> mais %d %s reçue(s) par le nœud" % (kind, n, entrees[kind], kind), clip, cle="etiquettes_entrees")
     for m in re.finditer(r"^<Subject (\d+)> is (A|An|The) ", defs, re.M):
-        _faute(fautes, "§3", "<Subject %s> is %s : article en minuscule après « is »" % m.groups(), clip)
+        _faute(fautes, "§3", "<Subject %s> is %s : article en minuscule après « is »" % m.groups(), clip, cle="is_A")
     resume = s.get("summary", "")
     tete = re.match(r"\[([^\]]+)\]", resume)
     if "summary" in s and (not tete or any(t.strip() not in TACHES for t in tete.group(1).split("+"))):
-        _faute(fautes, "§3", "summary sans préfixe de tâche du guide : %s" % resume[:60], clip)
-    garde = s.get("retention_analysis", "")
+        _faute(fautes, "§3", "summary sans préfixe de tâche du guide : %s" % resume[:60], clip, cle="prefixe_tache")
     for kind, n in sorted(propres):
-        lignes = re.findall(r"^<%s %d> \([^)]*\): (\w+)" % (kind, n), garde, re.M)
+        # la parenthèse (« (appears in [Shot 1]) ») n'est facultative que pour un sujet absent de detailed_description :
+        # video_h3 l'omet pour une fiche que le plan ne nomme pas ; un sujet décrit la garde (revue W2, 4)
+        absent = kind == "Subject" and "<Subject %d>" % n not in s.get("detailed_description", "")
+        lignes = re.findall(r"^<%s %d>%s: (\w+)" % (kind, n, r"(?: \([^)]*\))?" if absent else r" \([^)]*\)"),
+                            garde, re.M)
         permis = MARQUEURS_SON if kind == "Audio" else MARQUEURS_IMAGE
         if len(lignes) != 1 or lignes[0] not in permis:
             _faute(fautes, "§3", "retention_analysis : <%s %d> doit avoir une ligne et un marqueur parmi %s"
-                   % (kind, n, ", ".join(permis)), clip)
+                   % (kind, n, ", ".join(permis)), clip, cle="retention")
     desc = s.get("detailed_description", "")
     mots = len(_hors_repliques(desc).split())
     if desc and not MOTS_MIN <= mots <= MOTS_MAX:
-        _faute(fautes, "§3", "detailed_description de %d mots (%d à %d)" % (mots, MOTS_MIN, MOTS_MAX), clip)
+        _faute(fautes, "§3", "detailed_description de %d mots (%d à %d)" % (mots, MOTS_MIN, MOTS_MAX), clip, cle="mots")
     if re.search(r"the people keep moving(?![^.;]*without walking)", desc, re.I):
-        _faute(fautes, "§3", "« the people keep moving » sans « without walking »", clip)
+        _faute(fautes, "§3", "« the people keep moving » sans « without walking »", clip, cle="keep_moving")
     son = s.get("overall_soundscape", "")
     if "overall_soundscape" in s:
         if son != "N/A" and tour360.FOND_CONTINU.search(son):
             _faute(fautes, "§5", "overall_soundscape demande un fond continu : « %s »"
-                   % tour360.FOND_CONTINU.search(son).group(0), clip)
+                   % tour360.FOND_CONTINU.search(son).group(0), clip, cle="fond_continu")
         phrases = [p for p in re.split(r"(?<=[.!?])\s+", son) if p.strip()]
         if son != "N/A" and not 1 <= len(phrases) <= PHRASES_SON_MAX:
             _faute(fautes, "§5", "overall_soundscape en %d phrases (1 à %d)" % (len(phrases), PHRASES_SON_MAX),
-                   clip)
+                   clip, cle="son_phrases")
     if tour and "non_diegetic_music" in s and s["non_diegetic_music"] != "N/A":
-        _faute(fautes, "§5", "non_diegetic_music doit rester N/A dans un tour", clip)
+        _faute(fautes, "§5", "non_diegetic_music doit rester N/A dans un tour", clip, cle="musique_tour")
 
 
 # Un article en mot entier suivi d'une espace, ou l' collé : « lantern », « Laura », « Atom » gardent leurs lettres.
@@ -219,41 +302,42 @@ def _sans_carte(fautes, texte, elements, clip):
         e = e if isinstance(e, dict) else {"nom": e, "image": False}
         mot = _ARTICLE.sub("", " ".join(str(e.get("nom") or "").split())).strip()
         if mot and not e.get("image") and re.search(_motif_element(mot), libre, re.I):
-            _faute(fautes, "§3 bis", "« %s » nommé sans carte ni image dans ce clip : H3 l'invente" % mot, clip)
+            _faute(fautes, "§3 bis", "« %s » nommé sans carte ni image dans ce clip : H3 l'invente" % mot, clip, cle="sans_carte")
 
 
-def controler(demande: dict, noms=(), tour=None, elements=(), apercu=False) -> list:
+def controler(demande: dict, noms=(), tour=None, elements=(), apercu=False, personnes=None) -> list:
     """[{regle: "§x", quoi, niveau}] ; liste vide = rien à redire. `noms` : les noms des fiches (aucun ne va à H3) ;
     `tour` : None = deviné (une demande de tour360_chaine porte `latent_avant`) ; `elements` : [{nom, image}] du
     clip (`elements_du_plan`), en Ref2VA chacun nommé sans image est une faute ; `apercu` : un aperçu du tour, dont
     les longueurs (tour360_chaine.APERCU) sont hors de la grille 17k+5 : écart connu pour CES longueurs seulement,
-    toute autre longueur hors grille reste une faute."""
+    toute autre longueur hors grille reste une faute. `personnes` : le nombre de fiches de personne du clip (les
+    locuteurs sont numérotés par film, _repliques) ; None = S1, S2… sans trou."""
     if tour is None:
         tour = "latent_avant" in demande
     fautes = []
     noeuds = [(k, nd) for k, nd in sorted((demande.get("graphe") or {}).items())
               if isinstance(nd, dict) and nd.get("class_type") in NOEUDS_H3]
     if not noeuds:
-        _faute(fautes, "§1", "aucun nœud H3 dans le graphe")
+        _faute(fautes, "§1", "aucun nœud H3 dans le graphe", cle="noeud_h3")
     for k, nd in noeuds:
         e = nd.get("inputs") or {}
         texte = str(e.get("prompt") or "")
         clip = k if len(noeuds) > 1 else None
         entrees = _entrees(nd)
         if not texte.strip():
-            _faute(fautes, "§1", "invite vide", clip)
+            _faute(fautes, "§1", "invite vide", clip, cle="invite_vide")
             continue
         if nd["class_type"] == NOEUD_REFS:
             if entrees["Picture"] > tour360.IMAGES_MAX:
                 _faute(fautes, "§3 bis", "%d images (%d au plus, clés comprises)"
-                       % (entrees["Picture"], tour360.IMAGES_MAX), clip)
+                       % (entrees["Picture"], tour360.IMAGES_MAX), clip, cle="images_max")
             _references(fautes, texte, entrees, tour, clip)
             _sans_carte(fautes, texte, elements, clip)
         else:
             for kind, n in sorted({(m.group(1), int(m.group(2))) for m in _ETIQUETTE.finditer(texte)}):
                 if kind != "Picture" or n > entrees["Picture"]:
                     _faute(fautes, "§1", "<%s %d> hors du Ref2VA (%d image(s) clé)"
-                           % (kind, n, entrees["Picture"]), clip)
+                           % (kind, n, entrees["Picture"]), clip, cle="etiquette_hors_ref2va")
             _base_en(fautes, texte, entrees["Picture"], clip)
         # Les plans se comptent dans la description (« appears in [Shot 1] », « (from [Shot 1]) » ailleurs) :
         # detailed_description en Ref2VA, integrated_multimodal_description en base-en, sinon tout le texte.
@@ -263,15 +347,16 @@ def controler(demande: dict, noms=(), tour=None, elements=(), apercu=False) -> l
             m = re.search(r"^integrated_multimodal_description:(.*?)(?=^overall_soundscape:|^non_diegetic_music:|\Z)",
                           texte, re.M | re.S)
             _plans(fautes, m.group(1) if m else texte, clip)
-        _repliques(fautes, texte, clip)
+        _repliques(fautes, texte, clip, personnes)
         libre = _hors_repliques(texte)
         for nom in noms:
             # mot entier, accents facultatifs (video_h3._motif_nom) : « Leo » n'est pas dans « leopard »
             if nom and re.search(video_h3._motif_nom(str(nom)), libre, re.I):
-                _faute(fautes, "§3", "le nom « %s » va jusqu'à H3" % nom, clip)
+                _faute(fautes, "§3", "le nom « %s » va jusqu'à H3" % nom, clip, cle="nom")
         if re.search(r"\bdegrees?\b|°|without moving forward", texte, re.I):
             _faute(fautes, "§4", "caméra en degrés ou « without moving forward », pas dans la tournure du guide"
-                   + (" (phrase de tour360._invite_clip)" if _DEGRES_TOUR.search(texte) else ""), clip)
+                   + (" (phrase de tour360._invite_clip d'avant le 09/10)" if _DEGRES_TOUR.search(texte) else ""),
+                   clip, cle="degres")
         if "length" in e:
             try:
                 video_h3.lire_longueur_plan(e["length"])
@@ -279,7 +364,7 @@ def controler(demande: dict, noms=(), tour=None, elements=(), apercu=False) -> l
                 # seules les longueurs d'aperçu sont excusées ; toute autre longueur hors grille reste une faute
                 if apercu and str(e["length"]).strip() in {str(n) for n in tour360_chaine.APERCU["longueurs"]}:
                     _faute(fautes, "§5", "aperçu du tour hors de la grille (tour360_chaine.APERCU %s) : %s (%r images)"
-                           % (tour360_chaine.APERCU["longueurs"], exc, e["length"]), clip, ECART_CONNU)
+                           % (tour360_chaine.APERCU["longueurs"], exc, e["length"]), clip, ECART_CONNU, cle="longueur")
                 else:
-                    _faute(fautes, "§5", "%s (%r images)" % (exc, e["length"]), clip)
+                    _faute(fautes, "§5", "%s (%r images)" % (exc, e["length"]), clip, cle="longueur")
     return fautes

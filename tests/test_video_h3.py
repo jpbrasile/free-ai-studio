@@ -507,6 +507,225 @@ def test_un_clip_permis_part_et_se_suit_comme_une_video(h3, monkeypatch):
     assert j["video"]["mode"] == "premiere" and j["video"]["carte"] == h3.video_h3.GPU
 
 
+def _clip_lance(h3, monkeypatch, texte):
+    _autoriser(h3)
+    h3.video_h3.poids_noter(True)
+    monkeypatch.setattr(h3, "modal_configured", lambda: True)
+    monkeypatch.setattr(h3.video_h3, "a_traduire", lambda p: False)
+    lance = []
+    monkeypatch.setattr(h3, "run_video_h3", lambda *a: lance.append(a))
+    r = client(h3).post("/video-h3/creer", headers=CLE, json=demande(image_paroles=texte))
+    assert r.status_code == 200, r.text
+    return lance, h3.read_job(r.json()["id"])
+
+
+def test_controle_h3_une_regle_a_brancher_part_et_se_note_dans_la_fiche(h3, monkeypatch):
+    """W2 (09/10) : la caméra en degrés (§4) n'est pas encore branchée : le clip part, la faute est notée."""
+    assert "degres" in h3.controle_h3.REGLES_A_BRANCHER
+    lance, job = _clip_lance(h3, monkeypatch, "A woman walks in the rain; the camera turns about 60 degrees.")
+    assert len(lance) == 1
+    c = job["controle_h3"]
+    assert c["bloquant"] is False and c["a_brancher"] >= 1
+    assert any(f["cle"] == "degres" and f["niveau"] == h3.controle_h3.FAUTE for f in c["fautes"])
+
+
+def test_controle_h3_une_regle_branchee_refuse_avant_l_envoi(h3, monkeypatch):
+    """Une réplique sans [Langue] (§5, `repliques`, branchée) : 409, rien ne part, aucun travail écrit."""
+    assert "repliques" in h3.controle_h3.REGLES_BLOQUANTES
+    _autoriser(h3)
+    h3.video_h3.poids_noter(True)
+    monkeypatch.setattr(h3, "modal_configured", lambda: True)
+    monkeypatch.setattr(h3.video_h3, "a_traduire", lambda p: False)
+    lance = []
+    monkeypatch.setattr(h3, "run_video_h3", lambda *a: lance.append(a))
+    avant = set(h3.JOBS.glob("*"))
+    r = client(h3).post("/video-h3/creer", headers=CLE,
+                        json=demande(image_paroles="A woman says <d>hello</d> in the rain."))
+    assert r.status_code == 409, r.text
+    # une phrase (revue W2, 3) : la page et le scénario n'affichent `detail` que s'il est une chaîne
+    d = r.json()["detail"]
+    assert isinstance(d, str) and "refusée avant l'envoi" in d and "repliques" in d and "sans [Langue]" in d, d
+    assert lance == [] and set(h3.JOBS.glob("*")) == avant
+
+
+def test_controle_h3_en_panne_ne_retient_pas_le_clip(h3, monkeypatch):
+    def casse(*a, **k):
+        raise RuntimeError("règle cassée")
+
+    monkeypatch.setattr(h3.controle_h3, "controler", casse)
+    lance, job = _clip_lance(h3, monkeypatch, "A woman walks in the rain.")
+    assert len(lance) == 1
+    assert job["controle_h3"]["bloquant"] is False and "règle cassée" in job["controle_h3"]["erreur"]
+
+
+@pytest.mark.parametrize("cas", ["bloquante", "a_brancher"])
+def test_le_groupe_d_un_tour_passe_par_le_controle_h3(h3, monkeypatch, cas):
+    """Revue W2, 6 : la route du groupe de tour contrôle sa demande (la vraie invite du groupe 1 du tour v15d). Une
+    faute bloquante (réplique sans [Langue]) : 409, aucun travail ; une faute à brancher (« keep moving ») : le
+    groupe part et la faute est dans sa fiche."""
+    invite = json.loads((Path(__file__).parent / "fixtures" / "invites_tour_v15d.json").read_text(
+        encoding="utf-8"))["invites"][0]
+    fin = "while the flames keep moving and the people walk slowly through the room with natural steps."
+    assert fin in invite
+    invite = invite.replace(fin, "while the people keep moving." if cas == "a_brancher"
+                            else "while a man says <d>hello</d>.")
+    images = max(int(n) for n in re.findall(r"<Picture (\d+)>", invite))
+    demande = {"graphe": h3.video_h3.graphe("references", invite, 124, 11, images), "longueur": 124}
+    _autoriser(h3)
+    h3.video_h3.poids_noter(True)
+    monkeypatch.setattr(h3, "modal_configured", lambda: True)
+    etat = {"id": "b" * 32, "nom": "Château", "ou": "modal", "groupes": [{"clips": [{"a": -30, "b": 30}]}]}
+    monkeypatch.setattr(h3, "_tour360_lire", lambda fid, tid: etat)
+    monkeypatch.setattr(h3, "_tour360_dossier", lambda fid, tid: Path("tour"))
+    monkeypatch.setattr(h3.tour360.Tour, "_groupes", lambda self: None)
+    monkeypatch.setattr(h3.tour360, "demande_du_groupe", lambda *a: demande)
+    monkeypatch.setattr(h3.tour360_chaine, "construire_script", lambda d: "print(1)")
+    lances = []
+    monkeypatch.setattr(h3, "run_video_h3", lambda jid, *a, **k: lances.append(jid))
+    avant = set(h3.JOBS.glob("*"))
+    r = client(h3).post("/video-h3/fiches/%s/tour360/%s/groupe/0" % ("a" * 12, etat["id"]), headers=CLE)
+    if cas == "bloquante":
+        assert r.status_code == 409, r.text
+        assert "rien n'est loué" in r.json()["detail"] and "repliques" in r.json()["detail"]
+        assert set(h3.JOBS.glob("*")) == avant and lances == []
+        return
+    assert r.status_code == 200, r.text
+    fiche = h3.read_job(r.json()["id"])
+    assert fiche["controle_h3"]["bloquant"] is False
+    assert [f["cle"] for f in fiche["controle_h3"]["fautes"]] == ["keep_moving"]
+
+
+def test_les_noms_du_tour_sont_ceux_de_ses_personnages(h3):
+    etat = {"personnage": {"fiche": "f1", "pres_de": "table"},
+            "plans": [{"personnage": {"nom": "Leila", "x": 1}}, {"personnage": {"nom": "Leila"}}, {"x": 2}]}
+    assert h3._noms_du_tour(etat) == ["Leila"]
+    assert h3._noms_du_tour({}) == []
+
+
+# Deux plans réels jugés « ok », que le dépliage d'aujourd'hui enverrait avec une faute (rejeu de dsh3-97, 09/10) :
+# le texte et les éléments de tests/fixtures/films_auto_plans.json, l'ambiance et l'enchaînement du film vivant
+# (config/h3-films-auto, lus le 09/10 ; la fixture ne les garde pas).
+FILMS_PLANS = json.loads((Path(__file__).parent / "fixtures" / "films_auto_plans.json").read_text(encoding="utf-8"))["films"]
+PLANS_REELS = {
+    # 14a099 plan 1, suivi d'une « suite » : premiere_derniere, le nom de la fiche reste un nom (§3 `nom`).
+    "14a099": ("14a0994b494640f5b49c36b19745a56a", [1, 2], ["Click of a switch, hum of electricity",
+                                                            "Sound of crashing waves, boat engine humming"],
+               ["coupe", "suite"], "nom"),
+    # 661320 plan 4, Pixel nommé, une coupe ensuite : references, l'ambiance du découpage (§5 `fond_continu`).
+    "661320": ("661320250521489facaf554a5abe6171", [4], ["Crickets chirping, soft electronic hum"], ["coupe"],
+               "fond_continu"),
+}
+
+
+@pytest.mark.parametrize("etiquette", ["lue", "refusee"])
+@pytest.mark.parametrize("film", sorted(PLANS_REELS))
+def test_un_plan_reel_deplie_part_et_note_sa_faute(h3, monkeypatch, tmp_path, film, etiquette):
+    """dsh3-14 (09/10, a) : `nom` et `fond_continu` bloquaient un chemin réel, comme `mots` et `sections` : elles
+    sont à brancher (cause dans REGLES_A_BRANCHER), le clip part et la faute est notée dans sa fiche. L'étiquette de
+    la fiche refusée par le juge (« son nom reste », _etiquettes_assurer) est l'autre chemin réel du nom."""
+    cle = PLANS_REELS[film][-1]
+    assert cle in h3.controle_h3.REGLES_A_BRANCHER and cle not in h3.controle_h3.REGLES_BLOQUANTES
+    jid, lances = _maitre_reel(h3, monkeypatch, tmp_path, film, etiquette)
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE,
+                        json={"plans": [1], "developper": False})
+    assert r.status_code == 200, r.text
+    job = h3.read_job(r.json()["clips"][0])
+    notees = [f for f in job["controle_h3"]["fautes"] if f["cle"] == cle]
+    if cle == "nom" and etiquette == "lue":
+        assert notees == [], notees   # l'étiquette remplace le nom : ce chemin ne fait pas la faute
+    else:
+        assert notees and all(f["niveau"] == h3.controle_h3.FAUTE for f in notees), job["controle_h3"]
+    for _ in range(50):
+        if lances:
+            break
+        time.sleep(0.05)
+    assert lances == r.json()["clips"]
+
+
+def test_deplier_controle_tous_les_plans_avant_le_premier_travail(h3, monkeypatch, tmp_path):
+    """Revue W2, 1 : le plan 2 porte une réplique sans [Langue] (`repliques`, bloquante) ; le plan 1 est bon. 409,
+    aucun travail écrit, rien ne part (avant, le travail du plan 1 restait écrit et jamais lancé)."""
+    jid, lances = _maitre_reel(h3, monkeypatch, tmp_path, "14a099", "lue",
+                               {2: lambda p: dict(p, image_paroles=p["image_paroles"] + " A man says <d>hello</d>.")})
+    avant = set(h3.JOBS.glob("*"))
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE,
+                        json={"plans": [1, 2], "developper": False})
+    assert r.status_code == 409, r.text
+    assert set(h3.JOBS.glob("*")) == avant
+    time.sleep(0.2)
+    assert lances == []
+    d = r.json()["detail"]
+    assert isinstance(d, str) and "rien n'est loué" in d and "repliques" in d, d
+
+
+def _maitre_reel(h3, monkeypatch, tmp_path, film, etiquette, retouches=None):
+    """Un maître réussi fait des plans réels de PLANS_REELS[film] (retouches : {numéro: plan -> plan}), prêt à
+    déplier ; rend son identifiant et la liste des travaux lancés. `film` peut aussi être un film écrit ici :
+    {"plans": [...], "fiches": [{"nom": …}]}."""
+    v = h3.video_h3
+    _autoriser(h3)
+    v.poids_noter(True)
+    monkeypatch.setattr(h3, "modal_configured", lambda: True)
+    if isinstance(film, dict):
+        reel = film
+        plans = [dict(p, camera=v.lire_camera(None)) for p in film["plans"]]
+    else:
+        fid, nums, ambiances, enchainements, _ = PLANS_REELS[film]
+        reel = FILMS_PLANS[fid]
+        plans = [dict(reel["plans"][n - 1], ambiance=a, enchainement=e, camera=v.lire_camera(None))
+                 for n, a, e in zip(nums, ambiances, enchainements)]
+    plans = [(retouches or {}).get(k, lambda p: p)(p) for k, p in enumerate(plans, 1)]
+    fiches = []
+    for f in reel["fiches"]:
+        fiches.append(v.fiche_creer(f["nom"], "x")["id"])
+        v.fiche_poser_image(fiches[-1], "face", PNG)
+    film_mp4 = tmp_path / "maitre.mp4"
+    film_mp4.write_bytes(b"MAITRE")
+    jid = "f" * 32
+    h3.write_job(jid, {"id": jid, "status": "succeeded", "jugement": {"verdict": "ok", "defauts": []},
+                       "video": {"moteur": "MiniMax H3 (ComfyUI)", "maitre": {
+                           "plans": plans, "debuts_s": [2.6 * k for k in range(len(plans))], "longueur": 124,
+                           "commun": {"fiches": fiches, "definition": "480p"}}}})
+    monkeypatch.setattr(h3, "_video_h3_octets", lambda j: film_mp4 if j == jid else None)
+    monkeypatch.setattr(h3.montage, "coupes_vues", lambda f, seuil=0.3: [])
+    monkeypatch.setattr(h3.montage, "image_numero", lambda f, n: base64.b64decode(PNG))
+    monkeypatch.setattr(h3.montage, "recadrer_image", lambda image, l, h: base64.b64decode(PNG))
+    monkeypatch.setattr(h3, "_avec_objets_clefs", lambda plans, corps: asyncio.sleep(0, {"ajoutes": [],
+                                                                                         "sans_fiche": []}))
+    lances = []
+    monkeypatch.setattr(h3, "run_video_h3", lambda j, *a: lances.append(j))
+
+    async def juge(consigne, quoi="", images=None, modele=""):
+        if etiquette == "refusee":
+            raise h3.HTTPException(503, "juge absent")
+        return "the man in a navy coat"
+    monkeypatch.setattr(h3, "_chat_du_studio", juge)
+    return jid, lances
+
+
+@pytest.mark.parametrize("texte, cle", [
+    ("James sits on the bench and says « Is this seat taken? »", None),
+    ("James sits on the bench. <Subject 3> (S3) says, <d>[English] Is this seat taken?</d>", "locuteurs"),
+])
+def test_un_plan_deplie_qui_ne_nomme_que_la_seconde_personne_parle_en_s1(h3, monkeypatch, tmp_path, texte, cle):
+    """Revue W2 de dsh3-14 (locuteurs) : film à deux personnes (Léa, James), un plan qui ne montre et ne fait parler
+    que James. Le clip ne reçoit que la fiche de James (nomme_la_fiche) et attribuer_repliques numérote par rang parmi
+    les fiches du CLIP : James y est (S1), pas (S2) ; aucune faute `locuteurs`. Un (S3) tapé à la main : 409."""
+    film = {"plans": [{"image_paroles": "Léa walks along the shore.", "ambiance": "Waves.", "enchainement": "coupe"},
+                      {"image_paroles": texte, "ambiance": "Waves.", "enchainement": "coupe"}],
+            "fiches": [{"nom": "Léa"}, {"nom": "James"}]}
+    jid, lances = _maitre_reel(h3, monkeypatch, tmp_path, film, "lue")
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE, json={"plans": [2], "developper": False})
+    if cle:
+        assert r.status_code == 409 and cle in r.json()["detail"] and "S3" in r.json()["detail"], r.text
+        return
+    assert r.status_code == 200, r.text
+    job = h3.read_job(r.json()["clips"][0])
+    assert [f["nom"] for f in job["video"]["fiches"]] == ["James"], job["video"].get("fiches")
+    assert "(S1)" in job["video"]["invite"] and "(S2)" not in job["video"]["invite"], job["video"]["invite"]
+    assert not [f for f in job["controle_h3"]["fautes"] if f["cle"] == "locuteurs"], job["controle_h3"]
+
+
 def test_l_echec_d_un_clip_est_encaisse_et_explique(h3, monkeypatch):
     """Le temps de location compte même quand le clip échoue."""
     monkeypatch.setattr(h3, "modal_configured", lambda: True)
@@ -1541,6 +1760,10 @@ def test_en_mode_references_le_clip_part_traduit(h3, monkeypatch):
     v = r.json()["video"]
     assert v["invite"].startswith("The camera holds a static shot throughout. In a café she says (S1) <d>[French] Bonjour.</d> " + h3.video_h3.SEULES_REPLIQUES + " Sound: Café chatter.")
     assert v["traduit_en_anglais"] is True
+    # Mode Références à la main (W2, 09/10) : sans les six sections, il part (`sections` à brancher), la faute notée.
+    ctl = h3.read_job(r.json()["id"])["controle_h3"]
+    assert "sections" in h3.controle_h3.REGLES_A_BRANCHER and ctl["bloquant"] is False
+    assert any(f["cle"] == "sections" and f["niveau"] == h3.controle_h3.FAUTE for f in ctl["fautes"])
     # Un refus du chat : rien ne part.
     monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteur(503, {}, {}))
     r = client(h3).post("/video-h3/creer", headers=CLE, json=demande(mode="references", images=[PNG]))
@@ -2481,6 +2704,10 @@ def test_un_scenario_se_tourne_plan_par_plan_et_se_recolle(h3, monkeypatch, tmp_
     (j1, p1, r1, v1), (j2, p2, r2, v2) = tournes
     # Le premier plan, avec la fiche, part traduit ; la suite part de sa dernière image et s'y recolle.
     assert p1 is None and v1["mode"] == "references" and v1["traduit_en_anglais"] is True
+    # Histoire courte (W2, 09/10) : une description de moins de 350 mots part (`mots` à brancher), la faute notée.
+    ctl = h3.read_job(j1)["controle_h3"]
+    assert "mots" in h3.controle_h3.REGLES_A_BRANCHER and ctl["bloquant"] is False
+    assert any(f["cle"] == "mots" and f["niveau"] == h3.controle_h3.FAUTE for f in ctl["fautes"])
     # Le nom, même traduit sans accent, devient <Subject 1> : dit tel quel, il a été récité.
     assert v1["invite"].startswith("subject_definitions:") and "<Subject 1> walks" in v1["invite"]
     # Propriétaire, 03/10 : « les attributs sont toujours avec des images, jamais en texte ».
@@ -3475,6 +3702,41 @@ def test_un_scenario_a_deux_pose_la_musique_des_le_plan_voulu(h3, monkeypatch, s
     assert sc["fins_images"] == [124, 248, 372]
     assert sc["film"] == "e" * 32 and sc["film_sans_musique"] == sc["travaux"][2]
     assert sc["fiches"] == [lea, james] and sc["musique"]["a_partir_du_plan"] == 2
+
+
+def test_un_plan_de_scenario_refuse_par_le_controle_dit_sa_faute_en_clair(h3, monkeypatch, sans_regles,
+                                                                         sans_depart_auto):
+    """Revue W2, 3 : le refus du contrôle H3 arrive au scénario en phrase (« Plan 2 : … repliques … »), jamais en
+    dict recopié ; le plan 1 est tourné, le plan 2 ne part pas."""
+    v = h3.video_h3
+    _autoriser(h3)
+    v.poids_noter(True)
+    monkeypatch.setattr(h3, "modal_configured", lambda: True)
+    monkeypatch.setattr(v, "a_traduire", lambda p: False)
+    lea = v.fiche_creer("Léa", "x")["id"]
+    v.fiche_poser_image(lea, "face", PNG)
+    plans = [{"image_paroles": "Léa marche", "ambiance": "", "enchainement": "coupe"},
+             {"image_paroles": "Léa s'arrête. A man says <d>hello</d>.", "ambiance": "", "enchainement": "coupe"}]
+    tournes = []
+
+    def tourner(jid, *a):
+        job = h3.read_job(jid)
+        tournes.append(jid)
+        job["video"]["secondes"] = 5.17
+        job["status"] = "succeeded"
+        h3.write_job(jid, job)
+
+    monkeypatch.setattr(h3, "run_video_h3", tourner)
+    fils, vrai = [], h3.run_scenario_h3
+    monkeypatch.setattr(h3, "run_scenario_h3", lambda *a: fils.append(a))
+    r = client(h3).post("/video-h3/scenario/tourner", headers=CLE,
+                        json={"plans": plans, "fiches": [lea], "langues": {lea: "French"}, "longueur": 124})
+    assert r.status_code == 200, r.text
+    vrai(*fils[0])
+    sc = v.scenario_lire(r.json()["id"])
+    assert sc["etat"] == "échoué" and len(tournes) == 1, sc
+    assert sc["erreur"].startswith("Plan 2 : Demande H3 refusée avant l'envoi") and "repliques" in sc["erreur"]
+    assert "{" not in sc["erreur"], sc["erreur"]
 
 
 # --- 11. Juger, corriger, rejouer un scénario tourné (28/09) ---

@@ -205,6 +205,9 @@ def test_cartes_azimut_et_visibles(t3):
     assert "[keyframe completion + reference generation]" in texte and "pans right" in texte
     assert "<Picture 1> is the first frame" in texte and "Keeping its steady speed" in texte
     assert "Distant birds sing faintly." in texte and " no " not in texte                        # rien de ce qui n'est pas là
+    # sans degrés (§4, W2 du 09/10) : la clé d'arrivée se dit par la fin du pan
+    assert "degree" not in texte and "<Picture 2> is the last frame of [Shot 1], the view of the living room where " \
+        "the camera's pan to the right ends." in texte
     # clip enchaîné vers la gauche : la clé d'arrivée devient <Picture 1>, les cartes suivent, le sens s'inverse
     # le canapé, déjà dans le cadre au départ, est porté par le latent : ni carte ni étiquette
     texte, noms = t3.invite_clip(consigne, cartes, 30, -30, demi, suite=True)
@@ -212,6 +215,7 @@ def test_cartes_azimut_et_visibles(t3):
     assert "[video continuation + keyframe completion + reference generation]" in texte
     assert "<Picture 1> is the last frame" in texte and "<Picture 2>" in texte and "<Picture 3>" not in texte
     assert "first frame" not in texte and "pans left" in texte and "The pan slows and settles" in texte
+    assert "degree" not in texte and "pan to the left ends" in texte
     # un mur nu : aucun sujet, rien d'inventé
     texte, noms = t3.invite_clip(consigne, cartes, 150, 210, demi)
     assert noms == [] and "<Subject 2>" not in texte and "plain wall" in texte
@@ -245,6 +249,23 @@ def test_un_feu_bouge_et_un_personnage_se_nomme_par_ses_photos(t3):
     assert "last frame" not in texte and "the shot ends on" not in texte
     assert "the face and hair in <Picture 1>; the clothing and the whole figure in <Picture 2>" in texte
     assert "[video continuation + reference generation]" in texte
+
+
+def test_l_invite_d_un_clip_du_tour_passe_le_controle_h3(t3):
+    """Revue W2, 6 : la vraie sortie de invite_clip (tête, enchaînée, sans clé d'arrivée, sans arrêt), avec un
+    personnage nommé, ne fait aucune faute : ni degrés (`degres`), ni « is a » (`is_A`), ni rien d'autre."""
+    controle_h3 = importlib.import_module("controle_h3")
+    demi = math.degrees(math.atan(1344 / 2 / 904.0))
+    consigne = {"piece": "the great hall", "ambiance": "Crackling fire."}
+    feu = {"nom": "cheminee", "description": "A stone fireplace with a blazing log fire", "a0": -5.0, "a1": 5.0}
+    banc = {"nom": "banc", "description": "A dark oak bench", "a0": 20.0, "a1": 30.0}
+    leila = {"nom": "perso", "personne": True, "images": ["perso_visage", "perso_tenue"], "a0": 18.0, "a1": 22.0,
+             "description": "a young woman, wearing a green velvet gown", "action": "winding a ribbon around her fingers"}
+    for options in ({}, {"suite": True}, {"suite": True, "fin_cle": False}, {"arret": False}):
+        texte, _ = t3.invite_clip(consigne, [feu, banc, leila], -30, 30, demi, **options)
+        images = max(int(n) for n in re.findall(r"<Picture (\d+)>", texte))
+        demande = {"graphe": controle_h3.video_h3.graphe("references", texte, 124, 11, images)}
+        assert controle_h3.controler(demande, noms=["Leila"]) == [], options
 
 
 def test_les_gros_plans_du_visage_et_les_photos_en_pied_disent_leur_role(t3):
@@ -341,7 +362,8 @@ def test_un_personnage_qui_ne_fait_que_sortir_au_debut_d_un_clip_enchaine_n_y_es
     # sans épingle de fin, la vue d'arrivée reste en référence (07/10, château : 60° sans image des murs découverts)
     texte, images = t3.invite_clip({"piece": "the great hall"}, cartes, -4.9, 55.1, demi, suite=True, fin_cle=False,
                                    vue_fin=True)
-    assert "<Picture 1> is the view of the great hall near the end of [Shot 1]" in texte
+    assert "<Picture 1> is the view of the great hall near the end of [Shot 1], close to where the camera's pan to " \
+        "the right ends." in texte and "degree" not in texte
     assert "<Subject 1> is the great hall seen in <Picture 1>" in texte
     assert "<Picture 1> ([Shot 1] near the end): partially_preserved" in texte
     assert "close to the framing of <Picture 1>" in texte and "ends on <Picture 1>" not in texte

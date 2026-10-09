@@ -924,12 +924,13 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
     dernier = "[Shot 3]" if coupe else "[Shot 1]"
     defs = ([] if suite else ["%s is the first frame of [Shot 1], the view of %s before the camera turns."
                               % (p0, piece)])
+    # sans degrés (skill h3-syntaxe §4, rejeu W2 du 09/10 : 41 demandes de tour) : l'amplitude est dans `mouvement`
     if p1:
-        defs.append("%s is the last frame of %s, the view of %s after the camera has turned about %d degrees "
-                    "to the %s." % (p1, dernier, piece, round(abs(b - a)), sens))
+        defs.append("%s is the last frame of %s, the view of %s where the camera's pan to the %s ends."
+                    % (p1, dernier, piece, sens))
     if pv:
-        defs.append("%s is the view of %s near the end of %s, after the camera has turned about %d degrees to "
-                    "the %s." % (pv, piece, dernier, round(abs(b - a)), sens))
+        defs.append("%s is the view of %s near the end of %s, close to where the camera's pan to the %s ends."
+                    % (pv, piece, dernier, sens))
     vu = " and ".join(p for p in (p0, p1, pv) if p)
     defs.append("<Subject 1> is %s%s, with its walls, floor, ceiling and light."
                 % (piece, " seen in %s" % vu if vu else " as the camera turns through it"))

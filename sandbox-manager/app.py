@@ -34,6 +34,7 @@ import coffre
 # cellules (PLAN.md 17.4). Rien n'y tourne sur cet ordinateur.
 import colab_pont
 import composite
+import controle_h3
 import depenses
 # Les derniers travaux de /video, /chanson et /dialogue : une page rechargee
 # retrouve ce qu'elle suivait (friction du 23/09/2026).
@@ -4391,6 +4392,57 @@ def _lancer_h3(plan: dict, precedent: Optional[str] = None, retirer: int = 0, ou
     return read_job(jid)
 
 
+def _controle_h3(jid: str, demande: dict, noms=(), apercu: bool = False, personnes=None) -> dict:
+    """controle_h3 sur la demande au départ (W2, 09/10). Règle par règle (propriétaire, par dsh3-14) : une faute d'une
+    règle de controle_h3.REGLES_BLOQUANTES refuse le départ (409, rien ne part, aucun travail écrit) ; les autres
+    (`a_brancher`) et les écarts connus vont dans la fiche du travail (`controle_h3`) et une ligne `controle_h3` au
+    journal du serveur. Une erreur du contrôle lui-même est dite et ne retient jamais le clip. Pas d'éléments du
+    plan ici : le §3 bis n'y est pas jugé. Le refus est une phrase (la page et le scénario n'affichent `detail` que
+    s'il est une chaîne, revue W2, 3) : chaque faute bloquante, sa règle, sa clé et ce qui ne va pas ; toutes les
+    fautes vont au journal. `personnes` : le nombre de fiches de personne du clip (locuteurs numérotés par film)."""
+    try:
+        fautes = controle_h3.controler(demande, noms=[str(n) for n in noms if n], apercu=apercu, personnes=personnes)
+    except Exception as exc:  # noqa: BLE001 -- le contrôle en panne ne doit jamais arrêter un clip
+        log.warning("controle_h3 %s : contrôle impossible (%r)", jid, exc)
+        return {"bloquant": False, "erreur": repr(exc)[:300]}
+    bloquantes = controle_h3.bloquantes(fautes)
+    if fautes:
+        log.info("controle_h3 %s : %d faute(s), %d bloquante(s) : %s", jid, len(fautes), len(bloquantes),
+                 " | ".join("%s %s %s" % (f["regle"], f["cle"], f["quoi"][:120]) for f in fautes)[:1500])
+    if bloquantes:
+        raise HTTPException(409, ("Demande H3 refusée avant l'envoi (skill h3-syntaxe), rien n'est loué : " + " ; ".join(
+            "%s %s : %s" % (f["regle"], f["cle"], f["quoi"]) for f in bloquantes))[:1500])
+    return {"bloquant": False, "fautes": fautes, "a_brancher": len(controle_h3.a_brancher(fautes))}
+
+
+def _controle_du_plan(jid: str, plan: dict, demande=None) -> dict:
+    """_controle_h3 sur un plan préparé (video_h3.preparer) : les noms de ses fiches et son nombre de personnes."""
+    fiches = [f for f in plan["resume_public"].get("fiches") or [] if isinstance(f, dict)]
+    personnes = 0
+    for f in fiches:
+        try:
+            personnes += not video_h3.fiche_est_objet(video_h3.fiche_lire(f["id"]))
+        except (ValueError, KeyError, TypeError):
+            personnes += 1   # illisible : comptée comme une personne, le contrôle ne refuse pas sur un doute
+    return _controle_h3(jid, plan["demande"] if demande is None else demande, [f.get("nom") for f in fiches],
+                        personnes=personnes if fiches else None)
+
+
+def _noms_du_tour(etat: dict) -> list:
+    """Les noms des personnages d'un tour (fiche et plans), pour que controle_h3 dise un nom qui va jusqu'à H3."""
+    noms, pile = [], [etat]
+    while pile:
+        x = pile.pop()
+        if isinstance(x, dict):
+            p = x.get("personnage")
+            if isinstance(p, dict) and isinstance(p.get("nom"), str) and p["nom"] not in noms:
+                noms.append(p["nom"])
+            pile.extend(x.values())
+        elif isinstance(x, list):
+            pile.extend(x)
+    return noms
+
+
 def _travail_h3(plan: dict, precedent: Optional[str] = None, retirer: int = 0, ou: str = "modal"):
     """Controles, puis la fiche du travail ; rend (jid, arguments de run_video_h3).
     Le scenario tourne s'en sert pour attendre chaque plan avant le suivant."""
@@ -4408,6 +4460,7 @@ def _travail_h3(plan: dict, precedent: Optional[str] = None, retirer: int = 0, o
         "internet": ou == "modal", "status": "queued", "created_at": time.time(), "artifacts": [],
         "video": resume,
         "titre": (resume["invite"][:60] or "Vidéo H3"),
+        "controle_h3": _controle_du_plan(jid, plan, demande),
     }
     if ou == "maison":
         # Le résumé vient de `preparer`, écrit pour Modal : ici, ni carte louée ni prix.
@@ -7751,6 +7804,11 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     _h3_peut(ou)
+    # Tous les plans contrôlés AVANT le premier travail écrit (revue W2, 1) : un refus du plan 2 laissait le travail
+    # du plan 1 écrit et jamais lancé. Le contrôle vient après la retouche et le développement (revue W2, 2) : le
+    # texte envoyé à H3 est développé d'après l'image de départ retouchée (_developper_plan(…, images[0], …)).
+    for plan in travaux:
+        _controle_du_plan("deplier-" + jid[:8], plan)
     lances = [_travail_h3(plan, ou=ou) for plan in travaux]
 
     def un_par_un():
@@ -8672,7 +8730,8 @@ def video_h3_tour360_groupe(fid: str, tid: str, k: int, authorization: Optional[
               "tour360": {"tour": tid, "groupe": k, "clips": groupe["clips"]}}
     fiche = {"id": jid, "provider": ou, "title": "Free AI Studio video H3", "gpu": True,
              "internet": ou == "modal", "status": "queued", "created_at": time.time(), "artifacts": [],
-             "video": resume, "titre": resume["invite"][:60]}
+             "video": resume, "titre": resume["invite"][:60],
+             "controle_h3": _controle_h3(jid, demande, _noms_du_tour(etat), apercu=etat.get("apercu") is True)}
     if ou == "maison":
         resume.update(carte="ici", cout_max_usd=0.0, prix_estime_usd=0.0)
         fiche.update(machine="comfy", attente_carte=True, provider_effective="maison",
