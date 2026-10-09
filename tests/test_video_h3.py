@@ -730,10 +730,11 @@ def test_la_correction_d_un_plan_deplie_nomme_les_fiches_et_les_elements(h3, mon
     ("James sits on the bench and says « Is this seat taken? »", None),
     ("James sits on the bench. <Subject 3> (S3) says, <d>[English] Is this seat taken?</d>", "locuteurs"),
 ])
-def test_un_plan_deplie_qui_ne_nomme_que_la_seconde_personne_parle_en_s1(h3, monkeypatch, tmp_path, texte, cle):
-    """Revue W2 de dsh3-14 (locuteurs) : film à deux personnes (Léa, James), un plan qui ne montre et ne fait parler
-    que James. Le clip ne reçoit que la fiche de James (nomme_la_fiche) et attribuer_repliques numérote par rang parmi
-    les fiches du CLIP : James y est (S1), pas (S2) ; aucune faute `locuteurs`. Un (S3) tapé à la main : 409."""
+def test_un_plan_deplie_qui_ne_nomme_que_la_seconde_personne_garde_son_s2(h3, monkeypatch, tmp_path, texte, cle):
+    """W2c (propriétaire, 09/10 : un numéro par personne, le même dans tout le film) : film à deux personnes (Léa,
+    James), un plan qui ne montre et ne fait parler que James. Le clip ne reçoit que la fiche de James
+    (nomme_la_fiche), mais James y reste (S2), son numéro du film ; aucune faute `locuteurs` (le contrôle compte les
+    deux personnes du film). Avant W2c, il y parlait en (S1). Un (S3) tapé à la main : 409, le film n'en a que 2."""
     film = {"plans": [{"image_paroles": "Léa walks along the shore.", "ambiance": "Waves.", "enchainement": "coupe"},
                       {"image_paroles": texte, "ambiance": "Waves.", "enchainement": "coupe"}],
             "fiches": [{"nom": "Léa"}, {"nom": "James"}]}
@@ -745,8 +746,44 @@ def test_un_plan_deplie_qui_ne_nomme_que_la_seconde_personne_parle_en_s1(h3, mon
     assert r.status_code == 200, r.text
     job = h3.read_job(r.json()["clips"][0])
     assert [f["nom"] for f in job["video"]["fiches"]] == ["James"], job["video"].get("fiches")
-    assert "(S1)" in job["video"]["invite"] and "(S2)" not in job["video"]["invite"], job["video"]["invite"]
+    assert "<Subject 1> (S2)" in job["video"]["invite"] and "(S1)" not in job["video"]["invite"], job["video"]["invite"]
+    assert job["video"]["personnes_film"] == 2
     assert not [f for f in job["controle_h3"]["fautes"] if f["cle"] == "locuteurs"], job["controle_h3"]
+
+
+def test_un_plan_de_scenario_sans_la_premiere_personne_garde_le_s2_du_film(sandbox):
+    """W2c, scénario : un plan dont le tableau d'éléments ne nomme que James perd la fiche de Léa
+    (personnes_du_plan) ; James y parle quand même en (S2), et le contrôle compte les deux personnes du film."""
+    app = sandbox
+    v = app.video_h3
+    lea, james = (v.fiche_creer(n, "x")["id"] for n in ("Léa", "James"))
+    for f in (lea, james):
+        v.fiche_poser_image(f, "face", PNG)
+    plans = v.verifier_plans([{"image_paroles": "Léa walks along the shore.", "ambiance": ""},
+                              {"image_paroles": "James sits on the bench and says « Is this seat taken? »",
+                               "ambiance": "", "elements": [{"nom": "James", "debut": "on the bench"}]}])
+    _, _, a_tourner = app._scenario_prepare({"fiches": [lea, james], "longueur": 124}, plans)
+    assert [t["payload"]["locuteurs_film"] for t in a_tourner] == [[lea, james]] * 2
+    plan = v.preparer(a_tourner[1]["payload"])
+    assert [f["nom"] for f in plan["resume_public"]["fiches"]] == ["James"]
+    assert "<Subject 1> (S2)" in plan["resume_public"]["invite"], plan["resume_public"]["invite"]
+    assert plan["resume_public"]["personnes_film"] == 2
+    assert not [f for f in app._controle_du_plan("w2c", plan)["fautes"] if f["cle"] == "locuteurs"]
+
+
+def test_le_numero_d_une_personne_est_son_rang_parmi_les_personnes_du_film(h3):
+    """W2c : numeros_du_film saute les objets du film ; sans liste du film, ou une personne du clip absente du film,
+    la numérotation du clip reste (rien de changé pour un clip fait à la main)."""
+    v = h3.video_h3
+    lanterne = v.fiche_creer("la lanterne", "x", genre="objet")["id"]
+    lea, james = (v.fiche_creer(n, "x")["id"] for n in ("Léa", "James"))
+    fiches = [v.fiche_lire(james), v.fiche_lire(lanterne)]
+    assert v.numeros_du_film(fiches, [lanterne, lea, james]) == ({0: 2}, 2)
+    assert v.numeros_du_film(fiches, None) == ({}, None)
+    assert v.numeros_du_film(fiches, [lea]) == ({}, None)
+    texte = "James says « Hello. »"
+    assert "(S2)" in v.attribuer_repliques(texte, [("James", "English")], numeros={0: 2})
+    assert "(S1)" in v.attribuer_repliques(texte, [("James", "English")])
 
 
 def test_l_echec_d_un_clip_est_encaisse_et_explique(h3, monkeypatch):

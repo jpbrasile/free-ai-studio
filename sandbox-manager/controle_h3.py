@@ -181,8 +181,9 @@ def _plans(fautes, texte, clip):
 def _repliques(fautes, texte, clip, personnes=None):
     """§5 : <d>[Langue] …</d> fermées ; locuteurs. Numérotation PAR FILM (propriétaire, 09/10) :
     video_h3.balises_paroles donne à chaque personne le même (Sx) dans tous les plans, un clip où seul le second
-    parle porte (S2) seul. `personnes` : combien de personnes le clip reçoit (ses fiches de personne) ; un (Sx) au-delà
-    n'est celui de personne. Sans ce nombre (invite écrite à la main, tour), S1, S2… sans trou."""
+    parle porte (S2) seul. `personnes` : combien de personnes compte le film (W2c), sinon le clip (ses fiches de
+    personne) ; un (Sx) au-delà n'est celui de personne. Sans ce nombre (invite écrite à la main, tour), S1, S2… sans
+    trou."""
     if texte.count("<d>") != texte.count("</d>"):
         _faute(fautes, "§5", "<d> et </d> en nombre différent", clip, cle="repliques")
     for m in video_h3._REPLIQUE_D.finditer(texte):
@@ -191,7 +192,7 @@ def _repliques(fautes, texte, clip, personnes=None):
     ids = sorted({int(s.strip()[1:]) for m in _LOCUTEUR.finditer(texte) for s in m.group(1).split(",")})
     if ids and personnes is not None:
         if ids[-1] > personnes or ids[0] < 1:
-            _faute(fautes, "§5", "identifiant de locuteur S%d : le clip n'a que %d personne(s)" % (ids[-1], personnes),
+            _faute(fautes, "§5", "identifiant de locuteur S%d : le film n'a que %d personne(s)" % (ids[-1], personnes),
                    clip, cle="locuteurs")
     elif ids and ids != list(range(1, len(ids) + 1)):
         _faute(fautes, "§5", "identifiants de locuteur %s : attendu S1 à S%d sans trou"

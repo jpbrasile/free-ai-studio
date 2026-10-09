@@ -4417,7 +4417,8 @@ def _controle_h3(jid: str, demande: dict, noms=(), apercu: bool = False, personn
 
 
 def _controle_du_plan(jid: str, plan: dict, demande=None) -> dict:
-    """_controle_h3 sur un plan préparé (video_h3.preparer) : les noms de ses fiches et son nombre de personnes."""
+    """_controle_h3 sur un plan préparé (video_h3.preparer) : les noms de ses fiches et son nombre de personnes ;
+    celui du film quand le plan le dit (W2c : les (Sx) sont numérotés par film)."""
     fiches = [f for f in plan["resume_public"].get("fiches") or [] if isinstance(f, dict)]
     personnes = 0
     for f in fiches:
@@ -4425,6 +4426,7 @@ def _controle_du_plan(jid: str, plan: dict, demande=None) -> dict:
             personnes += not video_h3.fiche_est_objet(video_h3.fiche_lire(f["id"]))
         except (ValueError, KeyError, TypeError):
             personnes += 1   # illisible : comptée comme une personne, le contrôle ne refuse pas sur un doute
+    personnes = plan["resume_public"].get("personnes_film") or personnes
     return _controle_h3(jid, plan["demande"] if demande is None else demande, [f.get("nom") for f in fiches],
                         personnes=personnes if fiches else None)
 
@@ -6605,7 +6607,9 @@ def _scenario_prepare(corps: dict, plans: list) -> tuple:
         payload = dict(commun, image_paroles=p["image_paroles"], ambiance=p["ambiance"], coupe_s=0, images=[],
                        elements=p.get("elements") or [],   # qui l'image de départ montre (01/10)
                        camera=p.get("camera"),             # le menu « Caméra » du plan (01/10)
-                       longueur=p.get("longueur") or commun.get("longueur"))   # sa « Durée », sinon celle du scénario
+                       longueur=p.get("longueur") or commun.get("longueur"),   # sa « Durée », sinon celle du scénario
+                       # Les fiches du film : le (Sx) de chacun y est compté (W2c), même quand le plan en retire une.
+                       locuteurs_film=commun["fiches"] or ([commun["fiche"]] if commun["fiche"] else []))
         if p["enchainement"] == "coupe" and p.get("image_depart"):
             # Parti de son image validée : H3 la suit à coup sûr ; les fiches ne
             # donnent plus que les voix, et la description de l'image passe à H3.
@@ -7796,7 +7800,9 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
                            image_paroles=texte_deplie.rstrip() + " " + video_h3.PERSONNE_D_AUTRE,
                            ambiance=plans[k].get("ambiance", ""),
                            camera=plans[k].get("camera"), definition=definition,
-                           longueur=plans[k].get("longueur") or video_h3.LONGUEUR_PAR_DEFAUT)
+                           longueur=plans[k].get("longueur") or video_h3.LONGUEUR_PAR_DEFAUT,
+                           # Le plan ne reçoit que les fiches qu'il nomme ; chacun garde son (Sx) du film (W2c).
+                           locuteurs_film=list(fiches_film))
             # Les photos des fiches avec l'image de départ, quand elles tiennent (comme un plan « coupe »
             # parti de son image, _scenario_prepare). Audit du 04/10 : en « premiere », H3 ne recevait que
             # l'image du maître, jamais les fiches (demandes du propriétaire du 29/09 et du 03/10). Le

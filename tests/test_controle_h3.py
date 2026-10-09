@@ -449,7 +449,7 @@ def test_locuteurs_numerotes_par_film(c):
     assert c.controler(ref(c, bon.replace("(S1)", "(S2)")), personnes=2) == []
     trop = c.controler(ref(c, bon.replace("(S1)", "(S3)")), personnes=2)
     assert [f["cle"] for f in trop] == ["locuteurs"] and c.bloquantes(trop) == trop
-    _un(trop, "§5", "S3 : le clip n'a que 2 personne(s)")
+    _un(trop, "§5", "S3 : le film n'a que 2 personne(s)")
     assert [f["cle"] for f in c.controler(ref(c, bon), personnes=0)] == ["locuteurs"]
 
 

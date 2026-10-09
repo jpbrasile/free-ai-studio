@@ -517,8 +517,35 @@ def _motif_nom(nom: str) -> str:
 _SANS_ARTICLE = re.compile(r"\b(?:the|a|an)\s+(<Subject \d+>)", re.I)
 
 
+def numeros_du_film(fiches: list, film) -> tuple:
+    """W2c (09/10) : le (Sx) de chaque personne du clip = son rang parmi les personnes du FILM (`film` : les
+    identifiants des fiches du film, dans leur ordre), le même dans tous les plans. Avant, le rang parmi les fiches du
+    clip : un plan déplié qui ne recevait que James le faisait parler en (S1), et sa voix était (S2) ailleurs.
+    Rend ({rang dans le clip : numéro}, nombre de personnes du film) ; ({}, None) sans liste du film, ou quand une
+    personne du clip n'y est pas (numérotation du clip, comme avant). Une fiche du film illisible compte comme une
+    personne, comme app._controle_du_plan."""
+    if not isinstance(film, list) or not film:
+        return {}, None
+    personnes = []
+    for fid in map(str, film):
+        try:
+            objet = fiche_est_objet(fiche_lire(fid))
+        except ValueError:
+            objet = False
+        if not objet and fid not in personnes:
+            personnes.append(fid)
+    numeros = {}
+    for k, f in enumerate(fiches):
+        if fiche_est_objet(f):
+            continue
+        if str(f.get("id")) not in personnes:
+            return {}, None
+        numeros[k] = personnes.index(str(f.get("id"))) + 1
+    return numeros, len(personnes)
+
+
 def attribuer_repliques(texte: str, sujets: list, garder_noms: bool = False, objets=(),
-                        audios=None, releve=None) -> str:
+                        audios=None, releve=None, numeros=None) -> str:
     """Plusieurs personnages (guide de MiniMax, ref-en.txt, 5.4) : `sujets` est la
     liste des (nom, langue) dans l'ordre des <Subject N>.
 
@@ -540,7 +567,8 @@ def attribuer_repliques(texte: str, sujets: list, garder_noms: bool = False, obj
     `<d>[…]`, l'émotion devient le ton écrit devant, forme du guide de MiniMax.
     `audios` : {rang : {langue : numéro de <Audio j>}} ; un personnage qui a DEUX voix
     dans le plan (une par langue) reçoit, à chaque réplique, celle de sa langue.
-    `releve` : liste où ajouter (rang, langue) de chaque réplique, dans l'ordre."""
+    `releve` : liste où ajouter (rang, langue) de chaque réplique, dans l'ordre.
+    `numeros` : {rang : numéro (Sx)} par film (numeros_du_film, W2c) ; sans lui, le rang parmi les fiches données."""
     texte = str(texte or "")
     repliques_vues = list(_PAROLES.finditer(texte))
     dans_une_replique = [(m.start(), m.end()) for m in repliques_vues]
@@ -568,7 +596,7 @@ def attribuer_repliques(texte: str, sujets: list, garder_noms: bool = False, obj
         # l'ordre de parole de chaque plan, Zib était (S1) au plan 5 et Leila (S1) au
         # plan 6, une suite qui reçoit la fin du plan 5, son compris ; « la voix change »
         # (le propriétaire). Guides de H3 : « The woman is Speaker 1. The man is Speaker 2 ».
-        locuteurs.setdefault(k, sum(1 for r in range(k) if r not in objets) + 1)
+        locuteurs.setdefault(k, (numeros or {}).get(k) or sum(1 for r in range(k) if r not in objets) + 1)
         fin_precedente = m.end()
     evenements = sorted([(a, b, "nom", k) for a, b, k in noms]
                         + [(m.start(), m.end(), "replique", m) for m in repliques_vues], key=lambda e: e[0])
@@ -5143,6 +5171,8 @@ def preparer(payload: dict, graine_hasard=None) -> dict:
     vivants = phrases_vivants(payload.get("elements"), [f["nom"] for f in fiches if not fiche_est_objet(f)])
     if vivants:
         image_paroles = (image_paroles.rstrip() + " " + vivants).strip()
+    # Le (Sx) de chaque personne compté sur le film (W2c), quand le plan dit les fiches du film.
+    numeros, personnes_film = numeros_du_film(fiches, payload.get("locuteurs_film"))
     if fiches:
         sujets = [(f["nom"], langues.get(f["id"], langue)) for f in fiches]
         # Une voix ne part qu'avec qui parle dans ce plan : envoyée à un personnage muet,
@@ -5161,9 +5191,9 @@ def preparer(payload: dict, graine_hasard=None) -> dict:
         audios = {k: dict(v, **{l: v.get(l, next(iter(v.values()))) for _k, l in dites if _k == k})
                   for k, v in voix_k.items()}
         image_paroles = attribuer_repliques(image_paroles, sujets, garder_noms=not refs, objets=objets,
-                                            audios=audios if refs else None)
+                                            audios=audios if refs else None, numeros=numeros)
         ambiance = attribuer_repliques(ambiance, sujets, garder_noms=not refs, objets=objets,
-                                       audios=audios if refs else None)
+                                       audios=audios if refs else None, numeros=numeros)
         # « holding the <Subject 3> » : la balise est le nom, sans article (guide MiniMax ;
         # remarque du propriétaire, 30/09).
         image_paroles, ambiance = (_SANS_ARTICLE.sub(r"\1", t) for t in (image_paroles, ambiance))
@@ -5335,6 +5365,7 @@ def preparer(payload: dict, graine_hasard=None) -> dict:
             "langue": langue,
             "fiche": {"id": fiches[0]["id"], "nom": fiches[0]["nom"]} if fiches else None,
             "fiches": [{"id": f["id"], "nom": f["nom"]} for f in fiches],
+            "personnes_film": personnes_film,   # W2c : les personnes du film, que le contrôle des (Sx) compte
             "decor_video": bool(lieu),   # la vue du décor est partie à H3 (03/10)
             "decor_son": bool(son_lieu),   # la piste son du lieu aussi (05/10)
             "images": longueur,
