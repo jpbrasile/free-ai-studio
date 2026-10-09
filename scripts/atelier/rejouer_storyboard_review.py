@@ -228,6 +228,7 @@ def relire_film(fid: str, film: dict, juge: dict, vivant, modules, chat=None, bu
         if chat is not None and (budget is None or budget[0] > 0):
             texte, ligne["developpe"], appels = developper(
                 p, fiches, chat, video_h3, REDEMANDES_DEVELOPPE if budget is None else budget[0])
+            ligne["texte_developpe"] = texte          # le texte d'origine si le développement n'a pas tenu
             ligne["noms"] = noms_perdus(p, noms, texte)
             sortie["appels"] += appels
             if budget is not None:
@@ -245,7 +246,9 @@ def relire_film(fid: str, film: dict, juge: dict, vivant, modules, chat=None, bu
         sortie["plans"].append(ligne)
     sortie["issues"] = sum(len(x["issues"]) for x in sortie["plans"])
     sortie["warnings"] = sum(len(x["warnings"]) for x in sortie["plans"])
-    sortie["faux_blocages"] = [x["plan"] for x in sortie["plans"] if x["juge"] == "ok" and x["issues"]]
+    # plans acceptés par le juge avec une issue : ils seraient bloqués si leur règle bloquait (ex-« faux_blocages »)
+    sortie["bloquerait_si_la_regle_bloquait"] = [x["plan"] for x in sortie["plans"]
+                                                 if x["juge"] == "ok" and x["issues"]]
     # ceux qui partiraient en 409 AUJOURD'HUI (jeu bloquant actuel), sans attendre storyboard_review
     sortie["faux_blocages_actuels"] = [x["plan"] for x in sortie["plans"] if x["juge"] == "ok"
                                        and any(f.get("bloque") for f in x["issues"])]
@@ -277,10 +280,12 @@ def texte_du_rapport(rapports: list, estimes: dict) -> str:
                  estimes["au_plus"]),
               "écarts au vrai dépliage : " + " ; ".join(ECARTS)]
     for r in rapports:
-        lignes.append("\n%s « %s » (%s) : %d issue(s), %d avertissement(s), faux blocages : %s, dont bloqués "
-                      "aujourd'hui (jeu actuel) : %s"
+        # un rapport d'avant le renommage porte encore « faux_blocages »
+        si_bloquait = r.get("bloquerait_si_la_regle_bloquait", r.get("faux_blocages"))
+        lignes.append("\n%s « %s » (%s) : %d issue(s), %d avertissement(s), bloquerait si la règle bloquait : %s, "
+                      "dont bloqués aujourd'hui (jeu actuel) : %s"
                       % (r["id"][:6], r.get("titre") or "?", r.get("statut") or "?", r["issues"], r["warnings"],
-                         r["faux_blocages"] or "aucun", r.get("faux_blocages_actuels") or "aucun"))
+                         si_bloquait or "aucun", r.get("faux_blocages_actuels") or "aucun"))
         for x in r["plans"]:
             lignes.append("  plan %d [%s, juge %s%s]" % (x["plan"], x.get("mode", "?"), x["juge"],
                                                         "" if x["complet"] else ", fixture seule"))

@@ -207,22 +207,28 @@ def test_un_plan_accepte_par_le_juge_avec_une_issue_est_un_faux_blocage(sr):
     r = sr.relire_film("065bc9", film, juge, None, (FauxVideoPreparer(), controle))
     assert [(x["plan"], x["juge"], len(x["issues"]), len(x["warnings"])) for x in r["plans"]] == [
         (1, "ok", 1, 1), (2, "defaut", 1, 0), (3, "non tourné", 0, 0)]
-    assert r["faux_blocages"] == [1] and r["issues"] == 2 and r["warnings"] == 1 and r["appels"] == 0
+    assert r["bloquerait_si_la_regle_bloquait"] == [1] and "faux_blocages" not in r
+    assert r["issues"] == 2 and r["warnings"] == 1 and r["appels"] == 0
     # plan 1 : son issue (sans_carte) ne bloque pas aujourd'hui ; plan 2 (« nom ») bloquerait, mais le juge l'a refusé
     assert r["faux_blocages_actuels"] == []
     assert r["plans"][2]["refuse_par_preparer"] == "Texte illisible."
     texte = sr.texte_du_rapport([r], sr.appels_estimes({"065bc9": film}, 0))
-    assert "faux blocages : [1], dont bloqués aujourd'hui (jeu actuel) : aucun" in texte
+    assert "bloquerait si la règle bloquait : [1], dont bloqués aujourd'hui (jeu actuel) : aucun" in texte
+    assert "faux blocages" not in texte
     assert "ISSUE   §3 bis" in texte and "fixture seule" in texte
     assert "bloquerait aujourd'hui : non (sans_carte hors du jeu bloquant actuel)" in texte
     assert "bloquerait aujourd'hui : OUI (nom dans REGLES_BLOQUANTES)\n" in texte + "\n"
+    # un rapport JSON d'avant le renommage (clé « faux_blocages ») se relit encore
+    ancien = {k: v for k, v in r.items() if k != "bloquerait_si_la_regle_bloquait"}
+    ancien["faux_blocages"] = [1]
+    assert "bloquerait si la règle bloquait : [1]," in sr.texte_du_rapport([ancien], sr.appels_estimes({}, 0))
 
 
 def test_un_plan_accepte_qui_bloquerait_aujourd_hui(sr):
     film = {"plans": [{"image_paroles": "Oscar walks."}]}
     juge = {"journal": [{"le": 1, "etape": "clip", "plan": 1, "verdict": "ok"}]}
     r = sr.relire_film("f", film, juge, None, (FauxVideoPreparer(), FauxControle({"Oscar walks.": [_faute("nom")]})))
-    assert r["faux_blocages"] == r["faux_blocages_actuels"] == [1]
+    assert r["bloquerait_si_la_regle_bloquait"] == r["faux_blocages_actuels"] == [1]
     assert "-> FAUX BLOCAGE (plan accepté par le juge)" in sr.texte_du_rapport([r], sr.appels_estimes({"f": film}, 0))
 
 
@@ -267,15 +273,21 @@ def test_la_ligne_des_noms_dans_le_rapport_seulement_si_developpe(sr):
     film = {"fiches": [{"nom": "Oscar"}], "plans": [{"image_paroles": "Oscar lights the large lantern.",
                                                      "elements": [{"nom": "the large lantern"}]}]}
     sans = sr.relire_film("f", film, {}, None, (FauxVideoPreparer(), FauxControle({})))
-    assert "noms" not in sans["plans"][0]
+    assert "noms" not in sans["plans"][0] and "texte_developpe" not in sans["plans"][0]
     vus = []
     dev = "He lights the lamp. " + ACCEPTE                     # nom de fiche perdu, objet remplacé par un synonyme
     v = FauxVideoPreparer()
     v.lire_developpe = lambda reponse, original, noms, elements=(): reponse
     r = sr.relire_film("f", film, {}, None, (v, FauxControle({})), chat=_chat([dev], vus), budget=[2])
     assert r["plans"][0]["noms"] == {"perdus": ["Oscar", "large lantern"], "remplaces": []}
+    assert r["plans"][0]["texte_developpe"] == dev            # le texte développé, gardé dans le JSON
     assert "noms perdus : Oscar, large lantern ; remplacés (tête gardée) : aucun" in sr.texte_du_rapport(
         [r], sr.appels_estimes({"f": film}, 2))
+    # développement refusé deux fois : le JSON garde le texte d'origine, celui qui part
+    r = sr.relire_film("f", film, {}, None, (FauxVideoPreparer(), FauxControle({})),
+                       chat=_chat(["court", "court"], []), budget=[2])
+    assert r["plans"][0]["texte_developpe"] == "Oscar lights the large lantern."
+    assert r["plans"][0]["developpe"].startswith("texte d'origine")
 
 
 def test_seulement_ok_ne_relit_que_les_plans_acceptes(sr):
