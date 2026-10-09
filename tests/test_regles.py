@@ -4,7 +4,12 @@ Demande du propriétaire : « add a reviewer that say for each clip that rule n�
 followed ». Chaque test part d'un défaut VU dans les deux films du 30/09 (PLAN.md, audit)
 et vérifie que la règle le signale.
 """
+import json
+from pathlib import Path
+
 import pytest
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture
@@ -425,3 +430,85 @@ def test_ce_qui_nait_pendant_le_plan_part_hors_champ_et_le_pluriel_compte(r):
                               el("glass butterflies", "at the centre", "flying", "beat their wings")]}
     (p,) = v.verifier_plans([papillons])
     assert p["elements"][1]["debut"] == "off-frame" and p["elements"][0]["debut"] == "at the centre"
+
+
+D7358 = json.loads((FIXTURES / "decoupage_7358.json").read_text(encoding="utf-8"))
+EB1712 = json.loads((FIXTURES / "decoupage_eb1712.json").read_text(encoding="utf-8"))
+
+
+def test_spec_f_le_plan_2_d_eb1712_refait_la_montee_celui_de_7358_la_continue(r):
+    """dsh3-14, 09/10 (spec F) : eb1712, plan 2 (suite) = la montée du plan 1 mot pour mot, refusé ; 7358, « walks to
+    the spiral staircase and stops standing » puis « climbs the spiral staircase and stops standing at the top » :
+    le même personnage, un autre mouvement, accepté (les mots d'arrêt et de posture ne comptent plus)."""
+    (k, nom, mouvement), = r.mouvements_refaits(EB1712["plans"])
+    assert (k, nom) == (2, "a character") and mouvement.startswith("climbs the steps and stops")
+    assert r.mouvements_refaits(D7358["plans"]) == []
+    assert "refait au plan 2" not in (r.regle_deux_fois(D7358["plans"], 2)["pourquoi"] or "")
+    assert "a character refait au plan 2" in r.regle_deux_fois(EB1712["plans"], 2)["pourquoi"]
+    assert "does again the movement of shot 1" in r.raison_mouvements_refaits([(k, nom, mouvement)], anglais=True)
+    assert "plan 2 : a character refait le mouvement du plan 1" in r.raison_mouvements_refaits([(k, nom, mouvement)])
+
+
+def test_spec_f_une_suite_qui_continue_un_objet_porte_et_une_coupe_passent(r):
+    monte = {"image_paroles": "x", "enchainement": "coupe",
+             "elements": [el("Leila", "at the foot of the stairs", "on the stairs", "climbs the spiral staircase"),
+                          el("the lantern", "in her right hand", mouvement="moves with Leila")]}
+    suite = {"image_paroles": "x", "enchainement": "suite",
+             "elements": [el("Leila", "on the stairs", "at the top", "keeps climbing"),
+                          el("the lantern", "in her right hand", mouvement="moves with Leila")]}
+    assert r.mouvements_refaits([monte, suite]) == []
+    # La même montée redite dans une suite : refusée ; la lanterne portée deux fois, jamais.
+    suite["elements"][0]["mouvement"] = "climbs the spiral staircase"
+    assert r.mouvements_refaits([monte, suite]) == [(2, "Leila", "climbs the spiral staircase")]
+    # Après une coupe, un geste repris (Leila tourne la tête, film d3e2, plans 4 et 5) n'est pas un rejeu.
+    coupe = dict(suite, enchainement="coupe")
+    assert r.mouvements_refaits([monte, coupe]) == []
+    plans = json.loads(json.dumps(EB1712["plans"]))
+    plans[1]["enchainement"] = "coupe"
+    assert r.mouvements_refaits(plans) == []
+
+
+def test_spec_f_ni_le_nom_ni_l_orientation_ne_font_une_redite(r):
+    """Film 4cf19f25 (plans 1 et 2, mouvements tels qu'enregistrés) : Oscar marche jusqu'à l'escalier, puis le monte ;
+    son nom et « facing right » dans les deux mouvements les rendaient pareils (5/7, dsh3-14, 09/10)."""
+    p1 = {"image_paroles": "x", "enchainement": "coupe", "elements": [el(
+        "Oscar", "in the foreground on the left", mouvement="Oscar walks to the spiral staircase in the background, "
+                                                              "stops, stands facing right.")]}
+    p2 = {"image_paroles": "x", "enchainement": "suite", "elements": [el(
+        "Oscar", "in the background on the right", mouvement="Oscar climbs the spiral staircase, reaches the top, "
+        "stands facing right, raises his right hand, presses the switch of the large lantern downward with his right "
+        "index finger, then lowers his right arm to his side.")]}
+    assert r.mouvements_refaits([p1, p2]) == []
+    assert "refait au plan 2" not in (r.regle_deux_fois([p1, p2], 2)["pourquoi"] or "")
+    # Le même mouvement redit, nom et orientation compris : toujours refusé.
+    p2["elements"][0]["mouvement"] = p1["elements"][0]["mouvement"]
+    assert [k for k, _, _ in r.mouvements_refaits([p1, p2])] == [2]
+
+
+def test_spec_f_un_objet_porte_dit_autrement_n_est_pas_une_redite(r):
+    # revue du 09/10 : mouvements réels d'objets portés (fixtures d151, b2faa, films copiés) ; deux suites de suite
+    for porte in ("moves up with his hand", "moves with a character", "stays in his right hand",
+                  "lowered by Leila's right hand", "The flashlight is lifted upward toward the sky by Leila's right hand",
+                  "is carried up the stairs"):
+        plans = [{"image_paroles": "x", "enchainement": "coupe" if k == 0 else "suite",
+                  "elements": [el("the lantern", "in his right hand", mouvement=porte)]} for k in range(2)]
+        assert r.mouvements_refaits(plans) == [], porte
+    # ce que fait une personne avec sa main reste un mouvement à elle : redit, refusé
+    geste = "Leila lifts the flashlight upward toward the sky with her right hand"
+    plans = [{"image_paroles": "x", "enchainement": "coupe" if k == 0 else "suite",
+              "elements": [el("Leila", "in the foreground", mouvement=geste)]} for k in range(2)]
+    assert [k for k, _, _ in r.mouvements_refaits(plans)] == [2]
+
+
+def test_spec_f_deux_verbes_de_tete_differents_ne_sont_pas_une_redite(r):
+    # revue du 09/10 : 7358 passait à 0,67 sous 0,70 ; un adjectif commun (« old ») le faisait refuser à 0,75
+    p1 = {"image_paroles": "x", "enchainement": "coupe",
+          "elements": [el("Leila", "in the foreground", mouvement="walks to the old spiral staircase and stops standing")]}
+    p2 = {"image_paroles": "x", "enchainement": "suite",
+          "elements": [el("Leila", "at the foot", mouvement="climbs the old spiral staircase and stops standing at the "
+                                                             "top")]}
+    assert r.mouvements_refaits([p1, p2]) == []
+    assert r._verbe("Oscar climbs the stairs", "Oscar") == r._verbe("climbing the stairs") == "climb"
+    assert r._verbe("his right hand lifts the cup") == "lift" and r._verbe("is lowered by her hand") == "lower"
+    # eb1712 : le même verbe (« climbs ») redit, toujours refusé
+    assert [k for k, _, _ in r.mouvements_refaits(EB1712["plans"])] == [2]

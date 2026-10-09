@@ -1829,6 +1829,14 @@ def _eb1712_nomme(plans: list, nom: str = "le vieux gardien de phare") -> list:
     return json.loads(texte.replace("A character", nom[0].upper() + nom[1:]).replace("a character", nom))
 
 
+def _eb1712_nomme_qui_continue(plans: list) -> list:
+    """eb1712 nommé, le plan 2 (une suite) continuant la montée au lieu de la refaire (spec F, 09/10)."""
+    nommes = _eb1712_nomme(plans)
+    nommes[1]["elements"][0]["mouvement"] = ("keeps climbing the last steps to the top landing and stops there, "
+                                             "facing right, holding the only lantern in his right hand")
+    return nommes
+
+
 def test_le_decoupage_d_eb1712_est_refuse_tel_quel_et_accepte_une_fois_nomme(h3):
     """08/10, dsh3-14 (accord du propriétaire) : « corrige le personnage non nommé dans les plans »."""
     v = h3.video_h3
@@ -1935,6 +1943,30 @@ def test_un_objet_qui_entre_vraiment_passe(h3):
     assert v.objets_sans_depart([cadrage], D151["fiches"]) == [(1, "a book", "tenu")]
 
 
+def test_objet_sans_depart_lit_le_nom_entier_et_les_personnes_par_leur_dernier_mot(h3):
+    # revue du 09/10 de la spec C : (i) « tenu » sur le nom entier ; (ii) un pêcheur sans fiche peut tendre ;
+    # (iii) « the guard tower » n'est pas un garde
+    v = h3.video_h3
+    plan = json.loads(json.dumps(D151["plan"]))
+    second = _lanterne(plan, nom="the second lantern")
+    assert v.objets_sans_depart([second], D151["fiches"]) == [(1, "the second lantern", "tendu")]
+    second["image_paroles"] = second["image_paroles"].replace("holding a lantern", "holding the second lantern")
+    assert v.objets_sans_depart([second], D151["fiches"]) == [(1, "the second lantern", "tenu")]
+    # (4) le nom de tête suffit sans mot distinctif : possessif, adjectifs
+    for nom in ("his lantern", "the old brass lantern"):
+        assert v.objets_sans_depart([_lanterne(plan, nom=nom)], D151["fiches"]) == [(1, nom, "tenu")], nom
+    sans_main = dict(plan, image_paroles=plan["image_paroles"].replace(
+        ", holding a lantern in his left hand, upright by its handle, switched off", ""))
+    for nom, passe in (("an old fisherman", True), ("her mother", True), ("two fishermen", True),
+                       ("someone", True), ("a man with a cane", True), ("the keeper of the lighthouse", True),
+                       ("an innkeeper", True), ("a shepherd", True), ("the captain", True), ("an officer", True),
+                       ("the guard tower", False), ("a velvet ottoman", False), ("a statue of a man", False),
+                       ("a snowman", False)):
+        p = json.loads(json.dumps(sans_main))
+        p["elements"].append({"nom": nom, "debut": "in the middle ground on the right", "mouvement": "none"})
+        assert (v.objets_sans_depart([p], D151["fiches"]) == []) is passe, nom
+
+
 def test_la_lanterne_sans_depart_est_redemandee_une_fois_puis_refusee(h3, monkeypatch, sans_traduction):
     monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
     fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
@@ -1980,11 +2012,63 @@ def test_une_relecture_qui_remet_la_lanterne_hors_champ_rend_le_plan_d_avant(h3,
     assert "nom_retabli" not in d
 
 
+D7358 = json.loads((Path(__file__).parent / "fixtures" / "decoupage_7358.json").read_text(encoding="utf-8"))
+
+
+def test_un_mouvement_refait_dans_une_suite_est_redemande_une_fois_puis_refuse(h3, monkeypatch, sans_traduction):
+    """dsh3-14, 09/10 (spec F) : eb1712 nommé, le plan 2 refait la montée du plan 1 ; même redemande que le nom et
+    l'objet, puis 502. Le découpage de 7358 (même personnage, autre mouvement) passe."""
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+    refait = json.dumps(_eb1712_nomme(EB1712["plans"]), ensure_ascii=False)
+    juste = json.dumps(D7358["plans"], ensure_ascii=False)
+    rien = '{"etats": [], "problemes": []}'
+    assert "never does again the movement of the previous shot" in h3.video_h3.consigne_decoupage("x")
+    vus = []
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([refait, juste, rien, rien, rien], vus))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    assert r.json()["plans"][1]["elements"][0]["mouvement"].startswith("climbs the spiral staircase")
+    redemande = json.dumps(vus[1], ensure_ascii=False)
+    assert "could not be used" in redemande and "does again the movement of shot 1" in redemande
+    assert "the only lantern" not in redemande.split("could not be used")[1]   # portée : jamais une redite
+    vus.clear()
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([refait, refait, rien], vus))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 502 and "refait le mouvement du plan 1" in r.json()["detail"]
+    assert len(vus) == 2
+
+
+def test_une_relecture_qui_fait_refaire_un_mouvement_rend_le_plan_d_avant(h3, monkeypatch, sans_traduction):
+    """dsh3-14, 09/10 (spec F) : même retour que l'objet remis hors champ, noté `mouvement_retabli`."""
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+    juste = json.dumps(D7358["plans"], ensure_ascii=False)
+    # Le relecteur réécrit le plan 2 (sinon sa correction n'est pas gardée) et lui fait refaire la marche du plan 1.
+    relu = json.loads(juste)
+    relu[1]["image_paroles"] = relu[1]["image_paroles"].replace("climbs the spiral staircase",
+                                                                 "walks to the spiral staircase")
+    relu[1]["elements"][0]["mouvement"] = relu[0]["elements"][0]["mouvement"]
+    probleme = '{"etats": [], "problemes": [{"plan": 2, "quoi": "Le gardien doit rester en bas."}]}'
+    rien = '{"etats": [], "problemes": []}'
+    monkeypatch.setattr(h3.httpx, "AsyncClient",
+                        _FauxRouteurSuite([juste, probleme, json.dumps(relu, ensure_ascii=False), rien, rien], []))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["relecture"]["corrige"] is True and d["mouvement_retabli"] == [2]
+    assert d["plans"][1]["elements"][0]["mouvement"].startswith("climbs the spiral staircase")
+    assert "objet_retabli" not in d and "nom_retabli" not in d
+
+
 def test_une_relecture_qui_retire_le_nom_rend_le_plan_d_avant(h3, monkeypatch, sans_traduction):
     """dsh3-14, 08/10 : un 502 après la relecture arrêterait tout le film automatique ; le plan nommé revient."""
     monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
     fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
-    nomme = json.dumps(_eb1712_nomme(EB1712["plans"]), ensure_ascii=False)
+    nomme = json.dumps(_eb1712_nomme_qui_continue(EB1712["plans"]), ensure_ascii=False)
     anonyme = json.dumps(EB1712["plans"], ensure_ascii=False)
     probleme = '{"etats": [], "problemes": [{"plan": 2, "quoi": "Le plan 2 refait le plan 1."}]}'
     rien = '{"etats": [], "problemes": []}'
@@ -2001,7 +2085,7 @@ def test_le_decoupage_anonyme_est_redemande_une_fois_avec_la_raison(h3, monkeypa
     monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
     fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
     anonyme = json.dumps(EB1712["plans"], ensure_ascii=False)
-    nomme = json.dumps(_eb1712_nomme(EB1712["plans"]), ensure_ascii=False)
+    nomme = json.dumps(_eb1712_nomme_qui_continue(EB1712["plans"]), ensure_ascii=False)
     rien = '{"etats": [], "problemes": []}'
     vus = []
     monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([anonyme, nomme, rien, rien, rien], vus))
@@ -8349,6 +8433,45 @@ def test_le_gros_plan_par_references_recolle_la_personne_avant_le_juge(h3, monke
     lances.clear()
     seul = gros_plan(_png_essai(pano), 30.0, 700.0, (600, 200, 680, 600), "texte", [qwen], 11)
     assert isinstance(seul, bytes) and len(lances) == 1
+
+
+def test_un_recollage_en_echec_garde_l_image_de_qwen_et_ne_relance_pas_sans_torch(h3, monkeypatch, tmp_path):
+    # revue du 09/10 : le recollage qui échoue ne jette pas le gros plan déjà fait ; sans torch ni poids, il n'est
+    # plus relancé aux essais suivants ; un échec passager (rapport absent), si
+    import numpy as np
+    monkeypatch.setattr(h3, "JOBS", tmp_path / "jobs")
+    pano = np.random.default_rng(0).integers(0, 255, (256, 512, 3), dtype=np.uint8)
+    qwen = _png_essai(np.full((h3.tour360.VUE_H, h3.tour360.VUE_L, 3), 200, np.uint8))
+    lances, recollage = [], {"stderr": "RECOLLAGE_TORCH_ABSENT ImportError('torch')"}
+
+    def ici(jid, script, quoi, titre):
+        lances.append(jid.rsplit("-", 1)[0])
+        if "recolle" not in jid:
+            return {"retouche.png": qwen}
+        if recollage["stderr"] is None:
+            return {}
+        raise h3.tour360.Arret(h3.tour360.phrase_d_echec(recollage["stderr"]) or "Le recollage a échoué")
+    monkeypatch.setattr(h3, "_tour360_ici", ici)
+    gros_plan = h3._tour360_peindre("maison").gros_plan
+
+    def essai():
+        return gros_plan(_png_essai(pano), 30.0, 700.0, (600, 200, 680, 600), "texte", [qwen], 11, mode="references")
+    png, rapport = essai()
+    net = png
+    assert rapport["recolle"] is False and "gros plan" in rapport["raison"] and "saute" not in rapport
+    assert lances == ["tour360-gros-plan-qwen", "tour360-gros-plan-recolle"]
+    lances.clear()
+    png, rapport = essai()
+    assert png == net and rapport["recolle"] is False and rapport["saute"] is True
+    assert lances == ["tour360-gros-plan-qwen"]
+    # un autre Studio (autre fermeture) : un rapport absent garde l'image et le recollage sera retenté
+    gros_plan = h3._tour360_peindre("maison").gros_plan
+    recollage["stderr"] = None
+    lances.clear()
+    png, rapport = essai()
+    png, rapport = essai()
+    assert rapport == {"recolle": False, "raison": "Le recollage du gros plan n'a rendu aucun rapport."}
+    assert lances.count("tour360-gros-plan-recolle") == 2
 
 
 def test_un_script_du_tour_dans_le_studio_qui_echoue_arrete_le_tour_avec_son_erreur(h3, monkeypatch, tmp_path):

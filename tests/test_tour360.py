@@ -1464,6 +1464,24 @@ def test_le_script_du_recollage_porte_les_deux_images_et_ses_echecs_se_disent(t3
     assert "posez" in t3.phrase_d_echec("MASKRCNN_ABSENT /poids/x") and t3.phrase_d_echec("autre") == ""
 
 
+def test_le_recollage_sans_torch_le_dit_sans_parler_du_decor_exact(t3, tc, tmp_path):
+    # revue du 09/10 : sans torch, le recollage échouait avec la phrase du décor exact
+    import os
+    import subprocess
+    import sys
+    script = tmp_path / "recoller.py"
+    script.write_text("import sys\nsys.modules['torch'] = None\n" + t3.construire_recollage(b"a", b"b", maison=True),
+                      encoding="utf-8")
+    res = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, encoding="utf-8",
+                         errors="replace", env=dict(os.environ, FREE_AI_OUTPUT_DIR=str(tmp_path / "sortie")))
+    assert res.returncode == 3 and "\nRECOLLAGE_TORCH_ABSENT " in "\n" + res.stderr
+    phrase = t3.phrase_d_echec(res.stderr)
+    assert "gros plan" in phrase and "décor exact" not in phrase
+    # le décor exact garde la sienne ; les deux, et les poids absents, ne se relancent pas (app.gros_plan)
+    assert "décor exact" in tc.phrase_d_echec("TORCH_ABSENT x")
+    assert tc.phrases_durables() == {phrase, tc.phrase_d_echec("TORCH_ABSENT"), tc.phrase_d_echec("MASKRCNN_ABSENT")}
+
+
 def test_le_gros_plan_recolle_est_note_au_journal_puis_juge(t3, tmp_path):
     ok = '{"visages": 1, "personnes": 1, "meme": "", "gros_plan": true, "entiere": ""}'
     juges = []

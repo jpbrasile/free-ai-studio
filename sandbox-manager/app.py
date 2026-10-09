@@ -6281,11 +6281,14 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     # fois avec la raison (en essai aussi : le film automatique n'y redemande pas), puis refusé en le disant.
     # 08/10, films d151 et b2faa : la lanterne hors champ au début, « is handed over » sans personne pour la tendre.
     # Même redemande, une seule pour les deux fautes.
+    # 09/10, spec F, film eb1712 : la montée du plan 1 redite au plan 2, une suite. Même redemande.
     sans_nom = video_h3.personnes_sans_nom(plans, fiches)
     sans_depart = video_h3.objets_sans_depart(plans, fiches)
-    if sans_nom or sans_depart:
+    refaits = regles.mouvements_refaits(plans)
+    if sans_nom or sans_depart or refaits:
         raisons = " ".join(([video_h3.raison_sans_nom(sans_nom, fiches, anglais=True)] if sans_nom else [])
-                           + ([video_h3.raison_objets_sans_depart(sans_depart, anglais=True)] if sans_depart else []))
+                           + ([video_h3.raison_objets_sans_depart(sans_depart, anglais=True)] if sans_depart else [])
+                           + ([regles.raison_mouvements_refaits(refaits, anglais=True)] if refaits else []))
         reponse = await _chat_du_studio(consigne + "\n\nYour previous answer could not be used: " + raisons
                                         + " Try again.", "le découpage en plans")
         try:
@@ -6298,6 +6301,9 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
         sans_depart = video_h3.objets_sans_depart(plans, fiches)
         if sans_depart:
             raise HTTPException(502, video_h3.raison_objets_sans_depart(sans_depart))
+        refaits = regles.mouvements_refaits(plans)
+        if refaits:
+            raise HTTPException(502, regles.raison_mouvements_refaits(refaits))
     nommes = json.loads(json.dumps(plans))
     continuite = await _continuite(plans, scenario)
     plans, continuite, relecture = await _relire_et_corriger(plans, continuite, scenario)
@@ -6320,6 +6326,11 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     if objets_retablis:
         plans = ([nommes[k - 1] if k in objets_retablis else p for k, p in enumerate(plans, 1)]
                  if len(plans) == len(nommes) else nommes)
+    # Et pour un mouvement que la relecture fait refaire (spec F, 09/10).
+    mouvements_retablis = sorted({k for k, _, _ in regles.mouvements_refaits(plans)})
+    if mouvements_retablis:
+        plans = ([nommes[k - 1] if k in mouvements_retablis else p for k, p in enumerate(plans, 1)]
+                 if len(plans) == len(nommes) else nommes)
     plans, marques = await _marquer_repliques(plans)
     plans, scissions = await _scinder_repliques(plans)
     # 03/10, propriétaire : « les attributs sont toujours avec des images, jamais en texte ».
@@ -6327,7 +6338,8 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     return dict({"plans": plans, "continuite": continuite, "relecture": relecture, "histoire_anglais": scenario,
                  "marques": marques, "scissions": scissions}, **({"tenue_retiree": tenues} if tenues else {}),
                 **({"nom_retabli": retablis} if retablis else {}),
-                **({"objet_retabli": objets_retablis} if objets_retablis else {}))
+                **({"objet_retabli": objets_retablis} if objets_retablis else {}),
+                **({"mouvement_retabli": mouvements_retablis} if mouvements_retablis else {}))
 
 
 async def _scinder_repliques(plans: list) -> tuple:
@@ -8306,7 +8318,11 @@ def _tour360_peindre(ou: str):
         if mode != "references":
             return net.getvalue()
         # sans masque, Qwen redessine toute la pièce : la personne et ce qu'elle tient sur la pièce floue, avant le
-        # juge (tour360_composite.recollage, torch : un travail, comme le décor exact) ; (png, rapport) au journal
+        # juge (tour360_composite.recollage, torch : un travail, comme le décor exact) ; (png, rapport) au journal.
+        # Recollage en échec : l'image de Qwen, nette, va au juge (le gros plan déjà payé n'est pas refait) ; torch ou
+        # les poids absents ne se relancent pas aux essais suivants (recollage_impossible).
+        if recollage_impossible:
+            return net.getvalue(), {"recolle": False, "raison": recollage_impossible[0], "saute": True}
         jid = "tour360-gros-plan-recolle-" + uuid.uuid4().hex[:12]
         code = tour360.construire_recollage(net.getvalue(), tampon.getvalue(), maison=ou == "maison")
         try:
@@ -8316,10 +8332,13 @@ def _tour360_peindre(ou: str):
                 sortie = _tour360_modal(jid, code, "Le recollage du gros plan", tour360.GPU_COMPOSITE,
                                         tour360.DUREE_MESURE_S, tour360.MEMOIRE_COMPOSITE_MB, tour360.COEURS_COMPOSITE)
         except tour360.Arret as exc:
-            raise ValueError(str(exc)) from exc
+            if str(exc) in tour360.tc.phrases_durables():
+                recollage_impossible.append(str(exc))
+            return net.getvalue(), {"recolle": False, "raison": str(exc)}
         if "recolle.json" not in sortie:
-            raise ValueError("Le recollage du gros plan n'a rendu aucun rapport.")
+            return net.getvalue(), {"recolle": False, "raison": "Le recollage du gros plan n'a rendu aucun rapport."}
         return sortie.get("recolle.png") or net.getvalue(), json.loads(sortie["recolle.json"])
+    recollage_impossible = []   # la phrase d'un recollage qui échouerait à chaque essai sur cette machine
     peindre.gros_plan = gros_plan
     return peindre
 

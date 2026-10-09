@@ -492,7 +492,9 @@ class Film:
                 corps["plans"] = avec_departs(corps["plans"], rendu)
                 code, rendu = self._poster_maitre(corps)
                 # condensés : l'essai suivant repart d'eux (film 5 relancé, 04/10), sans les départs repris (il
-                # redessine le sien ; les plans du film n'en portent jamais)
+                # redessine le sien ; les plans du film n'en portent jamais). `a_eviter_depart` (objet absent du
+                # départ, redessiné plus haut) reste, comme au chemin sans forcer : le départ redessiné de l'essai
+                # suivant garde la raison (revue du 09/10)
                 plans = [{c: v for c, v in p.items() if c not in ("image_depart", "description_depart")}
                          for p in corps["plans"]]
             if code != 200:
@@ -911,8 +913,9 @@ def reprendre_de(source: dict, etape: str, routage=None) -> dict:
     etat.update(id=uuid.uuid4().hex, cree_le=round(time.time()), statut="en cours", etape="", erreur="",
                 faites=avant, reglages=reglages, repris_de={"film": source.get("id"), "etape": etape})
     # Chaque ligne copiée dit de quel film elle vient (spec D2, dsh3-14, 08/10) : rien n'est retiré, journal_replie
-    # les plie en une ligne.
-    etat["journal"] = [dict(e, herite=source.get("id")) for e in etat.get("journal") or [] if isinstance(e, dict)] + [
+    # les plie en une ligne. Repris d'un film lui-même repris : la ligne garde son film d'origine (revue du 09/10).
+    etat["journal"] = [dict({"herite": source.get("id")}, **e) if isinstance(e, dict) else e
+                       for e in etat.get("journal") or []] + [
         {"le": round(time.time()), "etape": "repris", "film": source.get("id"), "depuis": etape,
          "message": "repris de %s à %s" % (source.get("id"), etape)}]
     return etat

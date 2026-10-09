@@ -923,10 +923,13 @@ def test_un_film_repris_de_b2faa_plie_le_journal_copie_en_une_ligne(fa):
     assert lu[0] == {"replie": True, "herite": B2FAA["id"], "etapes": 40,
                      "texte": "journal de %s (40 étapes)" % B2FAA["id"]}
     assert lu[1:] == [neuf]
-    # Repris une seconde fois : le journal copié vient tout entier du film d'avant, une seule ligne encore.
-    encore = fa.reprendre_de(dict(etat, faites=["personnages"]), "decoupage")
+    # Repris une seconde fois : chaque ligne garde son film d'origine (revue du 09/10) — les 40 de b2faa, puis la
+    # ligne « repris » du film d'avant ; une ligne qui n'est pas un objet est gardée telle quelle.
+    encore = fa.reprendre_de(dict(etat, faites=["personnages"], journal=etat["journal"] + ["ligne brute"]),
+                             "decoupage")
     lu = fa.journal_replie(encore["journal"])
-    assert [x.get("texte") or x["etape"] for x in lu] == ["journal de %s (41 étapes)" % etat["id"], "repris"]
+    assert [x.get("texte") or x["etape"] if isinstance(x, dict) else x for x in lu] == [
+        "journal de %s (40 étapes)" % B2FAA["id"], "journal de %s (1 étape)" % etat["id"], "ligne brute", "repris"]
     # Un journal sans copie se lit tel quel ; un film d'avant le 08/10 aussi (b2faa n'a aucun `herite`).
     assert fa.journal_replie(B2FAA["journal"]) == B2FAA["journal"]
     assert fa.journal_replie([]) == []

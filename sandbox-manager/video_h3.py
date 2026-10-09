@@ -3310,6 +3310,7 @@ def raison_sans_nom(fautes: list, fiches=(), anglais: bool = False) -> str:
 # disait « holding a lantern » dès le début. Le maître part sans lanterne et H3 la fait surgir dans sa main.
 _OBJET_TENDU = re.compile(r"\b(?:is|gets|being)\s+(?:handed|given|passed|offered)\b")
 _TENIR = r"(?:holding|holds|carrying|carries|clutching|clutches|gripping|grips)"
+_DISTINCTIFS = {"second", "third", "other", "another", "spare", "extra", "new", "last", "first"}
 
 
 def _debut_absent(e: dict) -> bool:
@@ -3317,12 +3318,47 @@ def _debut_absent(e: dict) -> bool:
     return debut in {_norme_replique(x) for x in _SANS_DEPART} or hors_champ(debut)
 
 
+# 09/10, revue de la spec C : un élément est une personne par son dernier mot (« the old fisherman », « her
+# mother ») ; « the guard tower » est une tour, que PERSONNE_ANONYME prenait pour un garde.
+_TETES_DE_PERSONNE = {
+    "character", "person", "people", "figure", "individual", "keeper", "guard", "girl", "boy", "child", "children",
+    "kid", "baby", "stranger", "mother", "father", "brother", "sister", "son", "daughter", "wife", "husband", "king",
+    "queen", "prince", "princess", "knight", "soldier", "lady", "lord", "monk", "nun", "priest", "servant", "maid",
+    "merchant", "sailor", "farmer", "friend", "traveler", "traveller", "villager", "hunter", "elder", "grandmother",
+    "grandfather", "grandma", "grandpa", "mom", "dad", "uncle", "aunt", "cousin", "nurse", "doctor", "teacher",
+    "student", "worker", "pilot", "driver", "musician", "dancer", "singer", "warrior", "witch", "wizard", "thief",
+    "beggar", "pilgrim", "visitor", "guest", "customer", "waiter", "waitress", "companion", "apprentice",
+    "shepherd", "captain", "officer"}
+_FAUX_EN_MAN = {"ottoman", "talisman", "caiman", "doberman", "omen", "specimen", "abdomen", "stamen", "amen",
+                "snowman", "ramen"}
+# une image ou une chose en forme de personne n'en est pas une (« a statue of a man », « a portrait of a woman »)
+_IMAGE_DE = {"statue", "portrait", "painting", "photo", "photograph", "picture", "drawing", "figurine", "doll",
+             "puppet", "mannequin", "scarecrow", "poster", "sculpture"}
+# après le nom de personne de PERSONNE_ANONYME, une chose qui le porte en complément (« the guard tower »)
+_CHOSE_APRES = re.compile(r"[\s-]+(?:tower|house|post|dog|hut|room|booth|station|box|door|gate|wall)s?\b", re.I)
+
+
+def _nom_de_personne(nom: str) -> bool:
+    """Un élément est une personne par le dernier mot de son nom (revue du 09/10 : « an old fisherman »,
+    « an innkeeper »), ou par PERSONNE_ANONYME quand le nom vient d'abord (« a man with a cane », « the keeper of
+    the lighthouse », « someone ») sans chose qui le suive (« the guard tower »)."""
+    mots = _mots(nom)
+    if not mots or mots[-1] in _FAUX_EN_MAN or _IMAGE_DE & set(mots):
+        return False
+    tete = mots[-1]
+    if (tete in _TETES_DE_PERSONNE or tete.endswith("s") and tete[:-1] in _TETES_DE_PERSONNE
+            or tete.endswith(("man", "men", "keeper", "keepers"))):
+        return True
+    m = PERSONNE_ANONYME.search(nom)
+    return bool(m) and not _CHOSE_APRES.match(nom[m.end():])
+
+
 def _personnes_du_plan(plan: dict, fiches) -> int:
     noms = [str(f["nom"]).casefold() for f in fiches or () if isinstance(f, dict) and f.get("nom")
             and f.get("genre") not in ("objet", "pose", "decor")]
     return sum(1 for e in plan.get("elements") or [] if isinstance(e, dict)
                and (any(n in str(e.get("nom") or "").casefold() for n in noms)
-                    or PERSONNE_ANONYME.search(str(e.get("nom") or ""))))
+                    or _nom_de_personne(str(e.get("nom") or ""))))
 
 
 def _debut_du_texte(texte: str) -> str:
@@ -3345,10 +3381,14 @@ def objets_sans_depart(plans: list, fiches=()) -> list:
             mots = _mots(nom)
             if not mots:
                 continue
+            # par le nom de tête (« his lantern », « the old brass lantern » : holding a lantern) ; un mot qui
+            # distingue l'objet d'un autre (« the second lantern ») doit aussi être dans la prise (revue du 09/10)
             tete = "(?:%s)" % "|".join(sorted(formes_du_mot(mots[-1])))
-            tenu = re.search(r"\b%s (?:\w+ ){0,3}?%s\b|\bwith (?:\w+ ){0,3}?%s in (?:his|her|their|its|one) "
-                             r"(?:\w+ )?hands?\b" % (_TENIR, tete, tete), debut_texte)
-            if tenu:
+            distinctifs = [m for m in mots[:-1] if m in _DISTINCTIFS]
+            tenu = [m.group(0) for m in re.finditer(
+                r"\b%s (?:\w+ ){0,4}?%s\b|\bwith (?:\w+ ){0,4}?%s in (?:his|her|their|its|one) (?:\w+ )?hands?\b"
+                % (_TENIR, tete, tete), debut_texte)]
+            if any(all(re.search(r"\b%s\b" % d, prise) for d in distinctifs) for prise in tenu):
                 fautes.append((k, nom, "tenu"))
             elif (_OBJET_TENDU.search(" ".join(_mots(e.get("mouvement"))))
                   and _personnes_du_plan(p, fiches) < 2):
@@ -3418,6 +3458,8 @@ def consigne_decoupage(scenario: str, fiches=()) -> str:
             "A shot never tells again an action that ended before its start, not even as \"has just…\": "
             "the video model would play it a second time. It only says where things are now (the glass "
             "stands full on the table, the door is open). Each object is there once: no text lets a second one appear. "
+            # 09/10, spec F, film eb1712 : le plan 2, une suite, redisait la montée du plan 1 mot pour mot.
+            "Each shot moves the story on: a character never does again the movement of the previous shot. "
             # 29/09, plan 3 retourné sans redite : le ballon encore en l'air sur l'image de
             # départ, sans suite écrite, H3 l'a relancé dans le filet.
             "An object still moving when a shot starts (falling, rolling, flying, swinging) gets its end "

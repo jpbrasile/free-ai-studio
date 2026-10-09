@@ -308,16 +308,80 @@ def mouvement_fait_entrer(nom: str, mouvement: str) -> bool:
     return False
 
 
-def _meme_mouvement(a: str, b: str) -> bool:
-    """Deux mouvements qui disent la même action (mots pleins en commun, 70 % au moins)."""
+def _meme_mouvement(a: str, b: str, nom: str = "") -> bool:
+    """Deux mouvements qui disent la même action (mots pleins en commun, 70 % au moins). Les mots d'arrêt et de
+    posture ne comptent pas (spec F, dsh3-14, 09/10 : film 7358, « walks to the spiral staircase and stops
+    standing » puis « climbs the spiral staircase and stops standing at the top » se lisaient comme une redite),
+    ni le nom de l'élément ni son orientation (film 4cf19f25 : « Oscar walks to… facing right » puis « Oscar
+    climbs… facing right »)."""
     vides = {"none", "the", "a", "an", "and", "then", "his", "her", "their", "its", "with", "to", "of",
-             "on", "in", "at", "by", "from", "into", "onto", "up", "down", "it", "him", "them"}
+             "on", "in", "at", "by", "from", "into", "onto", "up", "down", "it", "him", "them",
+             "stops", "stop", "standing", "stands", "still", "remains", "pauses", "waits",
+             "facing", "left", "right"} | set(video_h3._mots(nom))
     ma = {m for m in video_h3._mots(a) if m not in vides and len(m) > 2}
     mb = {m for m in video_h3._mots(b) if m not in vides and len(m) > 2}
     if not ma or not mb:
         return False
+    # deux verbes de tête différents, deux actions (revue du 09/10 : « walks to the old spiral staircase » puis
+    # « climbs the old spiral staircase » passaient à 0,75 par un adjectif commun)
+    va, vb = _verbe(a, nom), _verbe(b, nom)
+    if va and vb and va != vb:
+        return False
     # « falls down » deux fois : un seul mot plein, mais le même.
     return ma == mb or (len(ma) >= 2 and len(mb) >= 2 and len(ma & mb) / min(len(ma), len(mb)) >= 0.7)
+
+
+_AVANT_VERBE = {"the", "a", "an", "his", "her", "their", "its", "right", "left", "hand", "hands", "then", "slowly",
+                "gently", "quickly", "softly", "still", "both", "fingers", "is", "are", "being", "gets"}
+
+
+def _verbe(mouvement: str, nom: str = "") -> str:
+    """Le verbe de tête d'un mouvement, sans l'élément ni sa main (« Oscar climbs… », « his right hand lifts… »,
+    « is lifted… ») et sans sa terminaison (climbs, climbed, climbing : climb) ; "" s'il n'y en a pas."""
+    du_nom = set(video_h3._mots(nom))
+    for m in video_h3._mots(mouvement):
+        if m in du_nom or m in _AVANT_VERBE or m == "s":
+            continue
+        return re.sub(r"(?:ing|ed|es|s)$", "", m) if len(m) > 4 else m
+    return ""
+
+
+# Un objet porté (revue du 09/10, mouvements réels : « moves up with his hand », « moves with a character »,
+# « is lifted … by Leila's right hand », « lowered by Leila's right hand », « stays in his hand ») suit qui le
+# porte : il ne refait rien. Les mouvements d'une personne (« lifts the flashlight … with her right hand ») restent.
+_PORTE = re.compile(r"^\s*(?:moves?|goes|rises|travels)\b(?:\s+\w+){0,3}?\s+with\b"
+                    r"|\b(?:stays?|remains?|rests?|is\s+held|held|kept)\s+(?:still\s+)?in\s+"
+                    r"(?:\w+'s|his|her|their|its)\s+(?:\w+\s+)?hands?\b"
+                    r"|\b(?:carried|lifted|lowered|raised|held|moved|brought|tilted)\b[^.;]*?\bby\s+"
+                    r"(?:\w+'s|his|her|their)\s+(?:\w+\s+)?hands?\b|\bcarried\b", re.I)
+
+
+def mouvements_refaits(plans: list) -> list:
+    """[(numéro du plan, nom, mouvement)] : dans une suite, un élément nommé qui refait le mouvement du plan d'avant
+    (même comparaison que la règle 5 ; spec F, dsh3-14, 09/10, film eb1712 : la montée du plan 1 redite mot pour
+    mot au plan 2). Seulement les suites : après une coupe, un geste repris ailleurs n'est pas un rejeu. Un objet
+    porté (« moves with <quelqu'un> ») ne compte pas."""
+    fautes = []
+    for k in range(2, len(plans) + 1):
+        if plans[k - 1].get("enchainement") != "suite":
+            continue
+        avant = {_cle(e["nom"]): e for e in plans[k - 2].get("elements") or [] if isinstance(e, dict) and e.get("nom")}
+        for e in plans[k - 1].get("elements") or []:
+            if not isinstance(e, dict) or not e.get("nom"):
+                continue
+            p, ici = avant.get(_cle(e["nom"])), str(e.get("mouvement") or "")
+            if p and not _PORTE.search(ici) and _meme_mouvement(p.get("mouvement", ""), ici, e["nom"]):
+                fautes.append((k, e["nom"], ici))
+    return fautes
+
+
+def raison_mouvements_refaits(fautes: list, anglais: bool = False) -> str:
+    if anglais:
+        return " ".join("In shot %d, \"%s\" does again the movement of shot %d (\"%s\"): each shot moves the story "
+                        "on, and a character never does again the movement of the previous shot."
+                        % (k, n, k - 1, m[:80]) for k, n, m in fautes)
+    return "Le découpage fait refaire un mouvement (%s) : réessayez." % "; ".join(
+        "plan %d : %s refait le mouvement du plan %d" % (k, n, k - 1) for k, n, _ in fautes)
 
 
 def regle_deux_fois(plans: list, k: int) -> dict:
@@ -346,7 +410,7 @@ def regle_deux_fois(plans: list, k: int) -> dict:
     precedents = {_cle(e["nom"]): e for e in avant}
     for e in elements:
         p = precedents.get(_cle(e["nom"]))
-        if p and _meme_mouvement(p.get("mouvement", ""), e.get("mouvement", "")):
+        if p and _meme_mouvement(p.get("mouvement", ""), e.get("mouvement", ""), e["nom"]):
             fautes.append("%s refait au plan %d le mouvement du plan %d (« %s »)"
                           % (e["nom"], k, k - 1, str(e.get("mouvement", ""))[:60]))
     if plan.get("enchainement") == "suite" and k > 1:

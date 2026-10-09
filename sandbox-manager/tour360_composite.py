@@ -561,6 +561,8 @@ def phrase_d_echec(stderr: str) -> str:
     for mot, phrase in (
             ("MASKRCNN_ABSENT", "Le détecteur de personnes (Mask R-CNN, torchvision) n'a pas ses poids sur cette "
                                 "machine : posez " + MASKRCNN + " dans /poids/" + TORCH_HOME + "/hub/checkpoints."),
+            ("RECOLLAGE_TORCH_ABSENT", "La machine du calcul n'a pas torch/torchvision/SciPy : le gros plan n'y "
+                                       "est pas recollé sur la pièce floue."),
             ("TORCH_ABSENT", "La machine du calcul n'a pas torch/torchvision/SciPy : le décor exact ne s'y fait pas."),
             ("LECTURE_ECHOUEE", "Une vidéo de groupe du tour n'a pas pu être lue."),
             ("DELAI", "Le décor exact n'était pas fini avant le délai. Rien n'a été rendu."),
@@ -568,6 +570,12 @@ def phrase_d_echec(stderr: str) -> str:
         if mot in s:
             return phrase
     return ""
+
+
+def phrases_durables() -> set:
+    """Les échecs qui reviendraient à chaque essai sur la même machine (torch ou les poids de Mask R-CNN absents) :
+    le gros plan ne relance pas le recollage après l'un d'eux (app._tour360_peindre)."""
+    return {phrase_d_echec(mot) for mot in ("MASKRCNN_ABSENT", "RECOLLAGE_TORCH_ABSENT", "TORCH_ABSENT")}
 
 
 def principal():
@@ -584,14 +592,14 @@ def principal():
 
     # les poids de Mask R-CNN sous /poids : lus ici (sans Internet), posés une fois chez Modal (disque de H3)
     os.environ["TORCH_HOME"] = str(Path(D["base_poids"]) / TORCH_HOME)
+    recoller = D.get("mode") == "recoller"
     try:
         import scipy  # noqa: F401
         import torch
         import torchvision  # noqa: F401
     except ImportError as exc:
-        echouer(3, "TORCH_ABSENT", repr(exc))
+        echouer(3, ("RECOLLAGE_" if recoller else "") + "TORCH_ABSENT", repr(exc))
     poids = Path(os.environ["TORCH_HOME"]) / "hub" / "checkpoints" / MASKRCNN
-    recoller = D.get("mode") == "recoller"
     if (recoller or D["params"].get("secteur")) and not poids.is_file() and not D.get("internet"):
         echouer(3, "MASKRCNN_ABSENT", poids)
     appareil = D.get("appareil") or "cpu"

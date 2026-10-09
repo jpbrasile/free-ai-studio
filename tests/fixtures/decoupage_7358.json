@@ -1,0 +1,73 @@
+{
+ "source": "Film 7358e2f44706 (09/10, repris de b2faa au découpage) : plans et fiches lus dans /config/h3-films-auto du Studio (lecture seule). Plan 2 : refait au rendu la montée du plan 1 (téléportation, boucle).",
+ "histoire": "Un vieux gardien de phare monte l'escalier en colimaçon avec une lanterne, puis allume la grande lampe au sommet pendant que la nuit tombe sur la mer.",
+ "fiches": [
+  {
+   "id": "7b3cf6310b37",
+   "nom": "le vieux gardien de phare",
+   "description": "Un homme âgé au visage ridé et buriné par le vent, aux cheveux blancs clairsemés, de constitution robuste, vêtu d'un épais pull marin en laine et d'une veste de ciré."
+  }
+ ],
+ "plans": [
+  {
+   "image_paroles": "Wide shot in a lighthouse tower at night under a starry sky with cool blue light. le vieux gardien de phare stands in the foreground on the left, facing right, holding the lantern in his right hand, base down. le vieux gardien de phare walks to the spiral staircase and stops standing in the middle ground on the left, facing right, holding the lantern in his right hand, base down, near the spiral staircase in the background on the right.",
+   "ambiance": "sound of footsteps on stone steps, wind outside",
+   "enchainement": "coupe",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "in the foreground on the left, facing right, standing",
+     "mouvement": "walks to the spiral staircase and stops standing",
+     "fin": "in the middle ground on the left, facing right, standing"
+    },
+    {
+     "nom": "the lantern",
+     "debut": "held in his right hand, base down",
+     "mouvement": "none",
+     "fin": "held in his right hand, base down"
+    },
+    {
+     "nom": "the spiral staircase",
+     "debut": "in the background on the right, still",
+     "mouvement": "none",
+     "fin": "in the background on the right, still"
+    }
+   ],
+   "camera": {
+    "mouvement": "suit",
+    "amplitude": "",
+    "vitesse": "lente"
+   }
+  },
+  {
+   "image_paroles": "Medium shot in a lighthouse tower at night under a starry sky with cool blue light. le vieux gardien de phare starts in the middle ground on the left, facing right, holding the lantern in his right hand, base down, near the spiral staircase in the background on the right. le vieux gardien de phare climbs the spiral staircase and stops standing in the background on the right, facing left, holding the lantern in his right hand, base down.",
+   "ambiance": "creaking steps, distant ocean waves",
+   "enchainement": "suite",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "in the middle ground on the left, facing right, standing",
+     "mouvement": "climbs the spiral staircase and stops standing at the top",
+     "fin": "in the background on the right, facing left, standing"
+    },
+    {
+     "nom": "the lantern",
+     "debut": "held in his right hand, base down",
+     "mouvement": "none",
+     "fin": "held in his right hand, base down"
+    },
+    {
+     "nom": "the spiral staircase",
+     "debut": "in the background on the right, still",
+     "mouvement": "none",
+     "fin": "in the background on the right, still"
+    }
+   ],
+   "camera": {
+    "mouvement": "monte",
+    "amplitude": "petite",
+    "vitesse": ""
+   }
+  }
+ ]
+}
