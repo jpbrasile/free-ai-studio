@@ -469,3 +469,35 @@ def test_apercu_du_tour_hors_grille_est_un_ecart_connu(c):
     # N2 : il n'excuse que les longueurs d'APERCU ; 125, hors grille et hors aperçu, reste une faute
     assert 125 not in c.tour360_chaine.APERCU["longueurs"]
     _un(c.bloquantes(c.controler(ref(c, BASE, longueur=125), apercu=True)), "§5", "grille du modèle")
+
+
+
+# --- Point 5 (dsh3-14, 09/10) : les objets à qui il faut une carte -----------------------------------------------
+
+def test_objets_requis_lanterne_en_main_et_capsule_hors_champ(c):
+    """Q1 : nommé dans le texte, sans fiche, pas à l'image au début (elements_du_plan). d151 : la lanterne hors champ
+    au plan 1 en demande une, tenue en main au plan 2 non. La capsule de 07de22 et de 661320, plan 1, hors champ au
+    début (film vivant, lu le 09/10 ; la fixture ne garde pas les débuts) : requise, une fois son nom unifié
+    (étape 0) ; avant, son nom n'était pas celui du texte et rien ne la trouvait."""
+    nuit = json.loads((FIXTURES / "films_nuit_0810.json").read_text(encoding="utf-8"))
+    d151 = next(f for i, f in nuit.items() if i.startswith("d151"))
+    fiches = [f["nom"] for f in d151["fiches"]]
+    assert c.objets_requis(d151["plans"], fiches) == [(1, "a lantern")]
+    assert c.objets_requis(d151["plans"][1:], fiches) == []
+    auto = json.loads((FIXTURES / "films_auto_plans.json").read_text(encoding="utf-8"))["films"]
+    for prefixe, capsule in (("07de22", "the capsule"), ("661320", "the silver capsule")):
+        f = auto[next(i for i in auto if i.startswith(prefixe))]
+        fiches = [x["nom"] for x in f["fiches"]]
+        plans = [dict(p, elements=[dict(e, debut="off-frame") if "capsule" in e["nom"] else e
+                                   for e in p.get("elements") or []]) for p in f["plans"]]
+        assert not any(k == 1 and "capsule" in n for k, n in c.objets_requis(plans, fiches))
+        unifies, _u, _r = c.video_h3.unifier_noms_d_objets(plans, fiches)
+        assert (1, capsule) in c.objets_requis(unifies, fiches)
+
+
+def test_un_objet_seulement_dans_une_replique_ou_une_fiche_n_est_pas_requis(c):
+    plan = {"image_paroles": "Medium shot. Leila says « Where is the key? » and the pixel robot nods.",
+            "elements": [{"nom": "the key", "debut": "off-frame"}, {"nom": "Pixel", "debut": "off-frame"}]}
+    assert c.objets_requis([plan], ["Pixel"]) == []
+    assert c.objets_requis([dict(plan, image_paroles="Medium shot. Leila finds the key.")], ["Pixel"]) == [
+        (1, "the key")]

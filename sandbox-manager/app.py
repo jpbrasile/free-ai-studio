@@ -6341,10 +6341,17 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     sans_nom = video_h3.personnes_sans_nom(plans, fiches)
     sans_depart = video_h3.objets_sans_depart(plans, fiches)
     refaits = regles.mouvements_refaits(plans)
-    if sans_nom or sans_depart or refaits:
+    # 09/10, point 5, étape 0 : un nom par objet dans tout le film (REGLE_NOM_UNIQUE). Même redemande ; après elle,
+    # jamais de 502 pour un nom : le repli déterministe plus bas (unifier_noms_d_objets).
+    noms_fiches = [f["nom"] for f in fiches]
+    noms_objets = video_h3.noms_d_objets_a_revoir(plans, noms_fiches)
+    redemande = ""
+    if sans_nom or sans_depart or refaits or noms_objets:
         raisons = " ".join(([video_h3.raison_sans_nom(sans_nom, fiches, anglais=True)] if sans_nom else [])
                            + ([video_h3.raison_objets_sans_depart(sans_depart, anglais=True)] if sans_depart else [])
-                           + ([regles.raison_mouvements_refaits(refaits, anglais=True)] if refaits else []))
+                           + ([regles.raison_mouvements_refaits(refaits, anglais=True)] if refaits else [])
+                           + ([video_h3.raison_noms_d_objets(noms_objets)] if noms_objets else []))
+        redemande = raisons
         reponse = await _chat_du_studio(consigne + "\n\nYour previous answer could not be used: " + raisons
                                         + " Try again.", "le découpage en plans")
         try:
@@ -6393,8 +6400,14 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     plans, scissions = await _scinder_repliques(plans)
     # 03/10, propriétaire : « les attributs sont toujours avec des images, jamais en texte ».
     plans, tenues = video_h3.sans_tenue_du_texte(plans, scenario)
+    # Point 5, étape 0 : un nom par objet, choisi par le code dans elements[] (le texte n'est pas réécrit) ; ce qui
+    # reste va au journal du film (noms_restants), jamais un 502.
+    plans, unifies, restants = video_h3.unifier_noms_d_objets(plans, noms_fiches)
     return dict({"plans": plans, "continuite": continuite, "relecture": relecture, "histoire_anglais": scenario,
                  "marques": marques, "scissions": scissions}, **({"tenue_retiree": tenues} if tenues else {}),
+                **({"noms_unifies": unifies} if unifies else {}),
+                **({"noms_restants": restants} if restants else {}),
+                **({"redemande": redemande} if redemande else {}),
                 **({"nom_retabli": retablis} if retablis else {}),
                 **({"objet_retabli": objets_retablis} if objets_retablis else {}),
                 **({"mouvement_retabli": mouvements_retablis} if mouvements_retablis else {}))
@@ -6844,6 +6857,20 @@ async def video_h3_scenario_verifier(request: Request, authorization: Optional[s
     return {"rapport": rapport, "non_suivies": regles.non_suivies(rapport, regles.AVANT_TOURNAGE)}
 
 
+def _refus_sans_carte(bloques: list) -> JSONResponse:
+    """Point 5 (dsh3-14, 09/10, Q2) : 409 lisible ; `detail` reste une phrase (la page la montre telle quelle),
+    `blocked_reasons` la liste [{plan, element, raison}] (le film automatique la garde dans son journal). Une image
+    de carte impossible vient du service d'images du Studio (le routeur) : la phrase le dit, et dit la reprise."""
+    service = any(str(b.get("raison", "")).startswith("image de la carte impossible") for b in bloques)
+    return JSONResponse(status_code=409, content={
+        "detail": "Objets sans carte, que H3 inventerait : " + " ; ".join(
+            "plan %d, « %s » (%s)" % (b["plan"], b["element"], b["raison"]) for b in bloques)
+        + ". Donnez-leur une fiche, ou ne les nommez pas avant qu'ils soient à l'image."
+        + (" Le service d'images du Studio (le routeur) n'a pas fait la carte : relancez quand il répond ; un film"
+           " automatique reprend à l'étape « maitre »." if service else ""),
+        "blocked_reasons": bloques})
+
+
 async def _avec_objets_clefs(plans: list, corps: dict) -> dict:
     """Ajoute aux fiches du scénario celles de ses objets clefs (`video_h3.objets_clefs`),
     tant qu'elles tiennent avec l'image de départ dans les neuf images de H3 : sans
@@ -6861,7 +6888,11 @@ async def _avec_objets_clefs(plans: list, corps: dict) -> dict:
                                                                  "la liste des objets clefs"), plans)
         except HTTPException as exc:   # sans chat : les objets des tableaux seuls
             note["chat"] = str(exc.detail)
-    for nom in video_h3.objets_clefs(plans, [f["nom"] for f in fiches], place, du_chat):
+    # Point 5 (dsh3-14, 09/10) : un objet nommé sans fiche et pas à l'image au début de son plan a sa carte avant
+    # le clip ; sans place ou sans image, le plan est bloqué (note["bloques"], _refus_sans_carte).
+    requis = controle_h3.objets_requis(plans, [f["nom"] for f in fiches])
+    for nom in video_h3.objets_clefs(plans, [f["nom"] for f in fiches], place, du_chat,
+                                     requis=[n for _k, n in requis]):
         try:
             fiche = video_h3.fiche_objet_clef(nom)
             if not fiche.get("images"):
@@ -6874,6 +6905,20 @@ async def _avec_objets_clefs(plans: list, corps: dict) -> dict:
         note["ajoutes"].append({"nom": nom, "fiche": fiche["id"]})
     if note["ajoutes"]:
         corps["fiches"] = ids
+    faites = {video_h3.cle_objet(a["nom"]) for a in note["ajoutes"]}
+    erreurs = {video_h3.cle_objet(s["nom"]): s["erreur"] for s in note["sans_fiche"]}
+    bloques = [{"plan": k, "element": nom, "raison": "image de la carte impossible : " + erreurs[video_h3.cle_objet(nom)]
+                if video_h3.cle_objet(nom) in erreurs else "pas de place pour sa carte parmi les %d images de H3"
+                % video_h3.MODES["references"]["images_max"]}
+               for k, nom in requis if video_h3.cle_objet(nom) not in faites]
+    if bloques:
+        note["bloques"] = bloques
+    # La liste vérifiée, que /maitre range dans le maître et sur laquelle /deplier juge (revue dsh3-14, 09/10).
+    par_cle = {video_h3.cle_objet(a["nom"]): a["fiche"] for a in note["ajoutes"]}
+    verifies = [{"plan": k, "element": nom, "fiche_id": par_cle[video_h3.cle_objet(nom)]}
+                for k, nom in requis if video_h3.cle_objet(nom) in par_cle]
+    if verifies:
+        note["requis"] = verifies
     return note
 
 
@@ -7653,6 +7698,11 @@ async def video_h3_maitre(request: Request, authorization: Optional[str] = Heade
         # règles 2 et 5 comme une suite, alors que le maître la tourne en coupe.
         plans = video_h3.suites_du_maitre(video_h3.verifier_plans(corps.get("plans")))
         longueur = int(corps.get("longueur_maitre") or video_h3.LONGUEUR_MAITRE)
+        # Point 5 (dsh3-14, 09/10) : les cartes des objets requis avant de préparer (leurs fiches en sont) ; un objet
+        # requis resté sans carte : 409 lisible, rien ne part.
+        objets = await _avec_objets_clefs(plans, corps)
+        if objets.get("bloques"):
+            return _refus_sans_carte(objets["bloques"])
         commun, musique, a_tourner = _scenario_prepare(corps, plans)
     except (TypeError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -7700,6 +7750,9 @@ async def video_h3_maitre(request: Request, authorization: Optional[str] = Heade
                                  maitre={"plans": anglais, "debuts_s": m["debuts_s"], "longueur": longueur,
                                          "commun": {k: commun.get(k) for k in ("fiche", "fiches", "langue",
                                                                                "langues", "definition")},
+                                         # requis : les objets requis vérifiés ici et leur carte ; /deplier juge
+                                         # sur cette liste (point 5, revue dsh3-14, 09/10)
+                                         "requis": objets.get("requis") or [],
                                          "regles": regles})
     return _lancer_h3(plan, ou=ou)
 
@@ -7749,6 +7802,28 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
     corrections = {str(n): [str(x) for x in v if x] for n, v in corrections.items()}
     corriges = {}
     fiches_film =[f for f in (maitre["commun"].get("fiches") or [maitre["commun"].get("fiche")]) if f]
+    # Point 5 (revue dsh3-14, 09/10) : /deplier juge sur la liste que /maitre a vérifiée (maitre["requis"]), jamais
+    # sur un recalcul : un plan dont la carte n'est plus dans les fiches du maître ne se déplie pas (409 lisible).
+    # Le recalcul (un maître d'avant le point 5, sans la clé ; un texte changé depuis) ne fait qu'avertir
+    # (cartes_manquantes) : le plan part.
+    stockes = maitre.get("requis")
+    bloques = [{"plan": r["plan"], "element": r["element"],
+                "raison": "sa carte n'est pas dans les fiches du clip maître"}
+               for r in stockes or [] if r.get("plan") in voulus and r.get("fiche_id") not in fiches_film]
+    if bloques:
+        return _refus_sans_carte(bloques)
+    noms_film = []
+    for f in fiches_film:
+        try:
+            noms_film.append(video_h3.fiche_lire(f)["nom"])
+        except (ValueError, KeyError):
+            continue
+    verifies = {(r.get("plan"), video_h3.cle_objet(str(r.get("element") or ""))) for r in stockes or []}
+    cles_fiches = {video_h3.cle_objet(n) for n in noms_film}
+    bloques = [{"plan": k, "element": nom, "raison": "pas de carte : le clip maître a été tourné sans elle"}
+               for k, nom in controle_h3.objets_requis(plans, noms_film)
+               if k in voulus and (k, video_h3.cle_objet(nom)) not in verifies
+               and video_h3.cle_objet(nom) not in cles_fiches]
     try:
         coupes, faibles = await _coupes_du_maitre(film)
         continus = []
@@ -7852,7 +7927,8 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
                 **({"retouches": retouches} if retouches else {}),
                 **({"developpes": developpes} if developpes else {}),
                 **({"corriges": corriges} if corriges else {}),
-                **({"continus": continus} if continus else {}))
+                **({"continus": continus} if continus else {}),
+                **({"cartes_manquantes": bloques} if bloques else {}))
 
 
 async def _corriger_plan(plans: list, k: int, fautes: list, noms=()) -> tuple:

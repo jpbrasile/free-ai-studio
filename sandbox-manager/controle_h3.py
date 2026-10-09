@@ -74,7 +74,8 @@ REGLES_A_BRANCHER = {
     "degres": "tour360._invite_clip sans degrés (09/10) ; rejeu d'un tour à faire",
     "sujet_decrit": "l'alias de la traduction (gardien du phare, FRICTIONS l.148)",
     "retention": "l'alias de la traduction (gardien du phare, FRICTIONS l.148)",
-    "sans_carte": "point 5 : carte faite avant le clip, ou plan bloqué (blocked_reasons)",
+    "sans_carte": "cause corrigée par le point 5 (objets_requis : carte faite avant le clip maître, sinon 409 "
+                  "blocked_reasons), en attente du rejeu",
     # propres sur les demandes enregistrées, mais vivantes sur des chemins réels (suite des tests, 09/10) :
     "mots": "rien ne garantit 350-500 mots : un film d'histoire courte (textes de plan de 38 à 59 mots, "
             "test_un_scenario_se_tourne_plan_par_plan_et_se_recolle) ; cause : le générateur écrit 350-500 ou le "
@@ -280,6 +281,25 @@ def elements_du_plan(plan: dict, fiches=(), depart: bool = True) -> list:
             debut = str(e.get("debut") or "").strip()
             sortie.append({"nom": nom, "image": nom.casefold() in a_fiche
                            or bool(depart and debut and not video_h3.hors_champ(debut))})
+    return sortie
+
+
+def objets_requis(plans: list, fiches=()) -> list:
+    """[(plan 1…, nom)] : les éléments à qui il faut une carte avant le clip (point 5, dsh3-14, 09/10, Q1) : nommés
+    dans le texte de leur plan hors des répliques, sans fiche (ni par son nom exact, video_h3.motif_fiche), et pas à
+    l'image au début (elements_du_plan, appelé tel quel). d151 : la lanterne hors champ au plan 1 en demande une,
+    tenue en main au plan 2 non. `fiches` : leurs noms."""
+    sortie = []
+    for k, p in enumerate(plans or [], 1):
+        if not isinstance(p, dict):
+            continue
+        libre = _ETIQUETTE.sub(" ", _hors_repliques(video_h3.sans_paroles(str(p.get("image_paroles") or ""))))
+        for e in elements_du_plan(p, fiches):
+            if e["image"] or video_h3._est_nom_de_fiche(e["nom"], fiches):
+                continue
+            mot = _ARTICLE.sub("", e["nom"]).strip()
+            if mot and re.search(_motif_element(mot), libre, re.I) and (k, e["nom"]) not in sortie:
+                sortie.append((k, e["nom"]))
     return sortie
 
 

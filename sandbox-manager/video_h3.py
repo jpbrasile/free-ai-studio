@@ -1790,7 +1790,7 @@ def cle_objet(nom: str) -> str:
     return _ARTICLE.sub("", _norme_replique(nom))
 
 
-def objets_clefs(plans: list, exclus=(), place: int = 0, du_chat=()) -> list:
+def objets_clefs(plans: list, exclus=(), place: int = 0, du_chat=(), requis=()) -> list:
     """Les noms des objets à mettre en fiche, au plus `place` : ceux que le tableau
     d'au moins deux plans nomme, et ceux que le chat a lus dans les textes (`du_chat`,
     `lire_objets`), hors `exclus` (les fiches déjà là). D'abord ceux qui bougent dans
@@ -1823,7 +1823,204 @@ def objets_clefs(plans: list, exclus=(), place: int = 0, du_chat=()) -> list:
                 v["bouge"].add(i)
     gardes = [v for v in vus.values() if len(v["plans"]) >= OBJETS_CLEFS_PLANS_MIN]
     gardes.sort(key=lambda v: (-len(v["bouge"]), -len(v["plans"]), v["premier"]))
-    return [v["nom"] for v in gardes[:place]]
+    # Point 5 (dsh3-14, 09/10) : les objets requis (controle_h3.objets_requis) d'abord, même nommés dans un seul
+    # plan ; la place reste la limite.
+    premiers = []
+    for nom in requis:
+        nom = " ".join(str(nom or "").split())
+        if nom and cle_objet(nom) not in deja | {cle_objet(n) for n in premiers}:
+            premiers.append(nom)
+    cles = {cle_objet(n) for n in premiers}
+    return (premiers + [v["nom"] for v in gardes if cle_objet(v["nom"]) not in cles])[:place]
+
+
+# --- Un nom par objet dans tout le film (point 5, étape 0, 09/10) ------------------------------------------------
+# Rejeu des découpages enregistrés (films_auto_plans + films_nuit_0810, 15 films) : la capsule a plusieurs noms dans
+# 4 films ; 9 noms du tableau ne sont pas ceux du texte de leur plan (« only », forme plus courte, ordre des mots).
+# Règle du propriétaire (le nom exact, jamais d'alias) dans le découpage aussi : la carte d'un objet ne se retrouve
+# que sur un nom stable.
+REGLE_NOM_UNIQUE = ("Each object keeps ONE name for the whole film, written the same way in every shot's text and in "
+                    "its \"elements\" (the same words, never a shorter or longer form); no uniqueness word (only, "
+                    "single, sole); its state (open, lit, broken...) goes in \"debut\" or \"fin\", never in its name.")
+_MOTS_UNICITE = {"only", "single", "sole", "lone", "unique"}
+# Un état n'est pas l'identité de l'objet : « the open capsule » est la capsule (07de22, d3e2bf).
+_MOTS_ETAT = {"open", "opened", "closed", "shut", "lit", "unlit", "broken", "empty", "full", "burning", "glowing"}
+_PREPOSITIONS_NOM = {"of", "behind", "with", "in", "on", "at", "under", "over", "near", "by", "from", "inside",
+                     "above", "beside", "into"}
+_ARTICLE_OBJET = re.compile(r"^(?:the|an?)\s+", re.I)
+_UNICITE_RE = re.compile(r"(?<!\w)(?:only|single|sole|lone|unique)\s+", re.I)
+
+
+def _singulier(mot: str) -> str:
+    if mot.endswith("es") and len(mot) > 4:
+        return mot[:-2]
+    return mot[:-1] if mot.endswith("s") and not mot.endswith("ss") else mot
+
+
+def _sans_article_ni_unicite(nom: str) -> str:
+    return " ".join(_UNICITE_RE.sub("", _ARTICLE_OBJET.sub("", " ".join(str(nom or "").split()))).split())
+
+
+def _sans_etat(nom: str) -> str:
+    return " ".join(m for m in nom.split() if m.casefold() not in _MOTS_ETAT)
+
+
+def _identite_objet(nom: str) -> frozenset:
+    """Les mots qui disent QUEL objet c'est : sans article, mot d'unicité ni état, au singulier, sans casse."""
+    return frozenset(_singulier(m) for m in _norme_replique(_sans_etat(_sans_article_ni_unicite(nom))).split())
+
+
+def _tete_objet(nom: str) -> str:
+    """Le nom de tête : le dernier mot avant la première préposition (« garden behind the house » : garden)."""
+    mots = _norme_replique(_sans_etat(_sans_article_ni_unicite(nom))).split()
+    avant = []
+    for m in mots:
+        if m in _PREPOSITIONS_NOM:
+            break
+        avant.append(m)
+    return _singulier((avant or mots or [""])[-1])
+
+
+def _mots_de_contenu(nom: str) -> frozenset:
+    """L'identité sans les prépositions ni les articles du milieu (« wall of the house » : wall, house)."""
+    return frozenset(m for m in _identite_objet(nom) if m not in _PREPOSITIONS_NOM and m not in {"the", "a", "an"})
+
+
+def _est_nom_de_fiche(nom: str, fiches) -> bool:
+    nom = " ".join(str(nom or "").split())
+    return any(re.fullmatch(motif_fiche(f), nom) or re.fullmatch(motif_fiche(f), _ARTICLE_OBJET.sub("", nom))
+               for f in fiches if f)
+
+
+def _objets_du_tableau(plans: list, fiches) -> dict:
+    """{tête : [(rang du plan 1…, nom tel qu'écrit)]} des éléments qui ne sont pas des fiches."""
+    groupes = {}
+    for k, p in enumerate(plans or [], 1):
+        for e in (p.get("elements") or []) if isinstance(p, dict) else []:
+            nom = " ".join(str((e or {}).get("nom") or "").split()) if isinstance(e, dict) else ""
+            if nom and not _est_nom_de_fiche(nom, fiches) and _identite_objet(nom):
+                groupes.setdefault(_tete_objet(nom), []).append((k, nom))
+    return groupes
+
+
+def _emboites(entrees) -> bool:
+    """Deux noms DIFFÉRENTS du groupe dont l'identité de l'un est dans celle de l'autre : le même objet nommé deux
+    fois autrement (« the only small silver capsule », « the silver capsule »)."""
+    formes = {}
+    for _k, nom in entrees:
+        formes.setdefault(_sans_article_ni_unicite(nom).casefold(), _identite_objet(nom))
+    ids = list(formes.values())
+    return len(formes) > 1 and any(a <= b or b <= a for i, a in enumerate(ids) for b in ids[i + 1:])
+
+
+def _visible_au_debut(e: dict) -> bool:
+    debut = str((e or {}).get("debut") or "").strip()
+    return bool(debut) and not hors_champ(debut)
+
+
+def noms_d_objets_a_revoir(plans: list, fiches=()) -> list:
+    """Ce qui manque à la règle REGLE_NOM_UNIQUE dans un découpage, en phrases anglaises pour la redemande : un objet
+    nommé autrement d'un plan à l'autre, un mot d'unicité dans un nom, un objet visible au début de son plan dont le
+    nom n'est pas dans le texte de ce plan (motif_element). `fiches` : leurs noms, jamais jugés ici."""
+    fautes = []
+    for _tete, entrees in sorted(_objets_du_tableau(plans, fiches).items()):
+        if _emboites(entrees):
+            noms = {}
+            for k, nom in entrees:
+                noms.setdefault(nom, []).append(k)
+            fautes.append("one object is named " + ", ".join("« %s » (shot %s)" % (n, ", ".join(map(str, ks)))
+                                                            for n, ks in noms.items()))
+    for k, p in enumerate(plans or [], 1):
+        texte = sans_paroles(str(p.get("image_paroles") or ""))
+        for e in p.get("elements") or []:
+            nom = " ".join(str((e or {}).get("nom") or "").split()) if isinstance(e, dict) else ""
+            if not nom or _est_nom_de_fiche(nom, fiches):
+                continue
+            if _UNICITE_RE.search(nom + " "):
+                fautes.append("« %s » (shot %d) has a uniqueness word" % (nom, k))
+            elif _visible_au_debut(e) and not re.search(motif_element(nom), texte, re.I):
+                fautes.append("« %s » (shot %d) is not written in that shot's text" % (nom, k))
+    return fautes
+
+
+def raison_noms_d_objets(fautes: list) -> str:
+    return (REGLE_NOM_UNIQUE + " In your answer: " + "; ".join(fautes) + ".") if fautes else ""
+
+
+def _candidats(nom: str) -> list:
+    """Le nom sans article, unicité ni état, et ses formes plus courtes emboîtées : les fins de sa partie d'avant la
+    préposition (« huge spaceship » : « spaceship » ; « small silver capsule » : « silver capsule », « capsule »)."""
+    propre = _sans_etat(_sans_article_ni_unicite(nom))
+    mots = propre.split()
+    i = next((j for j, m in enumerate(mots) if _norme_replique(m) in _PREPOSITIONS_NOM), len(mots))
+    # « wall of the house » s'écrit aussi « house wall » (dsh3-14, 09/10) : les mots d'après la préposition devant.
+    apres = [m for m in mots[i + 1:] if _norme_replique(m) not in _PREPOSITIONS_NOM | {"the", "a", "an"}]
+    inverse = [" ".join(apres + mots[:i])] if apres and i else []
+    return list(dict.fromkeys([propre] + inverse + [" ".join(mots[j:i]) for j in range(i) if mots[j:i]]))
+
+
+def unifier_noms_d_objets(plans: list, fiches=()) -> tuple:
+    """Le repli déterministe après le 2e échec du chat (jamais de 502, dsh3-14, 09/10) : (plans, {ancien : nouveau},
+    restants). Seuls les noms de elements[] changent, jamais le texte ; une fiche n'est jamais touchée (motif_fiche).
+    Par nom de tête : les noms dont les identités s'emboîtent sont le même objet ; le nom choisi pour tout le groupe
+    est le plus long candidat (_candidats) que le texte de CHAQUE plan du groupe qui nomme sa tête contient, sinon
+    la forme la plus complète. Un nom court emboîté dans deux noms longs qui ne s'emboîtent pas (« boat », « red
+    boat », « blue boat ») n'est pas fondu : il reste, dit dans `restants`. Un objet seul garde son nom, sauf si son
+    texte n'en a qu'une forme plus courte emboîtée (« huge spaceship » écrit « spaceship »)."""
+    plans = json.loads(json.dumps(plans or []))
+    unifies, restants = {}, []
+    for tete, entrees in sorted(_objets_du_tableau(plans, fiches).items()):
+        ids = {}
+        for _k, nom in entrees:
+            ids.setdefault(_identite_objet(nom), nom)
+        maximales = [i for i in ids if not any(i < j for j in ids)]
+        if len(maximales) > 1:
+            if _emboites(entrees):
+                restants.append("« %s » : nom emboîté dans plusieurs objets (%s), non fondu"
+                                % (tete, ", ".join(sorted({n for _k, n in entrees}))))
+            continue
+        ks = sorted({k for k, _n in entrees})
+        motif_tete = r"(?<!\w)" + re.escape(tete) + r"(?:e?s)?(?!\w)"
+        textes = [sans_paroles(str(plans[k - 1].get("image_paroles") or "")) for k in ks]
+        textes = [t for t in textes if re.search(motif_tete, t, re.I)]
+        candidats = list(dict.fromkeys(c for _k, n in entrees for c in _candidats(n)))
+        trouves = [c for c in candidats if textes and all(re.search(motif_element(c), t, re.I) for t in textes)]
+        # Le nom choisi garde tous les mots de contenu communs aux variantes (dsh3-14, 09/10) : jamais « the wall »
+        # pour « the wall of the house ».
+        communs = frozenset.intersection(*[_mots_de_contenu(n) for _k, n in entrees])
+        valides = [c for c in trouves if communs <= _mots_de_contenu(c)]
+        if trouves and not valides:
+            restants.append("« %s » : le texte n'a que « %s », qui perd « %s » ; nom gardé"
+                            % (" », « ".join(sorted({n for _k, n in entrees})), " », « ".join(trouves),
+                               " ".join(sorted(communs - frozenset.intersection(*map(_mots_de_contenu, trouves))))))
+        plusieurs = len({_sans_article_ni_unicite(n).casefold() for _k, n in entrees}) > 1
+        if valides:
+            choisi = max(valides, key=lambda c: (len(c.split()), len(c)))
+        elif plusieurs:
+            choisi = max((_sans_etat(_sans_article_ni_unicite(n)) for _k, n in entrees),
+                         key=lambda c: (len(c.split()), len(c)))
+        else:
+            choisi = None
+        if not choisi:
+            continue
+        for p in plans:
+            for e in p.get("elements") or []:
+                nom = " ".join(str((e or {}).get("nom") or "").split()) if isinstance(e, dict) else ""
+                if not nom or _est_nom_de_fiche(nom, fiches) or _tete_objet(nom) != tete:
+                    continue
+                article = _ARTICLE_OBJET.match(nom)
+                nouveau = (article.group(0) if article else "") + choisi
+                if nouveau != nom:
+                    unifies[nom] = nouveau
+                    e["nom"] = nouveau
+    for k, p in enumerate(plans, 1):
+        texte = sans_paroles(str(p.get("image_paroles") or ""))
+        for e in p.get("elements") or []:
+            nom = " ".join(str((e or {}).get("nom") or "").split()) if isinstance(e, dict) else ""
+            if (nom and not _est_nom_de_fiche(nom, fiches) and _visible_au_debut(e)
+                    and not re.search(motif_element(nom), texte, re.I)):
+                restants.append("« %s » (plan %d) : nom absent du texte de son plan" % (nom, k))
+    return plans, unifies, restants
 
 
 def fiche_objet_clef(nom: str) -> dict:
@@ -3614,6 +3811,9 @@ def consigne_decoupage(scenario: str, fiches=()) -> str:
             "A shot never tells again an action that ended before its start, not even as \"has just…\": "
             "the video model would play it a second time. It only says where things are now (the glass "
             "stands full on the table, the door is open). Each object is there once: no text lets a second one appear. "
+            # 09/10, point 5 (films 07de22, 661320, d3e2bf) : « the only small silver capsule » dans le tableau, « A silver
+            # capsule » dans le texte, « the open capsule » au plan 3 ; une carte ne se retrouve que sur un nom stable.
+            "%s "
             # 09/10, spec F, film eb1712 : le plan 2, une suite, redisait la montée du plan 1 mot pour mot.
             "Each shot moves the story on: a character never does again the movement of the previous shot. "
             # 29/09, plan 3 retourné sans redite : le ballon encore en l'air sur l'image de
@@ -3652,7 +3852,8 @@ def consigne_decoupage(scenario: str, fiches=()) -> str:
             "the same side: the camera never crosses to the side behind it, 180-degree rule). The first shot is "
             "\"coupe\"; never more than %d shots in a row without a \"coupe\" (put it where the story "
             "allows a cut best). Answer with the JSON array only.\n\n%s%s"
-            % (SCENARIO_PLANS_MAX, CADRAGE + PHYSIQUE + TABLEAU, MARQUES, PLANS_MAX, distribution(fiches),
+            % (SCENARIO_PLANS_MAX, REGLE_NOM_UNIQUE, CADRAGE + PHYSIQUE + TABLEAU, MARQUES, PLANS_MAX,
+               distribution(fiches),
                scenario))
 
 

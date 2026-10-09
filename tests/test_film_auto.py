@@ -1144,3 +1144,103 @@ def test_en_essai_le_depart_sans_l_objet_est_redessine_une_fois_puis_tourne(fa, 
     etapes = [j["etape"] for j in etat["journal"]]
     assert etapes.count("maitre_depart_redessine") == 1
     assert next(j for j in etat["journal"] if j["etape"] == "maitre_depart_redessine")["objets"] == ["a lantern"]
+
+
+
+def test_la_ligne_decoupage_du_journal_dit_les_noms_d_objets(fa, tmp_path):
+    """Point 5, étape 0 : noms_unifies, noms_restants et la redemande du Studio vont sur la ligne « decoupage »."""
+    class Unifiant(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            code, rendu = super().__call__(methode, chemin, corps)
+            if chemin == "/video-h3/scenario/decouper":
+                rendu = dict(rendu, noms_unifies={"the open capsule": "the capsule"},
+                             noms_restants=["« huge spaceship » : nom gardé"], redemande="one object is named …")
+            return code, rendu
+    etat = fa.nouvel_etat("Leila trouve un robot.", duree_s=30)
+    fa.Film(etat, tmp_path, Unifiant(), chat_sf, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    ligne = next(j for j in etat["journal"] if j["etape"] == "decoupage")
+    assert ligne["noms_unifies"] == {"the open capsule": "the capsule"}
+    assert ligne["noms_restants"] and all(r == "« huge spaceship » : nom gardé" for r in ligne["noms_restants"])
+    assert ligne["redemande"] and ligne["redemande"][0] == "one object is named …"
+    # sans rien à dire, la ligne reste comme avant
+    etat = fa.nouvel_etat("Leila trouve un robot.", duree_s=30)
+    fa.Film(etat, tmp_path, FauxStudio(), chat_sf, dormir=lambda s: None).derouler()
+    ligne = next(j for j in etat["journal"] if j["etape"] == "decoupage")
+    assert not {"noms_unifies", "noms_restants", "redemande"} & set(ligne)
+
+
+
+def test_un_film_a_8_sequences_donne_un_seul_nom_a_l_objet(fa, tmp_path):
+    """Revue dsh3-14 (09/10) : chaque séquence est découpée seule (07de22, 4c3434, 661320, d3e2bf) ; la capsule
+    nommée autrement d'une séquence à l'autre a un seul nom une fois le film assemblé, dit sur la ligne « decoupage »."""
+    class DeuxNoms(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/scenario/decouper":
+                self.appels.append((methode, chemin, corps))
+                k = sum(1 for _m, c, _x in self.appels if c == chemin)
+                nom, texte = (("the small silver capsule", "Leila holds the small silver capsule.") if k % 2 else
+                              ("the capsule", "Leila opens the capsule."))
+                return 200, {"plans": [{"image_paroles": texte, "elements": [{"nom": nom}]}]}
+            return super().__call__(methode, chemin, corps)
+    etat = fa.nouvel_etat("Leila trouve une capsule.", duree_s=120)
+    fa.Film(etat, tmp_path, DeuxNoms(), chat_sf, dormir=lambda s: None).derouler()
+    assert etat["reglages"]["sequences"] == 8
+    assert {e["nom"] for p in etat["plans"] for e in p.get("elements") or []} == {"the capsule"}
+    ligne = next(j for j in etat["journal"] if j["etape"] == "decoupage")
+    assert ligne["noms_unifies"] == {"the small silver capsule": "the capsule"}
+
+
+def test_un_objet_sans_carte_arrete_le_film_et_le_journal_garde_la_liste(fa, tmp_path):
+    """Point 5 (dsh3-14, 09/10, Q2) : le 409 lisible du maître (blocked_reasons) ; « tourner quand même » ne fait
+    pas de carte : le film s'arrête, sa ligne du journal garde la liste."""
+    raisons = [{"plan": 1, "element": "a lantern", "raison": "pas de place pour sa carte parmi les 9 images de H3"}]
+
+    class SansCarte(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/maitre":
+                self.appels.append((methode, chemin, corps))
+                return 409, {"detail": "Objets sans carte, que H3 inventerait : plan 1, « a lantern ».",
+                             "blocked_reasons": raisons}
+            return super().__call__(methode, chemin, corps)
+    studio = SansCarte()
+    etat = fa.nouvel_etat("Leila trouve un robot.", duree_s=30)
+    fa.Film(etat, tmp_path, studio, chat_sf, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "arrete" and "Objets sans carte" in etat["erreur"]
+    ligne = next(j for j in etat["journal"] if j["etape"] == "maitre_bloque")
+    assert ligne["blocked_reasons"] == raisons
+    assert [c for _m, c, _x in studio.appels].count("/video-h3/maitre") == 1   # jamais forcé
+
+
+def test_une_carte_manquante_d_un_maitre_d_avant_va_au_journal(fa, tmp_path):
+    """dsh3-14 (09/10) : un maître d'avant le point 5 se déplie ; la carte manquante est sur la ligne « deplier »."""
+    manquantes = [{"plan": 1, "element": "a lantern", "raison": "pas de carte : le clip maître a été tourné sans elle"}]
+
+    class Ancien(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            code, rendu = super().__call__(methode, chemin, corps)
+            if chemin.endswith("/deplier") and code == 200:
+                rendu = dict(rendu, cartes_manquantes=manquantes)
+            return code, rendu
+    etat = fa.nouvel_etat("Leila trouve un robot.", duree_s=30)
+    fa.Film(etat, tmp_path, Ancien(), chat_sf, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert all(j["cartes_manquantes"] == manquantes for j in etat["journal"] if j["etape"] == "deplier")
+    assert any(j["etape"] == "deplier" for j in etat["journal"])
+
+
+def test_un_depliage_bloque_garde_la_liste_dans_le_journal(fa, tmp_path):
+    raisons = [{"plan": 2, "element": "a lantern", "raison": "pas de carte : le clip maître a été tourné sans elle"}]
+
+    class SansCarte(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin.endswith("/deplier"):
+                self.appels.append((methode, chemin, corps))
+                return 409, {"detail": "Objets sans carte, que H3 inventerait : plan 2, « a lantern ».",
+                             "blocked_reasons": raisons}
+            return super().__call__(methode, chemin, corps)
+    etat = fa.nouvel_etat("Leila trouve un robot.", duree_s=30)
+    fa.Film(etat, tmp_path, SansCarte(), chat_sf, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "arrete"
+    lignes = [j for j in etat["journal"] if j["etape"] == "maitre_non_depliable"]
+    assert lignes and all(j["blocked_reasons"] == raisons for j in lignes)

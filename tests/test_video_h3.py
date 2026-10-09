@@ -658,7 +658,7 @@ def test_deplier_controle_tous_les_plans_avant_le_premier_travail(h3, monkeypatc
     assert isinstance(d, str) and "rien n'est loué" in d and "repliques" in d, d
 
 
-def _maitre_reel(h3, monkeypatch, tmp_path, film, etiquette, retouches=None):
+def _maitre_reel(h3, monkeypatch, tmp_path, film, etiquette, retouches=None, cartes=True, requis=None):
     """Un maître réussi fait des plans réels de PLANS_REELS[film] (retouches : {numéro: plan -> plan}), prêt à
     déplier ; rend son identifiant et la liste des travaux lancés. `film` peut aussi être un film écrit ici :
     {"plans": [...], "fiches": [{"nom": …}]}."""
@@ -679,13 +679,20 @@ def _maitre_reel(h3, monkeypatch, tmp_path, film, etiquette, retouches=None):
     for f in reel["fiches"]:
         fiches.append(v.fiche_creer(f["nom"], "x")["id"])
         v.fiche_poser_image(fiches[-1], "face", PNG)
+    # Point 5 (09/10) : /maitre fait la carte de chaque objet requis avant le clip ; le maître les a donc (la fixture
+    # ne garde pas les débuts : tout objet nommé y est requis). `cartes=False` : un maître d'avant le point 5.
+    if cartes:
+        for nom in dict.fromkeys(n for _k, n in h3.controle_h3.objets_requis(plans, [f["nom"] for f in reel["fiches"]])):
+            fiches.append(v.fiche_objet_clef(nom)["id"])
+            v.fiche_poser_image(fiches[-1], v.ANGLE_DEPART, PNG)
     film_mp4 = tmp_path / "maitre.mp4"
     film_mp4.write_bytes(b"MAITRE")
     jid = "f" * 32
     h3.write_job(jid, {"id": jid, "status": "succeeded", "jugement": {"verdict": "ok", "defauts": []},
                        "video": {"moteur": "MiniMax H3 (ComfyUI)", "maitre": {
                            "plans": plans, "debuts_s": [2.6 * k for k in range(len(plans))], "longueur": 124,
-                           "commun": {"fiches": fiches, "definition": "480p"}}}})
+                           "commun": {"fiches": fiches, "definition": "480p"},
+                           **({"requis": requis(fiches)} if requis else {})}}})
     monkeypatch.setattr(h3, "_video_h3_octets", lambda j: film_mp4 if j == jid else None)
     monkeypatch.setattr(h3.montage, "coupes_vues", lambda f, seuil=0.3: [])
     monkeypatch.setattr(h3.montage, "image_numero", lambda f, n: base64.b64decode(PNG))
@@ -2385,7 +2392,10 @@ def test_un_mouvement_refait_dans_une_suite_est_redemande_une_fois_puis_refuse(h
     assert r.json()["plans"][1]["elements"][0]["mouvement"].startswith("climbs the spiral staircase")
     redemande = json.dumps(vus[1], ensure_ascii=False)
     assert "could not be used" in redemande and "does again the movement of shot 1" in redemande
-    assert "the only lantern" not in redemande.split("could not be used")[1]   # portée : jamais une redite
+    apres = redemande.split("could not be used")[1]
+    # portée : jamais une redite ; le mot d'unicité de la lanterne est l'autre raison (point 5, étape 0, 09/10)
+    assert "the only lantern" not in apres.split("Each object keeps ONE name")[0]
+    assert "« the only lantern » (shot 1) has a uniqueness word" in apres
     vus.clear()
     monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([refait, refait, rien], vus))
     r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
@@ -2425,7 +2435,9 @@ def test_une_relecture_qui_retire_le_nom_rend_le_plan_d_avant(h3, monkeypatch, s
     anonyme = json.dumps(EB1712["plans"], ensure_ascii=False)
     probleme = '{"etats": [], "problemes": [{"plan": 2, "quoi": "Le plan 2 refait le plan 1."}]}'
     rien = '{"etats": [], "problemes": []}'
-    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([nomme, probleme, anonyme, rien, rien], []))
+    # « the only lantern » (eb1712) : la redemande d'un nom par objet (point 5, étape 0) rend le même découpage.
+    monkeypatch.setattr(h3.httpx, "AsyncClient",
+                        _FauxRouteurSuite([nomme, nomme, probleme, anonyme, rien, rien], []))
     r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
                         json={"scenario": EB1712["histoire"], "fiches": [fid]})
     assert r.status_code == 200, r.text
@@ -2591,7 +2603,8 @@ def test_le_film_se_simule_en_images_debut_et_fin_sans_rien_tourner(h3, monkeypa
     # (Mila, l'objet clef), jamais celles des absents (Mila n'est pas au plan 2).
     assert "Mila est la personne" in demandes[1] and "the pot est l'objet" in demandes[1]
     assert "Mila" not in demandes[3].split(".")[0] and "the pot est l'objet" in demandes[3]
-    assert photos[1] >= 3 and photos[1] > photos[3]
+    # Point 5 (09/10) : la pousse, nommée et hors champ au début du plan 2, a sa carte, jointe à la fin du plan 2.
+    assert photos[1] >= 3 and photos[3] >= 3 and "a crystal sprout est l'objet" in demandes[3]
     # 03/10, quatrième story-board : le redessin reçoit les fautes du juge, pas le premier dessin ;
     # la description de l'image (celle qui passe à H3 et au juge) n'en garde rien.
     assert v.CONSIGNE_A_EVITER % "une autre bibliothèque" in demandes[2]
@@ -9225,3 +9238,267 @@ def test_la_raison_d_un_depart_redessine_va_au_premier_dessin_et_reste_aux_suiva
     assert asyncio.run(h3._departs_des_coupes(plans, {"fiche": fid}))
     assert demandes[0]["a_eviter"] == [raison]
     assert demandes[1]["a_eviter"] == [raison, "pas de lanterne"]
+
+
+# --- Point 5, étape 0 : un nom par objet dans tout le film (dsh3-14, 09/10) --------------------------------------
+
+def _film_reel(prefixe: str) -> tuple:
+    f = FILMS_PLANS[next(i for i in FILMS_PLANS if i.startswith(prefixe))]
+    return f["plans"], [x["nom"] if isinstance(x, dict) else str(x) for x in f.get("fiches") or []]
+
+
+def test_la_consigne_du_decoupage_dit_un_nom_par_objet(sandbox):
+    v = sandbox.video_h3
+    consigne = v.consigne_decoupage("x")
+    assert v.REGLE_NOM_UNIQUE in consigne
+    assert "%d" not in consigne and "%s" not in consigne   # la règle n'entre pas dans le formatage
+
+
+@pytest.mark.parametrize("film, capsule", [("07de22", "the capsule"), ("661320", "the silver capsule"),
+                                           ("d3e2bf", "the capsule")])
+def test_la_capsule_reelle_a_un_seul_nom(sandbox, film, capsule):
+    """07de22 : « the only small silver capsule », « the capsule », « the open capsule » ; 661320 : « the only small
+    silver capsule », « the silver capsule » ; d3e2bf : « the small silver capsule », « the open capsule ». Le même
+    objet, un seul nom, le plus long que chaque texte du groupe écrit ; l'état (open) reste dans le texte."""
+    v = sandbox.video_h3
+    plans, fiches = _film_reel(film)
+    assert any("one object is named" in f for f in v.noms_d_objets_a_revoir(plans, fiches))
+    nouveaux, unifies, _restants = v.unifier_noms_d_objets(plans, fiches)
+    noms = {e["nom"] for p in nouveaux for e in p.get("elements") or [] if "capsule" in e["nom"]}
+    assert noms == {capsule}, noms
+    assert all(n == capsule for a, n in unifies.items() if "capsule" in a)
+    # le texte n'est jamais réécrit par le code
+    assert [p["image_paroles"] for p in nouveaux] == [p["image_paroles"] for p in plans]
+    if film != "661320":
+        assert "the open capsule" in unifies
+
+
+def test_un_nom_unifie_garde_les_mots_de_contenu_communs(sandbox):
+    """dsh3-14, 09/10 : « the wall of the house » ne devient jamais « the wall » ; 661320 écrit « house wall »."""
+    v = sandbox.video_h3
+    _p, unifies, _r = v.unifier_noms_d_objets(*_film_reel("661320"))
+    assert unifies["the wall of the house"] == "the house wall"
+    # d3e2bf : le texte n'a que « garden » : le nom reste, et c'est au journal.
+    nouveaux, unifies, restants = v.unifier_noms_d_objets(*_film_reel("d3e2bf"))
+    assert "the garden behind the house" not in unifies
+    assert any("the garden behind the house" in r and "house" in r and "nom gardé" in r for r in restants)
+
+
+def test_un_nom_court_emboite_dans_deux_objets_n_est_pas_fondu(sandbox):
+    v = sandbox.video_h3
+    plans = [{"image_paroles": "Wide shot. The %s waits on the water." % n,
+              "elements": [{"nom": "the " + n, "debut": "on the water", "fin": "on the water", "mouvement": "none"}]}
+             for n in ("boat", "red boat", "blue boat")]
+    nouveaux, unifies, restants = v.unifier_noms_d_objets(plans)
+    assert unifies == {} and nouveaux == plans
+    assert len(restants) == 1 and "non fondu" in restants[0] and "the red boat" in restants[0]
+
+
+def test_un_nom_de_fiche_n_est_jamais_touche(sandbox):
+    v = sandbox.video_h3
+    plans = [{"image_paroles": "Wide shot. The only red boat waits.",
+              "elements": [{"nom": "the only red boat", "debut": "on the water", "fin": "", "mouvement": "none"}]},
+             {"image_paroles": "Close-up. The boat sails.",
+              "elements": [{"nom": "the boat", "debut": "on the water", "fin": "", "mouvement": "sails"}]}]
+    assert v.noms_d_objets_a_revoir(plans, ["the only red boat"]) == []
+    nouveaux, unifies, restants = v.unifier_noms_d_objets(plans, ["the only red boat"])
+    assert nouveaux[0]["elements"][0]["nom"] == "the only red boat" and "the only red boat" not in unifies
+    assert restants == []
+
+
+def test_le_tableau_copie_de_065bc9_n_est_pas_une_faute(sandbox):
+    """065bc9 : le tableau du plan 1 recopié dans les suivants ; ses objets ne sont pas à l'image au début (pas de
+    début écrit), ce n'est ni une redemande ni un reste."""
+    v = sandbox.video_h3
+    plans, fiches = _film_reel("065bc9")
+    assert v.noms_d_objets_a_revoir(plans, fiches) == []
+    assert v.unifier_noms_d_objets(plans, fiches) == (plans, {}, [])
+
+
+def test_les_films_de_la_nuit_du_0810_sont_inchanges(sandbox):
+    """d151, b2faa, 5ee36 : un nom par objet déjà ; rien à redemander ni à changer."""
+    v = sandbox.video_h3
+    films = json.loads((Path(__file__).parent / "fixtures" / "films_nuit_0810.json").read_text(encoding="utf-8"))
+    assert any(i.startswith("d151") for i in films)
+    for f in films.values():
+        fiches = [x["nom"] if isinstance(x, dict) else str(x) for x in f.get("fiches") or []]
+        assert v.noms_d_objets_a_revoir(f["plans"], fiches) == []
+        assert v.unifier_noms_d_objets(f["plans"], fiches) == (f["plans"], {}, [])
+
+
+def test_le_decoupage_redemande_un_nom_par_objet_puis_choisit_sans_502(h3, monkeypatch, sans_traduction):
+    """Point 5, étape 0 : une redemande qui cite les noms qui diffèrent ; le chat se trompe encore : le code choisit
+    le nom dans elements[] seulement, et la réponse le dit (noms_unifies, redemande)."""
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
+    decoupe = json.dumps([
+        {"image_paroles": "Wide shot. On the table, the only small silver capsule glows.", "ambiance": "",
+         "enchainement": "coupe", "elements": [{"nom": "the only small silver capsule", "debut": "on the table",
+                                                "fin": "on the table", "mouvement": "none"}]},
+        {"image_paroles": "Close-up. On the table, the capsule slowly opens.", "ambiance": "", "enchainement": "suite",
+         "elements": [{"nom": "the open capsule", "debut": "on the table, closed", "fin": "on the table, open",
+                       "mouvement": "opens"}]}], ensure_ascii=False)
+    rien = '{"etats": [], "problemes": []}'
+    vus = []
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([decoupe, decoupe, rien, rien, rien], vus))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE, json={"scenario": "A capsule opens."})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    redemande = json.dumps(vus[1], ensure_ascii=False)
+    assert "Each object keeps ONE name" in redemande and "the open capsule" in redemande
+    assert "one object is named" in d["redemande"] and "uniqueness word" in d["redemande"]
+    assert d["noms_unifies"] == {"the only small silver capsule": "the capsule", "the open capsule": "the capsule"}
+    assert [p["elements"][0]["nom"] for p in d["plans"]] == ["the capsule", "the capsule"]
+    assert "the only small silver capsule" in d["plans"][0]["image_paroles"]   # le texte n'est pas réécrit
+    assert "noms_restants" not in d
+
+
+# --- Point 5, (a)-(d) : la carte de chaque objet requis avant le clip, sinon un 409 lisible (dsh3-14, 09/10) -------
+
+D151_NUIT = next(f for i, f in json.loads((Path(__file__).parent / "fixtures" / "films_nuit_0810.json").read_text(
+    encoding="utf-8")).items() if i.startswith("d151"))
+
+
+def test_les_objets_requis_passent_d_abord_meme_dans_un_seul_plan(sandbox):
+    v = sandbox.video_h3
+    plans = [{"elements": [{"nom": "the ball", "debut": "on the floor", "mouvement": "rolls"},
+                           {"nom": "the key", "debut": "off-frame", "fin": "in her hand", "mouvement": "is picked up"}]},
+             {"elements": [{"nom": "the ball", "debut": "on the floor", "mouvement": "rolls"}]}]
+    assert v.objets_clefs(plans, place=2) == ["the ball"]
+    assert v.objets_clefs(plans, place=2, requis=["the key"]) == ["the key", "the ball"]
+    assert v.objets_clefs(plans, place=1, requis=["the key"]) == ["the key"]
+    assert v.objets_clefs(plans, exclus=["the key"], place=2, requis=["the key"]) == ["the ball"]
+    assert v.objets_clefs(plans, place=0, requis=["the key"]) == []
+
+
+def _maitre_sans_juge(h3, monkeypatch):
+    monkeypatch.setattr(h3, "_garde_licence_h3", lambda: None)
+    monkeypatch.setattr(h3, "_h3_peut", lambda *a, **k: None)
+
+    # Le refus vient avant toute image de départ : sans lui, la route attendrait le service d'images (non simulé).
+    async def depart(*a, **k):
+        raise AssertionError("le maître est allé jusqu'aux images de départ")
+    monkeypatch.setattr(h3, "_departs_des_coupes", depart)
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+    h3.video_h3.fiche_poser_image(fid, "face", PNG)
+    return fid
+
+
+def test_le_maitre_refuse_lisiblement_un_objet_requis_sans_carte(h3, monkeypatch):
+    """Q2 : d151, plan 1, la lanterne hors champ au début et nommée ; sa carte ne peut pas se faire (image du
+    Studio absente) : 409, `detail` reste une phrase (la page la montre), `blocked_reasons` la liste."""
+    fid = _maitre_sans_juge(h3, monkeypatch)
+
+    async def sans_image(demande):
+        raise h3.HTTPException(503, "image absente")
+    monkeypatch.setattr(h3, "_image_du_studio", sans_image)
+    plan = dict(D151_NUIT["plans"][0], ambiance="", enchainement="coupe")
+    r = client(h3).post("/video-h3/maitre", headers=CLE, json={"plans": [plan], "fiches": [fid], "ou": "maison"})
+    assert r.status_code == 409, r.text
+    d = r.json()
+    assert isinstance(d["detail"], str) and "plan 1" in d["detail"] and "« a lantern »" in d["detail"]
+    assert d["blocked_reasons"] == [{"plan": 1, "element": "a lantern",
+                                     "raison": "image de la carte impossible : image absente"}]
+    # revue dsh3-14 (09/10) : la phrase dit que c'est le service d'images, et d'où le film reprend
+    assert "service d'images du Studio" in d["detail"] and "l'étape « maitre »" in d["detail"]
+
+
+def test_l_objet_requis_a_sa_carte_et_la_lanterne_en_main_n_en_demande_pas(h3, monkeypatch):
+    """d151 : au plan 2, la lanterne en main dès le début n'a besoin d'aucune carte ; au plan 1, hors champ au
+    début, sa carte se fait avant le clip et rejoint les fiches du film."""
+    fid = _maitre_sans_juge(h3, monkeypatch)
+    images = []
+
+    async def image(demande):
+        images.append(demande)
+        return "data:image/png;base64," + PNG
+    monkeypatch.setattr(h3, "_image_du_studio", image)
+    corps = {"fiches": [fid]}
+    note = asyncio.run(h3._avec_objets_clefs([D151_NUIT["plans"][1]], corps))
+    assert images == [] and "bloques" not in note and corps["fiches"] == [fid]
+    note = asyncio.run(h3._avec_objets_clefs([D151_NUIT["plans"][0]], corps))
+    assert [a["nom"] for a in note["ajoutes"]] == ["a lantern"] and "bloques" not in note
+    assert len(images) == 1 and corps["fiches"] == [fid, note["ajoutes"][0]["fiche"]]
+
+
+def test_le_maitre_range_la_liste_qu_il_a_verifiee(h3, monkeypatch):
+    """Revue dsh3-14 (09/10) : /maitre range [{plan, element, fiche_id}] à côté de commun (maitre["requis"]), rien
+    dans commun (il part dans chaque clip déplié)."""
+    fid = _maitre_sans_juge(h3, monkeypatch)
+
+    async def image(demande):
+        return "data:image/png;base64," + PNG
+    monkeypatch.setattr(h3, "_image_du_studio", image)
+    monkeypatch.setattr(h3, "_departs_des_coupes", lambda plans, commun: asyncio.sleep(0, False))
+    monkeypatch.setattr(h3, "_verifier_scenario", lambda plans, commun, **k: asyncio.sleep(0, []))
+    monkeypatch.setattr(h3, "_corriger_avant_tournage",
+                        lambda plans, commun, rapport: asyncio.sleep(0, (plans, rapport, None)))
+    monkeypatch.setattr(h3, "_garde_des_regles", lambda *a, **k: asyncio.sleep(0, []))
+    monkeypatch.setattr(h3, "_scenario_traduire", lambda *a, **k: asyncio.sleep(0, None))
+    monkeypatch.setattr(h3, "_etiquettes_assurer", lambda *a, **k: asyncio.sleep(0, None))
+    lances = []
+    monkeypatch.setattr(h3, "_lancer_h3", lambda plan, ou=None: lances.append(plan) or {"id": "x"})
+    plan = dict(D151_NUIT["plans"][0], ambiance="", enchainement="coupe")
+    r = client(h3).post("/video-h3/maitre", headers=CLE, json={"plans": [plan], "fiches": [fid], "ou": "maison"})
+    assert r.status_code == 200, r.text
+    maitre = lances[0]["resume_public"]["maitre"]
+    carte = [f for f in maitre["commun"]["fiches"] if f != fid]
+    assert len(carte) == 1 and h3.video_h3.fiche_lire(carte[0])["nom"] == "a lantern"
+    assert maitre["requis"] == [{"plan": 1, "element": "a lantern", "fiche_id": carte[0]}]
+    assert "requis_cartes" not in maitre["commun"] and "requis" not in maitre["commun"]
+
+
+def test_un_maitre_sans_carte_ne_se_deplie_pas(h3, monkeypatch, tmp_path):
+    """(c) : la liste vérifiée par /maitre dit la carte de la lanterne (d151, plan 1), absente des fiches du maître :
+    409 lisible, rien ne part ; le plan 2 (lanterne en main) se déplie. Un maître d'avant le point 5 (sans liste)
+    se déplie, la carte manquante dite (revue dsh3-14, 09/10)."""
+    film = {"plans": [dict(p, ambiance="", enchainement="coupe") for p in D151_NUIT["plans"]],
+            "fiches": D151_NUIT["fiches"]}
+    jid, lances = _maitre_reel(h3, monkeypatch, tmp_path, film, "lue", cartes=False,
+                               requis=lambda fiches: [{"plan": 1, "element": "a lantern", "fiche_id": "0" * 12}])
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE,
+                        json={"plans": [1, 2], "developper": False})
+    assert r.status_code == 409, r.text
+    assert isinstance(r.json()["detail"], str) and "« a lantern »" in r.json()["detail"]
+    assert r.json()["blocked_reasons"] == [{"plan": 1, "element": "a lantern",
+                                            "raison": "sa carte n'est pas dans les fiches du clip maître"}]
+    time.sleep(0.2)
+    assert lances == []
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE, json={"plans": [2], "developper": False})
+    assert r.status_code == 200, r.text
+    assert "cartes_manquantes" not in r.json()
+    jid, lances = _maitre_reel(h3, monkeypatch, tmp_path, film, "lue", cartes=False)
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE, json={"plans": [1], "developper": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["cartes_manquantes"] == [{"plan": 1, "element": "a lantern",
+                                              "raison": "pas de carte : le clip maître a été tourné sans elle"}]
+
+
+def test_une_carte_reutilisee_d_un_autre_article_se_deplie(h3, monkeypatch, tmp_path):
+    """Revue dsh3-14 (09/10) : /maitre a pris la carte « the lantern » d'un tournage d'avant pour « a lantern » ;
+    /deplier juge sur la liste rangée, jamais par recalcul : le plan se déplie, sans avertissement."""
+    film = {"plans": [dict(p, ambiance="", enchainement="coupe") for p in D151_NUIT["plans"]],
+            "fiches": D151_NUIT["fiches"]}
+
+    def avec_carte(fiches):
+        fiches.append(h3.video_h3.fiche_objet_clef("the lantern")["id"])
+        h3.video_h3.fiche_poser_image(fiches[-1], h3.video_h3.ANGLE_DEPART, PNG)
+        return [{"plan": 1, "element": "a lantern", "fiche_id": fiches[-1]}]
+    jid, lances = _maitre_reel(h3, monkeypatch, tmp_path, film, "lue", cartes=False, requis=avec_carte)
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE, json={"plans": [1], "developper": False})
+    assert r.status_code == 200, r.text
+    assert "cartes_manquantes" not in r.json()
+
+
+def test_un_objet_hors_champ_venu_apres_le_controle_se_deplie_avec_un_avertissement(h3, monkeypatch, tmp_path):
+    """Revue dsh3-14 (09/10) : /maitre n'a rien trouvé de requis (liste vide) ; le texte du plan 1 nomme depuis une
+    lanterne hors champ au début : pas de 409, le plan part, la carte manquante est dite."""
+    film = {"plans": [dict(p, ambiance="", enchainement="coupe") for p in D151_NUIT["plans"]],
+            "fiches": D151_NUIT["fiches"]}
+    jid, lances = _maitre_reel(h3, monkeypatch, tmp_path, film, "lue", cartes=False)
+    job = h3.read_job(jid)
+    job["video"]["maitre"]["requis"] = []
+    h3.write_job(jid, job)
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE, json={"plans": [1], "developper": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["cartes_manquantes"] == [{"plan": 1, "element": "a lantern",
+                                              "raison": "pas de carte : le clip maître a été tourné sans elle"}]

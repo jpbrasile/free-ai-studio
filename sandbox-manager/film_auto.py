@@ -387,9 +387,25 @@ class Film:
         for _ in range(0 if self.etat.get("essai") else 2):   # essai (08/10, itération MVP) : une seule demande
             code, rendu = self.appel("POST", "/video-h3/scenario/decouper", corps)
             if code != 502:
-                return self.route_rendue(code, rendu, "/video-h3/scenario/decouper")
+                return self._noms_du_decoupage(self.route_rendue(code, rendu, "/video-h3/scenario/decouper"))
             self.noter("decoupage_reessaye", erreur=str((rendu or {}).get("detail"))[:300])
-        return self.route("POST", "/video-h3/scenario/decouper", corps)
+        return self._noms_du_decoupage(self.route("POST", "/video-h3/scenario/decouper", corps))
+
+    def _noms_du_decoupage(self, d) -> dict:
+        """Point 5, étape 0 : ce que le découpage dit des noms d'objets (noms_unifies, noms_restants) et de sa
+        redemande, gardé pour la ligne « decoupage » du journal (une séquence après l'autre)."""
+        if isinstance(d, dict):
+            vus = self.__dict__.setdefault("_noms_decoupages", [])
+            vus.append({c: d[c] for c in ("noms_unifies", "noms_restants", "redemande") if d.get(c)})
+        return d
+
+    def _ligne_noms(self) -> dict:
+        vus = self.__dict__.pop("_noms_decoupages", [])
+        unifies = {a: n for v in vus for a, n in (v.get("noms_unifies") or {}).items()}
+        restants = [r for v in vus for r in v.get("noms_restants") or []]
+        redemandes = [str(v["redemande"])[:500] for v in vus if v.get("redemande")]
+        return dict(**({"noms_unifies": unifies} if unifies else {}), **({"noms_restants": restants} if restants else {}),
+                    **({"redemande": redemandes} if redemandes else {}))
 
     def _decouper(self, texte: str, fiches: list) -> list:
         d = self._decoupage_studio(texte, fiches)
@@ -415,9 +431,15 @@ class Film:
         if self.etat["reglages"].get("sequences", 1) > 1:
             self.etat["plans"] = self._avec_cameras([self._plan_de_sequence(k, s)
                                                      for k, s in enumerate(self.etat["sequences"])])
+            # Point 5 (revue dsh3-14, 09/10) : chaque séquence est découpée seule ; un objet nommé autrement d'une
+            # séquence à l'autre (07de22 : la capsule) n'a un seul nom qu'une fois le film assemblé.
+            from video_h3 import unifier_noms_d_objets
+            self.etat["plans"], unifies, restants = unifier_noms_d_objets(
+                self.etat["plans"], [f.get("nom") for f in self.etat["fiches"]])
+            self._noms_du_decoupage({"noms_unifies": unifies, "noms_restants": restants})
         else:
             self.etat["plans"] = self._decouper(self.etat["histoire"], self.etat["fiches"])
-        self.noter("decoupage", plans=len(self.etat["plans"]))
+        self.noter("decoupage", plans=len(self.etat["plans"]), **self._ligne_noms())
 
     def _plan_de_sequence(self, k: int, s: dict) -> dict:
         """Une séquence = un plan du maître, déplié en un clip de 15 s. Le découpage du Studio la
@@ -509,6 +531,11 @@ class Film:
                 self.noter("maitre_depart_refuse", refus=str((rendu or {}).get("detail"))[:1500], **marque)
                 code, rendu = self._poster_maitre(corps)
                 plans = corps["plans"]
+            if code == 409 and (rendu or {}).get("blocked_reasons"):
+                # Point 5 (dsh3-14, 09/10) : un objet requis sans carte ; « tourner quand même » n'en fait pas.
+                self.noter("maitre_bloque", refus=str(rendu.get("detail"))[:1500],
+                           blocked_reasons=rendu["blocked_reasons"], **marque)
+                raise Arret("POST /video-h3/maitre : 409 %s" % str(rendu.get("detail"))[:600])
             if code == 409 and not forcer:
                 # Une règle d'avant tournage refusée : notée, puis « tourner quand même », comme la page
                 # le propose ; la règle de la voix n'a jamais de passe-droit (le Studio refuse encore).
@@ -603,7 +630,9 @@ class Film:
             if code != 409:
                 raise Arret("POST /video-h3/maitre/%s/deplier : %s %s" % (m["job"], code, detail))
             refus.append(detail)
-            self.noter("maitre_non_depliable", job=m["job"], refus=detail)
+            self.noter("maitre_non_depliable", job=m["job"], refus=detail,
+                       **({"blocked_reasons": d["blocked_reasons"]} if isinstance(d, dict) and d.get("blocked_reasons")
+                          else {}))
         else:
             raise Arret("Aucun clip maître ne se déplie : " + " | ".join(refus))
         self.etat["maitre"] = m
@@ -614,7 +643,8 @@ class Film:
             if 0 < k < len(cles) and cles[k][0] == cles[k - 1][1]:
                 c["suite"] = True
         self.noter("deplier", clips=d["clips"], cles=d.get("cles"), retouches=d.get("retouches"),
-                   departs=d.get("departs"), continus=d.get("continus"))
+                   departs=d.get("departs"), continus=d.get("continus"),
+                   **({"cartes_manquantes": d["cartes_manquantes"]} if d.get("cartes_manquantes") else {}))
         if self.etat["reglages"].get("routage"):
             self._deplies_par_cause(m, d.get("retouches") or {})
             return
