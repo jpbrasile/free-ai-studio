@@ -15,7 +15,18 @@ def so():
     spec = importlib.util.spec_from_file_location("studio_occupe", RACINE / "scripts" / "atelier" / "studio_occupe.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    REEL["mesurer_charge"] = module.mesurer_charge
     return module
+
+
+REEL = {}
+CALME = (3.0, "")
+
+
+@pytest.fixture(autouse=True)
+def _machine_calme(so, monkeypatch):
+    """Les essais du Studio ne mesurent pas la vraie machine (partagée, souvent chargée) : charge calme injectée."""
+    monkeypatch.setattr(so, "mesurer_charge", lambda: CALME)
 
 
 def _etat(genre="film", ident="f1", statut="en cours", etape="clips", age_s=60, etape_a_valider=""):
@@ -118,3 +129,94 @@ def test_la_lecture_dans_le_conteneur(so, tmp_path, monkeypatch):
     monkeypatch.setattr(so.subprocess, "run", faux_docker)
     assert [e["id"] for e in so.lire_docker()] == ["f1", "a" * 32]
     assert vus == [["docker", "exec", "-i", so.CONTENEUR, "python", "-"]]
+
+
+# --- charge de la machine (09/10, décision 1) : jamais un vrai brûleur de CPU, une charge injectée ou un faux psutil
+
+
+def _lire_interdit():
+    raise AssertionError("machine chargée : le Studio n'a pas à être interrogé")
+
+
+def test_charge_haute_attend_avec_la_raison(so, capsys):
+    assert so.main(_lire_interdit, charge=lambda: (72.5, "com.docker.backend.exe (9.0 cœurs)")) == so.OCCUPE
+    ligne = capsys.readouterr().out.strip()
+    assert ligne.startswith("occupé : machine chargée, CPU 72 % en moyenne sur 20 s (seuil 25 %")
+    assert ligne.endswith("en tête com.docker.backend.exe (9.0 cœurs)")
+    assert "\n" not in ligne                            # une ligne : la file la recopie telle quelle
+
+
+def test_charge_calme_laisse_partir(so, capsys):
+    assert so.main(lambda: [], charge=lambda: (so.SEUIL_PCT - 0.1, "")) == so.LIBRE
+    assert capsys.readouterr().out.strip() == "libre"
+    # au seuil exactement : libre ; au-dessus : occupé
+    assert so.main(lambda: [], charge=lambda: (so.SEUIL_PCT, "")) == so.LIBRE
+    assert so.main(_lire_interdit, charge=lambda: (so.SEUIL_PCT + 0.1, "x")) == so.OCCUPE
+
+
+def test_charge_illisible_ferme_par_defaut(so, capsys):
+    def compteur_absent():
+        raise RuntimeError("compteur indisponible")
+    assert so.main(_lire_interdit, charge=compteur_absent) == so.OCCUPE
+    assert capsys.readouterr().out.strip() == "occupé : charge de la machine illisible, on attend (compteur indisponible)"
+    # une panne d'une autre sorte (valeur absurde) aussi : jamais rc 1, que la file laisserait partir
+    assert so.main(_lire_interdit, charge=lambda: None) == so.OCCUPE
+    assert "illisible" in capsys.readouterr().out
+
+
+class _Proc:
+    class _T:
+        def __init__(self, c):
+            self.user, self.system = c, 0.0
+
+    def __init__(self, pid, nom, cpus):
+        self.pid, self.info, self._cpus = pid, {"name": nom}, list(cpus)
+
+    def cpu_times(self):
+        return self._T(self._cpus.pop(0))
+
+
+class _FauxPsutil:
+    Error = Exception
+
+    def __init__(self, pct, procs=()):
+        self.pct, self.procs, self.appels = pct, procs, 0
+
+    def cpu_percent(self, interval=None):
+        self.appels += 1
+        if isinstance(self.pct, Exception):
+            raise self.pct
+        return self.pct
+
+    def process_iter(self, attrs):
+        return list(self.procs)
+
+
+def test_mesurer_charge_faux_psutil(so, monkeypatch):
+    dormi = []
+    monkeypatch.setattr(so.time, "sleep", dormi.append)
+    monkeypatch.setattr(so.time, "time", iter([0.0, 3.0]).__next__)
+    procs = [_Proc(0, "System Idle Process", [0, 30]), _Proc(4, "com.docker.backend.exe", [100, 127]),
+             _Proc(8, "MsMpEng.exe", [10, 19])]
+    faux = _FauxPsutil(74.8, procs)
+    monkeypatch.setitem(sys.modules, "psutil", faux)
+    pct, tete = REEL["mesurer_charge"]()
+    assert (pct, tete) == (74.8, "com.docker.backend.exe (9.0 cœurs)")      # l'inactivité (pid 0) n'est pas en tête
+    assert dormi == [so.FENETRE_S, so.TETE_S] and faux.appels == 2       # amorce + fin de fenêtre : une moyenne
+    # calme : ni fenêtre courte ni balayage des processus
+    dormi.clear()
+    monkeypatch.setitem(sys.modules, "psutil", _FauxPsutil(4.0, procs))
+    assert REEL["mesurer_charge"]() == (4.0, "") and dormi == [so.FENETRE_S]
+
+
+def test_mesurer_charge_en_panne(so, monkeypatch):
+    monkeypatch.setattr(so.time, "sleep", lambda s: None)
+    monkeypatch.setitem(sys.modules, "psutil", _FauxPsutil(OSError("compteur indisponible")))
+    with pytest.raises(RuntimeError, match="OSError: compteur indisponible"):
+        REEL["mesurer_charge"]()
+    monkeypatch.setitem(sys.modules, "psutil", None)                     # psutil absent : ImportError
+    with pytest.raises(RuntimeError, match="ModuleNotFoundError|ImportError"):
+        REEL["mesurer_charge"]()
+    # par main, sans injection : la mesure par défaut en panne retient le travail
+    monkeypatch.setattr(so, "mesurer_charge", REEL["mesurer_charge"])
+    assert so.main(_lire_interdit) == so.OCCUPE
