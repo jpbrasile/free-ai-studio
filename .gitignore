@@ -11,3 +11,5 @@ __pycache__/
 Thumbs.db
 .vscode/settings.json
 .idea/
+# Journal brut du relecteur z.ai (scripts/revue_tache.py) : il reste hors du dépôt.
+docs/revues_plan/*.jsonl
