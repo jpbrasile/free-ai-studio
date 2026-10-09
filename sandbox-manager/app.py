@@ -4221,8 +4221,9 @@ async def video_h3_creer(request: Request, authorization: Optional[str] = Header
     try:
         traduit = video_h3.a_traduire(payload)
         if traduit:
+            noms = _noms_des_fiches(payload.get("fiches") or [payload.get("fiche")])
             payload = video_h3.lire_traduction(
-                await _chat_du_studio(video_h3.consigne_traduction(payload)), payload)
+                await _chat_du_studio(video_h3.consigne_traduction(payload, noms)), payload, noms)
         await _etiquettes_assurer(payload.get("fiches") or [payload.get("fiche")])
         plan = video_h3.preparer(payload)
     except ValueError as exc:
@@ -6323,7 +6324,7 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
         fiches = [video_h3.fiche_lire(f) for f in ids if isinstance(f, str) and f]
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    scenario = await _histoire_en_anglais(scenario)
+    scenario = await _histoire_en_anglais(scenario, [f["nom"] for f in fiches])
     consigne = video_h3.consigne_decoupage(scenario, fiches)
     reponse = await _chat_du_studio(consigne, "le découpage en plans")
     try:
@@ -6359,13 +6360,15 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
             raise HTTPException(502, regles.raison_mouvements_refaits(refaits))
     nommes = json.loads(json.dumps(plans))
     continuite = await _continuite(plans, scenario)
-    plans, continuite, relecture = await _relire_et_corriger(plans, continuite, scenario)
+    plans, continuite, relecture = await _relire_et_corriger(plans, continuite, scenario,
+                                                             [f["nom"] for f in fiches])
     # Second tour (29/09, gare : la seconde relecture a demandé le geste qui ouvre le
     # parapluie, rien ne l'a corrigé, et le parapluie est passé tête en bas ; « oui fais
     # le second tour de correction »). Seulement après un premier tour gardé ; mêmes
     # règles pour être gardé.
     if relecture.get("corrige") and continuite.get("ok") is False:
-        plans, continuite, second = await _relire_et_corriger(plans, continuite, scenario)
+        plans, continuite, second = await _relire_et_corriger(plans, continuite, scenario,
+                                                              [f["nom"] for f in fiches])
         relecture["second_tour"] = second
     # Une correction du relecteur qui a retiré un nom : le plan d'avant la relecture revient (un 502 ici
     # arrêterait tout le film automatique, dsh3-14, 08/10).
@@ -6453,15 +6456,16 @@ async def _marquer_repliques(plans: list) -> tuple:
                      "sans_langue_ou_emotion": len(video_h3._repliques_a_marquer(marques))}
 
 
-async def _histoire_en_anglais(histoire: str) -> str:
+async def _histoire_en_anglais(histoire: str, noms=()) -> str:
     """Règle 0 : l'histoire de l'utilisateur en anglais, avant tout découpage (30/09).
     Toujours traduite (une histoire courte n'a pas trois mots-outils à reconnaître) ;
-    déjà en anglais, elle revient la même. Deux essais, puis refus (502)."""
-    consigne = video_h3.consigne_histoire_anglais(histoire)
+    déjà en anglais, elle revient la même. Deux essais, puis refus (502). `noms` : ceux des
+    fiches choisies, gardés tels quels (W2b, 09/10 : « le vieux gardien de phare » de d151)."""
+    consigne = video_h3.consigne_histoire_anglais(histoire, noms)
     for essai in (1, 2):
         try:
             return video_h3.lire_histoire_anglais(await _chat_du_studio(
-                consigne, "la traduction de l'histoire en anglais"), histoire)
+                consigne, "la traduction de l'histoire en anglais"), histoire, noms)
         except ValueError as exc:
             if essai == 2:
                 raise HTTPException(502, str(exc)) from exc
@@ -6469,7 +6473,21 @@ async def _histoire_en_anglais(histoire: str) -> str:
                          "the quoted dialogue in English, the dialogue copied exactly." % exc)
 
 
-async def _relire_et_corriger(plans: list, continuite: dict, histoire: str) -> tuple:
+def _noms_des_fiches(ids) -> list:
+    """Les noms des fiches `ids` (personnes et objets), une fiche illisible passée. Sans les poses : distribution()
+    les laisse de côté exprès, ce ne sont pas des noms que le texte dit (revue W2b)."""
+    noms = []
+    for fid in ids or []:
+        try:
+            fiche = video_h3.fiche_lire(fid)
+        except (ValueError, TypeError):
+            continue
+        if fiche.get("genre") != "pose":
+            noms.append(fiche["nom"])
+    return noms
+
+
+async def _relire_et_corriger(plans: list, continuite: dict, histoire: str, noms=()) -> tuple:
     """Le relecteur a trouvé des problèmes : le texte est corrigé une fois (gratuit ;
     répliques et nombre de plans intouchables), puis relu. La correction n'est gardée
     que si la seconde relecture trouve moins de problèmes. Demande du propriétaire,
@@ -6479,7 +6497,7 @@ async def _relire_et_corriger(plans: list, continuite: dict, histoire: str) -> t
     trouves = continuite["problemes"]
     retours = ("Review of the text BEFORE shooting (nothing is filmed yet): "
                + " ; ".join("shot %d: %s" % (p["plan"], p["quoi"]) for p in trouves))
-    consigne = video_h3.consigne_correction(plans, retours, histoire)
+    consigne = video_h3.consigne_correction(plans, retours, histoire, noms)
     # Banc du 29/09 (10 découpages, gravité) : 5 corrections sur 10 illisibles, le
     # chat rendait plus de plans qu'il n'en recevait. La cause est le modèle
     # (MODELE_CORRECTION) ; la seconde demande, qui le lui dit, reste en filet.
@@ -6903,7 +6921,8 @@ async def _corriger_avant_tournage(plans: list, commun: dict, rapport: list) -> 
     note = {"trouvees": len(fautes), "corrige": False}
     retours = ("Review of the text BEFORE shooting (nothing is filmed yet): "
                + " ; ".join("shot %d, rule %d: %s" % f for f in fautes))
-    consigne = video_h3.consigne_correction(plans, retours, _histoire(plans))
+    consigne = video_h3.consigne_correction(plans, retours, _histoire(plans),
+                                            _noms_des_fiches(commun.get("fiches") or [commun.get("fiche")]))
     try:
         corriges = video_h3.verifier_plans(video_h3.lire_correction(await _chat_du_studio(
             consigne, "la correction avant le tournage", modele=MODELE_CORRECTION), plans))
@@ -7025,8 +7044,9 @@ async def _scenario_traduire(a_tourner: list, musique):
         p["traduit"] = video_h3.a_traduire(p["payload"])
         if p["traduit"]:
             try:
+                noms = _noms_des_fiches(p["payload"].get("fiches") or [p["payload"].get("fiche")])
                 p["payload"] = video_h3.lire_traduction(
-                    await _chat_du_studio(video_h3.consigne_traduction(p["payload"])), p["payload"])
+                    await _chat_du_studio(video_h3.consigne_traduction(p["payload"], noms)), p["payload"], noms)
             except ValueError as exc:
                 raise HTTPException(502, str(exc)) from exc
         if musique:
@@ -7064,7 +7084,8 @@ async def _depart_redemande(corps: dict) -> dict:
             if essai == COUPE_ESSAIS - 2 and "aucune image" in str(exc.detail) and corps.get("texte"):
                 try:
                     corps["texte"] = video_h3.reformuler_depart(corps["texte"], await _chat_du_studio(
-                        video_h3.CONSIGNE_REFORMULER_DEPART % corps["texte"], "la description redite"))
+                        video_h3.CONSIGNE_REFORMULER_DEPART % corps["texte"], "la description redite"),
+                        _noms_des_fiches(corps.get("fiches") if isinstance(corps.get("fiches"), list) else []))
                 except HTTPException:
                     pass   # le chat muet : la même description, redemandée
             await asyncio.sleep(COUPE_PAUSE_S)
@@ -7761,7 +7782,8 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
             # `developper: false` le laisse tel que le maître l'a joué.
             texte_deplie = plans[k]["image_paroles"]
             if corrections.get(str(k + 1)):
-                texte_deplie, corriges[k + 1] = await _corriger_plan(plans, k, corrections[str(k + 1)])
+                texte_deplie, corriges[k + 1] = await _corriger_plan(plans, k, corrections[str(k + 1)],
+                                                                     _noms_des_fiches(fiches_film))
             if corps.get("developper") is not False:
                 texte_deplie, developpes[k + 1] = await _developper_plan(dict(plans[k], image_paroles=texte_deplie),
                                                                          images[0], fiches_film)
@@ -7827,14 +7849,14 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
                 **({"continus": continus} if continus else {}))
 
 
-async def _corriger_plan(plans: list, k: int, fautes: list) -> tuple:
+async def _corriger_plan(plans: list, k: int, fautes: list, noms=()) -> tuple:
     """(texte, note) : le texte du plan k réécrit par le chat d'après les fautes dont il est la cause
     (video_h3.consigne_correction, les autres plans donnés pour la continuité) ; si la correction ne tient pas
     (video_h3.lire_correction) ou que le chat refuse, le texte d'origine, et la note dit pourquoi."""
     retours = "\n".join("Shot %d: %s" % (k + 1, " ".join(f.split())[:200]) for f in fautes[:DEFAUTS_PAR_PLAN])
     try:
         nouveaux = video_h3.lire_correction(await _chat_du_studio(
-            video_h3.consigne_correction(plans, retours, _histoire(plans)), "la correction du plan",
+            video_h3.consigne_correction(plans, retours, _histoire(plans), noms), "la correction du plan",
             modele=MODELE_CORRECTION), plans)
     except (ValueError, KeyError, HTTPException) as exc:
         return plans[k]["image_paroles"], {"retours": retours, "erreur": str(getattr(exc, "detail", exc))[:300]}
@@ -7845,25 +7867,27 @@ async def _developper_plan(plan: dict, depart: bytes, fiches) -> tuple:
     """(texte, note) : le texte du plan développé par le chat d'après son image de départ ; s'il ne
     tient pas (video_h3.lire_developpe) ou que le chat refuse, le texte d'origine, et la note dit pourquoi."""
     original = str(plan.get("image_paroles") or "")
-    noms = []
+    # Les fiches que le texte nomme : les personnes, puis les autres (objet, pose, décor), nommées exactement elles
+    # aussi, comme les noms du tableau `elements` (W2b, propriétaire, 09/10).
+    noms, objets = [], []
     for fid in fiches or []:
         try:
-            nom = video_h3.fiche_lire(fid)["nom"]
+            fiche = video_h3.fiche_lire(fid)
         except ValueError:
             continue
-        if re.search(r"(?<!\w)" + re.escape(nom) + r"(?!\w)", original):
-            noms.append(nom)
+        if re.search(r"(?<!\w)" + re.escape(fiche["nom"]) + r"(?!\w)", original):
+            (objets if video_h3.fiche_est_objet(fiche) else noms).append(fiche["nom"])
     duree = (plan.get("longueur") or video_h3.LONGUEUR_PAR_DEFAUT) / video_h3.IMAGES_PAR_SECONDE
     # Deux demandes (05/10, propriétaire : « hard code studio pour éviter ces bugs ») : un texte de
     # ~100 mots parti tel quel laisse H3 inventer le cadrage (jalon 0 bis, clip 10) ; la seconde
     # demande dit pourquoi la première n'a pas tenu.
-    consigne, pourquoi = video_h3.consigne_developpe(plan, noms, duree), ""
+    consigne, pourquoi = video_h3.consigne_developpe(plan, noms, duree, objets), ""
     for _ in range(2):
         try:
             texte = video_h3.lire_developpe(await _chat_du_studio(
                 consigne + (("\n\nYour previous answer was refused: " + pourquoi) if pourquoi else ""),
                 "le développement du texte d'un plan", images=[_data_url(depart)], modele=video_h3.MODELE_JUGE),
-                original, noms)
+                original, noms + objets, video_h3.noms_des_elements(plan))
             return texte, "%d mots" % len(texte.split())
         except (HTTPException, ValueError) as exc:
             pourquoi = str(getattr(exc, "detail", exc))[:200]
@@ -8882,7 +8906,8 @@ async def video_h3_scenario_corriger(sid: str, request: Request,
         raise HTTPException(400, "Aucun retour : faites juger les plans, ou écrivez vos remarques.")
     # L'histoire de référence est celle du scénario initial : une correction ne la change pas.
     histoire = _histoire(sc.get("plans_initiaux") or sc["plans"])
-    consigne = video_h3.consigne_correction(sc["plans"], retours, histoire)
+    noms = _noms_des_fiches(sc.get("fiches") or [sc.get("fiche")])
+    consigne = video_h3.consigne_correction(sc["plans"], retours, histoire, noms)
     for essai in (1, 2):
         try:
             plans = video_h3.lire_correction(await _chat_du_studio(
@@ -8896,7 +8921,7 @@ async def video_h3_scenario_corriger(sid: str, request: Request,
         consigne = video_h3.consigne_correction(sc["plans"], retours + "\nYour previous rewrite broke the "
                                                 "continuity; avoid this:\n" + "\n".join(
                                                     "Shot %d: %s" % (p["plan"], p["quoi"])
-                                                    for p in continuite["problemes"]), histoire)
+                                                    for p in continuite["problemes"]), histoire, noms)
     return {"plans": plans, "retours": retours, "continuite": continuite,
             "sans_texte": sorted(set(video_seule) - set(par_plan), key=str)}
 

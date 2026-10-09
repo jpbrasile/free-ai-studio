@@ -47,7 +47,7 @@ def h3(sandbox, monkeypatch, tmp_path):
 def sans_traduction(h3, monkeypatch):
     """Les tests du découpage écrits avant la règle 0 (30/09) : l'histoire part telle
     quelle, la traduction a ses propres tests."""
-    async def telle_quelle(histoire):
+    async def telle_quelle(histoire, noms=()):
         return histoire
     monkeypatch.setattr(h3, "_histoire_en_anglais", telle_quelle)
 
@@ -701,6 +701,29 @@ def _maitre_reel(h3, monkeypatch, tmp_path, film, etiquette, retouches=None):
         return "the man in a navy coat"
     monkeypatch.setattr(h3, "_chat_du_studio", juge)
     return jid, lances
+
+
+def test_la_correction_d_un_plan_deplie_nomme_les_fiches_et_les_elements(h3, monkeypatch, tmp_path):
+    """W2b : /deplier corrige un plan d'après ses fautes ; la consigne donne le nom exact des fiches du film et des
+    éléments de ses plans (la fiche est un objet comme une personne)."""
+    film = {"plans": [{"image_paroles": "Léa walks along the shore with a brass lantern.", "ambiance": "Waves.",
+                       "enchainement": "coupe", "elements": [{"nom": "a brass lantern", "debut": "in her hand"}]},
+                      {"image_paroles": "James waits.", "ambiance": "Waves.", "enchainement": "coupe"}],
+            "fiches": [{"nom": "Léa"}, {"nom": "James"}]}
+    jid, _ = _maitre_reel(h3, monkeypatch, tmp_path, film, "lue")
+    consignes = []
+
+    async def chat(consigne, quoi="", images=None, modele=""):
+        if quoi == "la correction du plan":
+            consignes.append(consigne)
+            return "illisible"   # le plan garde son texte ; seule la consigne est jugée ici
+        return "the woman in a red coat"
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE, json={
+        "plans": [1], "developper": False, "corrections": {"1": ["Léa porte une lampe électrique"]}})
+    assert r.status_code == 200, r.text
+    assert len(consignes) == 1
+    assert "are named « Léa », « James », « a brass lantern »; " + h3.video_h3.REGLE_NOMS_EXACTS in consignes[0]
 
 
 @pytest.mark.parametrize("texte, cle", [
@@ -1740,6 +1763,76 @@ def test_la_traduction_garde_les_repliques_mot_pour_mot(h3):
                        "to meet you!</d>") == ["Salut", "Bonjour !", "Nice to meet you!"]
     # Les répliques françaises, elles, restent en français sans lever l'alarme.
     assert not v.reste_du_francais("She says (S1) <d>[French] Merci pour le colis et la carte !</d>")
+
+
+GARDIEN_D151 = "le vieux gardien de phare"   # fiche du film d151 (tests/fixtures/maitre_d151.json)
+
+
+def test_la_traduction_garde_le_nom_exact_des_fiches(h3):
+    """W2b (propriétaire, 09/10) : un personnage ou un objet référencé garde le nom exact de sa fiche, jamais un
+    alias. Film d151 : « le vieux gardien de phare » traduit en « the old lighthouse keeper », ni l'étiquette ni le
+    contrôle ne le retrouvaient."""
+    v = h3.video_h3
+    histoire = ("Le vieux gardien de phare monte l'escalier en colimaçon. Le vieux gardien de phare allume la "
+                "lanterne. Le vieux gardien de phare sourit.")
+    consigne = v.consigne_histoire_anglais(histoire, [GARDIEN_D151, " ", GARDIEN_D151.upper()])
+    assert "keep each one exactly as written, untranslated" in consigne and consigne.count("« %s »" % GARDIEN_D151) == 1
+    with pytest.raises(ValueError, match="changé le nom « %s »" % GARDIEN_D151):
+        v.lire_histoire_anglais("The old lighthouse keeper climbs the spiral staircase. He lights the lantern.",
+                                histoire, [GARDIEN_D151])
+    # gardé, en tête de phrase : accepté, et ses mots français ne comptent pas comme du français resté
+    garde = ("Le vieux gardien de phare climbs the spiral staircase. Le vieux gardien de phare lights the lantern. "
+             "Le vieux gardien de phare smiles.")
+    assert v.reste_du_francais(garde) and not v.reste_du_francais(garde, [GARDIEN_D151])
+    assert v.lire_histoire_anglais(garde, histoire, [GARDIEN_D151]) == garde
+    # sans fiche, la règle d'avant : aucun nom à garder
+    assert v.consigne_histoire_anglais(histoire) == v.consigne_histoire_anglais(histoire, [])
+    # les cases d'un clip : même règle
+    p = {"mode": "references", "image_paroles": "Le vieux gardien de phare monte l'escalier.", "ambiance": "",
+         "musique": ""}
+    assert "« %s »" % GARDIEN_D151 in v.consigne_traduction(p, [GARDIEN_D151])
+    with pytest.raises(ValueError, match="changé le nom"):
+        v.lire_traduction('{"image_paroles": "The old keeper climbs the stairs.", "ambiance": "", "musique": ""}',
+                          p, [GARDIEN_D151])
+    t = v.lire_traduction('{"image_paroles": "Le vieux gardien de phare climbs the stairs.", "ambiance": "", '
+                          '"musique": ""}', p, [GARDIEN_D151])
+    # en tête de phrase, le nom gardé devient quand même son étiquette (motif_fiche)
+    fiche = {"id": "g", "nom": GARDIEN_D151, "etiquette_h3": "<Subject 1>"}
+    assert v.noms_en_etiquettes(t["image_paroles"], [fiche]) == "<Subject 1> climbs the stairs."
+    assert v.noms_en_etiquettes("Wide shot: le vieux gardien de phare waits.", [fiche]) == "Wide shot: <Subject 1> waits."
+    assert v.noms_en_etiquettes("The old lighthouse keeper waits.", [fiche]) == "The old lighthouse keeper waits."
+
+
+@pytest.mark.parametrize("rendu, statut", [("Le vieux gardien de phare climbs the stairs.", 200),
+                                           ("The old lighthouse keeper climbs the stairs.", 400)])
+def test_un_clip_traduit_garde_le_nom_de_sa_fiche_jusqu_a_son_etiquette(h3, monkeypatch, rendu, statut):
+    """W2b, le chemin réel de /video-h3/creer : la consigne de traduction reçoit le nom de la fiche ; gardé, il
+    devient <Subject 1> ; traduit, rien ne part."""
+    v = h3.video_h3
+    _autoriser(h3)
+    v.poids_noter(True)
+    monkeypatch.setattr(h3, "modal_configured", lambda: True)
+    gardien = v.fiche_creer(GARDIEN_D151, "x")["id"]
+    v.fiche_poser_image(gardien, "face", PNG)
+    lance, consignes = [], []
+    monkeypatch.setattr(h3, "run_video_h3", lambda *a: lance.append(a))
+
+    async def chat(consigne, quoi="", images=None, modele=""):
+        if quoi == "l'étiquette d'un personnage":
+            return "the old man in a navy coat"
+        consignes.append(consigne)
+        return json.dumps({"image_paroles": rendu, "ambiance": "Wind.", "musique": ""})
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    r = client(h3).post("/video-h3/creer", headers=CLE, json=demande(
+        mode="references", fiches=[gardien], image_paroles="Le vieux gardien de phare monte l'escalier.",
+        ambiance="Le vent."))
+    assert len(consignes) == 1 and "« %s »" % GARDIEN_D151 in consignes[0]
+    assert r.status_code == statut, r.text
+    if statut == 400:
+        assert "changé le nom « %s »" % GARDIEN_D151 in r.json()["detail"] and lance == []
+        return
+    invite = r.json()["video"]["invite"]
+    assert "<Subject 1> climbs the stairs." in invite and "gardien" not in invite.split("detailed_description")[-1]
 
 
 def test_en_mode_references_le_clip_part_traduit(h3, monkeypatch):
@@ -4440,7 +4533,8 @@ def test_le_plan_deplie_recoit_les_photos_des_fiches_qu_il_nomme_et_les_fautes_d
             return "the girl with dark brown hair"
         if quoi == "le développement du texte d'un plan":
             developpements.append((consigne, images))
-            return "Leila and Pixel stand still. " + "Leila breathes slowly. " * 90
+            # W2b : un développement garde le nom exact de chaque élément du plan (« the flashlight » du plan 1)
+            return "Leila and Pixel stand still with the flashlight. " + "Leila breathes slowly. " * 90
         return reponse_retouche[0]
     monkeypatch.setattr(h3, "_chat_du_studio", juge)
     c = client(h3)
@@ -4460,12 +4554,14 @@ def test_le_plan_deplie_recoit_les_photos_des_fiches_qu_il_nomme_et_les_fautes_d
     assert "Live-action, cinematic." in tournes[2]["invite"] and "<Subject" not in tournes[2]["invite"]
     # 05/10 : chaque texte de plan est développé d'après son image de départ (ref-en.txt, 5.2 : 350-500 mots),
     # avec le tableau de ses éléments et sa durée, sans parole ajoutée.
-    assert r.json()["developpes"] == {"1": "275 mots", "2": "275 mots", "3": "275 mots"}
+    assert r.json()["developpes"] == {"1": "278 mots", "2": "278 mots", "3": "278 mots"}
     consigne, images_jointes = developpements[0]
     assert "5.2-second video shot" in consigne and "350 to 500 English words" in consigne
     assert ("- the flashlight : start in Leila's right hand, switched off ; movement is switched on ; "
             "end switched on") in consigne
-    assert v.DEVELOPPE_SANS_PAROLE in consigne and "(Leila)" in consigne
+    assert v.DEVELOPPE_SANS_PAROLE in consigne
+    # W2b : chaque personnage et chaque élément est nommé tel quel (REGLE_NOMS_EXACTS)
+    assert "the characters: Leila;" in consigne and "named « Leila », « the flashlight »;" in consigne, consigne
     assert images_jointes[0].startswith("data:image/png;base64,")
     assert "<Subject 1> breathes slowly." in tournes[0]["invite"]
     assert "The girl with dark brown hair breathes slowly." in tournes[2]["invite"]   # son étiquette, hors Références
@@ -5595,7 +5691,7 @@ def test_l_histoire_passe_en_anglais_avant_tout_decoupage(h3, monkeypatch):
 
 
 def test_le_decoupage_part_de_l_histoire_en_anglais(h3, monkeypatch):
-    async def en_anglais(histoire):
+    async def en_anglais(histoire, noms=()):
         return "Lea puts the red book down and says « Bonjour. »"
     monkeypatch.setattr(h3, "_histoire_en_anglais", en_anglais)
     vus = []
@@ -5607,6 +5703,27 @@ def test_le_decoupage_part_de_l_histoire_en_anglais(h3, monkeypatch):
                         json={"scenario": "Léa pose le livre rouge et dit « Bonjour. »"}).json()
     assert d["histoire_anglais"] == "Lea puts the red book down and says « Bonjour. »"
     assert "Lea puts the red book down" in vus[0][1] and "pose le livre" not in vus[0][1]
+
+
+def test_le_decoupage_traduit_l_histoire_avec_les_noms_des_fiches_choisies(h3, monkeypatch):
+    """W2b : la traduction de l'histoire reçoit le nom de chaque fiche choisie, personnage ou objet, à garder."""
+    v = h3.video_h3
+    gardien = v.fiche_creer("le vieux gardien de phare", "x")["id"]
+    lanterne = v.fiche_creer("la lanterne de cuivre", "x")["id"]
+    recus = []
+
+    async def en_anglais(histoire, noms=()):
+        recus.append(list(noms))
+        return "Le vieux gardien de phare lights la lanterne de cuivre."
+    monkeypatch.setattr(h3, "_histoire_en_anglais", en_anglais)
+    decoupe = json.dumps([{"image_paroles": "Medium shot. Le vieux gardien de phare lights la lanterne de cuivre.",
+                           "ambiance": "", "enchainement": "coupe"}], ensure_ascii=False)
+    _faux_chat(monkeypatch, h3, {"le découpage en plans": decoupe,
+                                 "le contrôle de continuité": '{"etats": [], "problemes": []}'}, [])
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE, json={
+        "scenario": "Le vieux gardien de phare allume la lanterne de cuivre.", "fiches": [gardien, lanterne]})
+    assert r.status_code == 200, r.text
+    assert recus == [["le vieux gardien de phare", "la lanterne de cuivre"]]
 
 
 def test_un_plan_a_deux_repliques_est_coupe_en_deux(h3, monkeypatch):
@@ -8449,6 +8566,108 @@ def test_le_texte_developpe_d_un_plan_est_refuse_s_il_perd_un_nom_ou_touche_aux_
     # Un plan sans réplique : la consigne interdit toute parole ; avec une réplique, elle la garde.
     assert v.DEVELOPPE_SANS_PAROLE in v.consigne_developpe({"image_paroles": "Leila walks."}, ["Leila"], 15.1)
     assert v.DEVELOPPE_PAROLES in v.consigne_developpe({"image_paroles": original}, ["Leila", "Pixel"], 15.1)
+
+
+def test_developpement_et_correction_nomment_chaque_fiche_et_chaque_element_tel_quel(h3):
+    """W2b (propriétaire, 09/10) : objets référencés = personnages ; un alias dérive ou se double dans H3. Le
+    développement et la correction donnent le nom exact de chaque fiche et de chaque élément du tableau ; un
+    développement qui perd le nom d'un élément est refusé (le plan garde son texte)."""
+    v = h3.video_h3
+    plan = {"image_paroles": "Leila lifts a large lantern.",
+            "elements": [{"nom": "a large lantern", "debut": "on the table", "fin": "in her hand"},
+                         {"nom": "the oak door", "debut": "closed"}, {"nom": "a large lantern"}, {"nom": " "}]}
+    assert v.noms_des_elements(plan) == ["a large lantern", "the oak door"]
+    consigne = v.consigne_developpe(plan, ["Leila"], 5.2, objets=["Pixel"])
+    assert ("the characters and objects of this shot are named « Leila », « Pixel », « a large lantern », "
+            "« the oak door »; " + v.REGLE_NOMS_EXACTS) in consigne
+    assert "(the characters: Leila;" in consigne
+    assert "named (none);" in v.consigne_developpe({"image_paroles": "Rain falls."}, [], 5.2)
+    remplissage = "Leila stands still in the hall. " * 45
+    elements = v.noms_des_elements(plan)
+    # l'article et la casse ne comptent pas ; le reste, oui
+    bon = remplissage + "Leila lifts The Large Lantern beside the oak door."
+    assert v.lire_developpe(bon, plan["image_paroles"], ["Leila"], elements) == bon
+    with pytest.raises(ValueError, match="perdu « a large lantern »"):
+        v.lire_developpe(remplissage + "Leila lifts the big lamp beside the oak door.", plan["image_paroles"],
+                         ["Leila"], elements)
+    # revue W2b : un élément du tableau que l'original ne nomme pas (« the oak door ») n'est pas exigé
+    sans_porte = remplissage + "Leila lifts the large lantern."
+    assert v.lire_developpe(sans_porte, plan["image_paroles"], ["Leila"], elements) == sans_porte
+    # singulier ou pluriel : gardé
+    pluriel = remplissage + "Leila lifts the large lanterns."
+    assert v.lire_developpe(pluriel, plan["image_paroles"], ["Leila"], elements) == pluriel
+    # un nom dit seulement dans une réplique ne compte pas : ni exigé, ni gardé par elle
+    with pytest.raises(ValueError, match="perdu « the oak door »"):
+        v.lire_developpe(remplissage + "Leila lifts the large lantern and says « The oak door. »",
+                         "Leila lifts a large lantern by the oak door and says « The oak door. »", ["Leila"], elements)
+    dite = remplissage + "Leila lifts the large lantern and says « The oak door. »"
+    assert v.lire_developpe(dite, "Leila lifts a large lantern and says « The oak door. »", ["Leila"],
+                            elements) == dite
+    # un personnage gardé en tête de phrase n'est pas perdu (motif_fiche)
+    assert v.lire_developpe(remplissage + "Leila lifts the large lantern by the oak door.",
+                            "leila lifts a large lantern.", ["leila"], elements)
+    # la correction : les fiches du film et les éléments de tous les plans
+    plans = [plan, {"image_paroles": "Pixel floats.", "elements": [{"nom": "the moon"}]}]
+    correction = v.consigne_correction(plans, "trop sombre", noms=["Leila", "Pixel"])
+    assert ("The characters and objects of the film are named « Leila », « Pixel », « a large lantern », "
+            "« the oak door », « the moon »; " + v.REGLE_NOMS_EXACTS + ". ") in correction
+    assert "are named" not in v.consigne_correction([{"image_paroles": "x"}], "y")
+
+
+def test_un_nom_de_fiche_ne_prend_jamais_un_mot_ordinaire(h3):
+    """Revue W2b, 3 et 4 : la casse d'un nom de fiche ne change qu'en tête de phrase ; « The sun rose » n'est pas la
+    fiche Rose, « each pixel » n'est pas Pixel, et « une pierre » rendue « a stone » ne perd pas la fiche Pierre. Un
+    accent manquant est toléré des deux côtés : « Lea » garde Léa ET devient son étiquette."""
+    v = h3.video_h3
+    rose = {"id": "r", "nom": "Rose", "etiquette_h3": "<Subject 1>"}
+    pixel = {"id": "p", "nom": "Pixel", "etiquette_h3": "<Subject 2>"}
+    assert v.noms_en_etiquettes("The sun rose over the bay. Rose waves.", [rose]) == \
+        "The sun rose over the bay. <Subject 1> waves."
+    assert v.noms_en_etiquettes("Each pixel glows. pixel blinks. Pixel floats.", [pixel]) == \
+        "Each pixel glows. <Subject 2> blinks. <Subject 2> floats."
+    gardien = {"id": "g", "nom": "le vieux gardien de phare", "etiquette_h3": "<Subject 3>"}
+    assert v.noms_en_etiquettes("[Shot 1] Le vieux gardien de phare climbs.", [gardien]) == \
+        "[Shot 1] <Subject 3> climbs."
+    assert v._nom_perdu("Léa ramasse une pierre.", "Léa picks up a stone.", ["Léa", "Pierre"]) == ""
+    assert v._nom_perdu("Pierre ramasse une pierre.", "The man picks up a stone.", ["Pierre"]) == "Pierre"
+    lea = {"id": "l", "nom": "Léa", "etiquette_h3": "<Subject 1>"}
+    assert v._nom_perdu("Léa marche.", "Lea walks.", ["Léa"]) == ""
+    assert v.noms_en_etiquettes("Lea walks.", [lea]) == "<Subject 1> walks."
+    assert v.lire_traduction('{"image_paroles": "Lea walks."}', {"image_paroles": "Léa marche."},
+                             noms=["Léa"])["image_paroles"] == "Lea walks."
+
+
+def test_le_francais_autour_d_un_nom_garde_est_vu(h3):
+    """Revue W2b, 2 : le nom masqué, la phrase est jugée sur ce qui reste."""
+    v = h3.video_h3
+    noms = ["la dame du lac"]
+    assert v.reste_du_francais("La dame du lac sort de l'eau et la regarde.", noms)
+    assert not v.reste_du_francais("La dame du lac rises from the water and looks at the shore.", noms)
+    assert not v.reste_du_francais("The lady rises. La dame du lac looks at Paul.", noms)
+
+
+def test_la_description_redite_et_la_scission_gardent_les_noms(h3):
+    """Revue W2b, 1 : la description redite (image de départ refusée) et la découpe d'un plan à deux répliques
+    donnent la règle des noms ; une description redite qui perd une fiche n'est pas prise."""
+    v = h3.video_h3
+    assert "exactly as written, never a synonym" in v.CONSIGNE_REFORMULER_DEPART
+    texte = "Le vieux gardien de phare monte l'escalier."
+    assert v.reformuler_depart(texte, "The old keeper climbs.", ["le vieux gardien de phare"]) == texte
+    assert v.reformuler_depart(texte, "Le vieux gardien de phare climbs.", ["le vieux gardien de phare"]) == \
+        "Le vieux gardien de phare climbs."
+    plan = {"image_paroles": "Leila says « Hi. » Pixel says « Hello. »", "ambiance": "",
+            "elements": [{"nom": "a brass lantern"}]}
+    consigne = v.consigne_scission(plan, ["Leila", "Pixel"])
+    assert ("The characters and objects are named « Leila », « Pixel », « a brass lantern »; "
+            + v.REGLE_NOMS_EXACTS) in consigne
+
+
+def test_les_noms_a_garder_laissent_les_poses(h3):
+    """Revue W2b, 6 : une pose n'est pas un nom que le texte dit ; distribution() la laisse de côté exprès."""
+    v = h3.video_h3
+    ids = [v.fiche_creer(n, "x", genre=g)["id"] for n, g in (("Leila", "personne"), ("la lanterne", "objet"),
+                                                             ("assise", "pose"))]
+    assert h3._noms_des_fiches(ids + ["inconnue"]) == ["Leila", "la lanterne"]
 
 
 def test_un_texte_developpe_refuse_est_redemande_avec_la_raison(h3, monkeypatch):

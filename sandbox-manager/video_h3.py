@@ -1295,15 +1295,18 @@ CONSIGNE_REFORMULER_DEPART = (
     "An image generator returned no image for this description (probably refused). Rewrite it so that it "
     "is accepted: same place, same framing, same characters and objects in the same positions, same "
     "action; plain, calm, concrete words; nothing violent or bodily, no ages. Keep the language of the "
-    "description. Answer with the rewritten description only, one paragraph.\n\nDescription:\n%s")
+    "description. Keep every name of a character or an object exactly as written, never a synonym, a "
+    "description or another name. Answer with the rewritten description only, one paragraph."
+    "\n\nDescription:\n%s")
 
 
-def reformuler_depart(texte: str, reponse: str) -> str:
-    """La description redite par le chat, préfixe de départ gardé ; `texte` si la réponse est vide ou hors sujet."""
+def reformuler_depart(texte: str, reponse: str, noms=()) -> str:
+    """La description redite par le chat, préfixe de départ gardé ; `texte` si la réponse est vide, hors sujet, ou si
+    elle perd un nom de fiche `noms` (revue W2b)."""
     corps = str(texte or "")
     prefixe = PREFIXE_DEPART if corps.startswith(PREFIXE_DEPART) else ""
     redite = " ".join(str(reponse or "").split()).strip("\"'« »")
-    if not redite or len(redite) > 3 * max(len(corps), 200):
+    if not redite or len(redite) > 3 * max(len(corps), 200) or _nom_perdu(corps, redite, noms):
         return corps
     return prefixe + (redite[len(prefixe):] if prefixe and redite.startswith(prefixe) else redite)
 
@@ -1934,6 +1937,33 @@ _REPLIQUE_D = re.compile(r"(<d>.*?</d>)", re.S)
 _PLAN_SUIVANT = re.compile(r"\[Shot (?!1\])\d+\]")
 
 
+def _lettre_de_nom(c: str) -> str:
+    """Une lettre d'un nom de fiche : elle-même, ou sans son accent (« Lea » pour « Léa », W2b)."""
+    base = unicodedata.normalize("NFD", c)[:1]
+    return re.escape(c) if base in ("", c) else "[%s%s]" % (re.escape(c), re.escape(base))
+
+
+# Une tête de phrase : début du texte, d'une ligne, ou après « . », « ! », « ? », « : », « ] » et une espace.
+_TETE_DE_PHRASE = r"(?:(?<![\s\S])|(?<=\n)|(?<=[.!?:\]]\s))"
+
+
+def motif_fiche(nom: str) -> str:
+    """Le nom d'une fiche dans un texte : mot entier, casse exacte, un accent manquant toléré (« Lea » pour « Léa ») ;
+    la première lettre change de casse en tête de phrase seulement. W2b (09/10) : un nom gardé tel quel (« le vieux
+    gardien de phare », film d151) peut ouvrir une phrase, « Le vieux gardien de phare climbs… ». Revue W2b : partout
+    ailleurs la casse compte, « The sun rose » n'est pas la fiche Rose, ni « each pixel » la fiche Pixel. Le même motif
+    sert à l'étiquette (noms_en_etiquettes) et au nom perdu (_nom_perdu, lire_developpe)."""
+    nom = str(nom or "")
+    if not nom:
+        return r"(?!)"
+    reste = "".join(_lettre_de_nom(c) for c in nom[1:])
+    exact = r"(?<![\w<])" + _lettre_de_nom(nom[0]) + reste
+    autre = nom[0].swapcase()
+    if autre == nom[0] or len(autre) != 1:
+        return exact + r"(?!\w)"
+    return "(?:" + exact + "|" + _TETE_DE_PHRASE + _lettre_de_nom(autre) + reste + r")(?!\w)"
+
+
 def noms_en_etiquettes(texte: str, fiches: list, ancrees=()) -> str:
     """Chaque nom de fiche devient son étiquette, hors des répliques (<d>…</d>, dites mot pour mot) ;
     la première fois, « … shown in <Picture 1> » pour les fiches de `ancrees` (sur l'image de départ).
@@ -1941,7 +1971,7 @@ def noms_en_etiquettes(texte: str, fiches: list, ancrees=()) -> str:
     vues = set()
     morceaux = _REPLIQUE_D.split(str(texte or ""))
     for f in sorted((f for f in fiches if f.get("etiquette_h3")), key=lambda f: -len(f["nom"])):
-        motif = re.compile(r"(?<![\w<])" + re.escape(f["nom"]) + r"(?!\w)")
+        motif = re.compile(motif_fiche(f["nom"]))
         for k in range(0, len(morceaux), 2):
             def remplacer(m, f=f):
                 e = f["etiquette_h3"]
@@ -2714,16 +2744,53 @@ def repliques(texte: str) -> list:
             for m in _REPLIQUE_OU_BALISE.finditer(str(texte or ""))]
 
 
-def consigne_traduction(payload: dict) -> str:
+# Propriétaire, 09/10 (W2b) : un personnage ou un objet référencé garde le nom EXACT de sa fiche ou de son élément
+# dans tout texte qu'un modèle écrit avant H3, jamais un alias (« sinon ils vont dériver ou être mis en doublon »).
+# Film d151 : la fiche « le vieux gardien de phare » traduite en « the old lighthouse keeper » ; ni la fiche
+# (<Subject N>) ni le contrôle ne le retrouvaient plus. La traduction garde donc ces noms, non traduits.
+REGLE_NOMS_EXACTS = ("use each of these names exactly as written every time you refer to it, never a synonym, a "
+                     "description or another name; pronouns only for characters, inside a sentence that names them")
+
+
+def _noms_gardes(noms) -> list:
+    """Les noms à garder tels quels, sans vide ni doublon (casse comprise), dans l'ordre."""
+    vus, sortie = set(), []
+    for n in noms or ():
+        n = " ".join(str(n or "").split())
+        if n and n.casefold() not in vus:
+            vus.add(n.casefold())
+            sortie.append(n)
+    return sortie
+
+
+def _consigne_noms_gardes(noms) -> str:
+    noms = _noms_gardes(noms)
+    return ("These names are names of characters or objects: keep each one exactly as written, untranslated, every "
+            "time it is used (%s). " % ", ".join("« %s »" % n for n in noms)) if noms else ""
+
+
+def _nom_perdu(original: str, traduit: str, noms) -> str:
+    """Le premier nom présent dans l'original et absent du texte rendu ("" sinon), hors des répliques ; cherché par
+    motif_fiche, comme l'étiquette (revue W2b : sans casse, « une pierre » rendue « a stone » perdait la fiche
+    Pierre, et le 502 arrêtait le film)."""
+    for n in _noms_gardes(noms):
+        motif = motif_fiche(n)
+        if re.search(motif, sans_paroles(original)) and not re.search(motif, sans_paroles(traduit)):
+            return n
+    return ""
+
+
+def consigne_traduction(payload: dict, noms=()) -> str:
     cases = {k: " ".join(str(payload.get(k) or "").split()) for k in CASES_TRADUITES}
     return ("Translate the values of this JSON object into English, for a video-generation prompt. "
             "Text between quotation marks (« », “ ” or \" \") is spoken dialogue: copy it EXACTLY, "
-            "untranslated, with its quotation marks. Empty values stay empty. Answer with the JSON "
-            "object only, same keys, nothing else.\n" + json.dumps(cases, ensure_ascii=False))
+            "untranslated, with its quotation marks. " + _consigne_noms_gardes(noms) + "Empty values stay empty. "
+            "Answer with the JSON object only, same keys, nothing else.\n" + json.dumps(cases, ensure_ascii=False))
 
 
-def lire_traduction(reponse: str, payload: dict) -> dict:
-    """Le JSON du modèle, contrôlé : mêmes cases, et les répliques intactes."""
+def lire_traduction(reponse: str, payload: dict, noms=()) -> dict:
+    """Le JSON du modèle, contrôlé : mêmes cases, les répliques intactes, et les noms `noms` (fiches) gardés tels
+    quels là où l'original les a."""
     t = str(reponse or "").strip()
     if t.startswith("```"):
         t = t.strip("`").split("\n", 1)[-1] if "\n" in t else t.strip("`")
@@ -2739,7 +2806,10 @@ def lire_traduction(reponse: str, payload: dict) -> dict:
             raise ValueError("La traduction en anglais a changé une réplique : rien n'est lancé.")
         if str(payload.get(k) or "").strip() and not d.get(k, "").strip():
             raise ValueError("La traduction en anglais a perdu une case : rien n'est lancé.")
-        if reste_du_francais(d.get(k, "")):
+        perdu = _nom_perdu(str(payload.get(k) or ""), d.get(k, ""), noms)
+        if perdu:
+            raise ValueError("La traduction en anglais a changé le nom « %s » : rien n'est lancé." % perdu)
+        if reste_du_francais(d.get(k, ""), noms):
             raise ValueError("La traduction en anglais a laissé du français : rien n'est lancé.")
     return dict(payload, **{k: d.get(k, "") for k in CASES_TRADUITES})
 
@@ -2749,18 +2819,20 @@ def lire_traduction(reponse: str, payload: dict) -> dict:
 # fois, au début ; découpage, tableau, relectures et contrôles partent de l'anglais.
 # Les deux films du 30/09 avaient un tableau aux noms français (« le cerf-volant
 # jaune ») pour un texte anglais (« the yellow kite ») : rien ne pouvait les rapprocher.
-def consigne_histoire_anglais(histoire: str) -> str:
+def consigne_histoire_anglais(histoire: str, noms=()) -> str:
+    """`noms` : les noms des fiches choisies (W2b, 09/10), gardés tels quels."""
     return ("Translate this story into English, for a film script. Text between quotation marks (« », “ ” or "
             "\" \") is spoken dialogue: copy it EXACTLY, untranslated, with its quotation marks, and keep any "
             "mark in square brackets in front of it ([language], [emotion] or [language, emotion]); when the "
             "story says in words how a line is said (happily, in tears, whispering…), keep that too. Keep "
-            "every name of a person as it is written. Translate every other "
+            "every name of a person as it is written. " + _consigne_noms_gardes(noms) + "Translate every other "
             "word, names of places and objects included. Answer with the translated story only, nothing else."
             "\n\n" + histoire)
 
 
-def lire_histoire_anglais(reponse: str, histoire: str) -> str:
-    """L'histoire en anglais, contrôlée : mêmes répliques, plus de français autour."""
+def lire_histoire_anglais(reponse: str, histoire: str, noms=()) -> str:
+    """L'histoire en anglais, contrôlée : mêmes répliques, les noms des fiches gardés, plus de français autour
+    (ces noms exceptés)."""
     t = str(reponse or "").strip()
     if t.startswith("```"):
         t = t.strip("`").split("\n", 1)[-1] if "\n" in t else t.strip("`")
@@ -2769,7 +2841,11 @@ def lire_histoire_anglais(reponse: str, histoire: str) -> str:
         raise ValueError("La traduction de l'histoire en anglais est vide : rien n'est découpé.")
     if repliques(t) != repliques(histoire):
         raise ValueError("La traduction de l'histoire en anglais a changé une réplique : rien n'est découpé.")
-    if reste_du_francais(t):
+    perdu = _nom_perdu(histoire, t, noms)
+    if perdu:
+        raise ValueError("La traduction de l'histoire en anglais a changé le nom « %s » : rien n'est découpé."
+                         % perdu)
+    if reste_du_francais(t, noms):
         raise ValueError("La traduction de l'histoire en anglais a laissé du français : rien n'est découpé.")
     return t
 
@@ -2781,9 +2857,22 @@ _MOTS_FRANCAIS = re.compile(r"(?<!\w)(le|la|les|des|du|une|et|sur|dans|avec|vers
                             r"elle|il|ne|pas|qui|que)(?!\w)", re.I)
 
 
-def reste_du_francais(texte: str) -> bool:
+def reste_du_francais(texte: str, noms=()) -> bool:
+    """`noms` : les noms des fiches, gardés en français exprès (W2b) : leurs mots ne comptent pas. Revue W2b : une
+    phrase qui contenait un nom est jugée sur ce qui reste, au seuil de deux mots (« La dame du lac sort de l'eau et
+    la regarde. » : « et », « la ») ; le texte entier, au seuil de trois comme avant."""
     hors_repliques = re.sub(r"<d>.*?</d>", " ", _PAROLES.sub(" ", str(texte or "")))
-    return len(_MOTS_FRANCAIS.findall(hors_repliques)) >= 3
+    motifs = [_motif_nom(n) for n in _noms_gardes(noms)]
+    total = 0
+    for phrase in re.split(r"(?<=[.!?])\s+", hors_repliques):
+        reste = phrase
+        for motif in motifs:
+            reste = re.sub(motif, " ", reste, flags=re.I)
+        n = len(_MOTS_FRANCAIS.findall(reste))
+        if reste != phrase and n >= 2:
+            return True
+        total += n
+    return total >= 3
 
 
 # --- Le scénario, monté après coup (PLAN 18.9) --------------------------------------
@@ -3103,9 +3192,10 @@ CONSIGNE_DEVELOPPE = (
     "faces and what state each object is in; where the shot text contradicts the image about the starting "
     "state, follow the image. Then tell, step by step, every action of the shot text, how each character "
     "and object moves (direction, speed, gestures, gaze, expression) and where it ends.\n"
-    "Rules: name the characters exactly as written here (%s); start each sentence with a name, then use "
-    "he, she, it, his, her or its inside that sentence instead of repeating the name (never \"Leila's\" "
-    "for \"her\"); never describe their appearance, face, hair, clothes, colours or body (the pictures "
+    "Rules: the characters and objects of this shot are named %s; " + REGLE_NOMS_EXACTS + " (the "
+    "characters: %s; start each sentence with a name, then he, she, his or her inside that sentence instead "
+    "of repeating the name, never \"Leila's\" for \"her\"); never describe the characters' appearance, "
+    "face, hair, clothes, colours or body (the pictures "
     "give it); add no person, animal or object that is neither in the image nor in the text; do not "
     "describe the camera, the framing changes or the sound; never repeat an idea already written, such "
     "as something staying still: when the action is short, tell its small steps once each (gaze, breath, "
@@ -3116,8 +3206,16 @@ DEVELOPPE_PAROLES = ("keep every line in quotes or <d>…</d> of the shot text e
                      "same character at the same moment, and add no other speech.")
 
 
-def consigne_developpe(plan: dict, noms: list, duree_s: float) -> str:
+def noms_des_elements(plan: dict) -> list:
+    """Les noms du tableau `elements` du plan, sans vide ni doublon."""
+    return _noms_gardes(e.get("nom") for e in plan.get("elements") or () if isinstance(e, dict))
+
+
+def consigne_developpe(plan: dict, noms: list, duree_s: float, objets=()) -> str:
+    """`noms` : les personnages (fiches de personne) ; `objets` : les autres fiches (objet, pose, décor). Avec les
+    noms du tableau `elements`, tous sont nommés exactement (W2b, propriétaire, 09/10)."""
     texte = " ".join(str(plan.get("image_paroles") or "").split())
+    tous = _noms_gardes(list(noms) + list(objets) + noms_des_elements(plan))
     lignes = []
     for e in plan.get("elements") or ():
         if isinstance(e, dict) and e.get("nom"):
@@ -3125,22 +3223,52 @@ def consigne_developpe(plan: dict, noms: list, duree_s: float) -> str:
                 " ".join(str(e.get(c) or "—").split()) for c in ("nom", "debut", "mouvement", "fin")))
     tableau = ("\n\nElements of the shot (start, movement, end):\n" + "\n".join(lignes)) if lignes else ""
     return CONSIGNE_DEVELOPPE % (duree_s, DEVELOPPE_MOTS[0], DEVELOPPE_MOTS[1], duree_s,
+                                 ", ".join("« %s »" % n for n in tous) if tous else "(none)",
                                  ", ".join(noms) if noms else "no named character",
                                  DEVELOPPE_PAROLES if _REPLIQUE_OU_BALISE.search(texte) else DEVELOPPE_SANS_PAROLE,
                                  texte, tableau)
 
 
-def lire_developpe(reponse: str, original: str, noms: list) -> str:
+def motif_element(nom: str) -> str:
+    """Le nom d'un élément du tableau dans un texte (à chercher sans casse) : sans son article (« the large lantern »
+    pour « a large lantern »), au singulier ou au pluriel (« lanterns », « doors ») ; le reste, exact."""
+    coeur = _ARTICLE_EN_TETE.sub("", str(nom or "").strip()) or str(nom or "").strip()
+    formes = {coeur, coeur + "s", coeur + "es"}
+    bas = coeur.casefold()
+    if bas.endswith("es"):
+        formes.add(coeur[:-2])
+    if bas.endswith("s") and not bas.endswith("ss"):
+        formes.add(coeur[:-1])
+    return r"(?<!\w)(?:" + "|".join(re.escape(f) for f in sorted(formes - {""}, key=len, reverse=True)) + r")(?!\w)"
+
+
+def element_perdu(original: str, rendu: str, elements) -> str:
+    """Le premier élément nommé dans l'original (hors répliques) et absent du texte rendu ("" sinon), cherché par
+    motif_element, sans casse : article, singulier ou pluriel ne comptent pas."""
+    for nom in _noms_gardes(elements):
+        motif = motif_element(nom)
+        if re.search(motif, sans_paroles(original), re.I) and not re.search(motif, sans_paroles(rendu), re.I):
+            return nom
+    return ""
+
+
+def lire_developpe(reponse: str, original: str, noms: list, elements=()) -> str:
     """Le texte développé, vérifié ; ValueError s'il ne tient pas (longueur, nom perdu, réplique
-    changée ou ajoutée) : le plan part alors avec son texte d'origine."""
+    changée ou ajoutée) : le plan part alors avec son texte d'origine. `elements` : les noms du tableau du plan
+    (noms_des_elements) ; un élément nommé dans le texte d'origine (hors répliques) doit rester (W2b, 09/10) ; un
+    élément du tableau que l'original ne nomme pas n'est pas exigé (revue W2b : le souci est la dérive et le
+    doublon, pas d'imposer des mots). Article, casse, singulier ou pluriel ne comptent pas (motif_element)."""
     t = " ".join(str(reponse or "").strip().strip("\"'").split())
     mots = len(t.split())
     if not DEVELOPPE_TOLERES[0] <= mots <= DEVELOPPE_TOLERES[1]:
         raise ValueError("Texte développé de %d mots, attendu %d à %d." % ((mots,) + DEVELOPPE_MOTS))
     for nom in noms:
-        motif = r"(?<!\w)" + re.escape(nom) + r"(?!\w)"
+        motif = motif_fiche(nom)
         if re.search(motif, original) and not re.search(motif, t):
             raise ValueError("Le texte développé a perdu « %s »." % nom)
+    perdu = element_perdu(original, t, elements)
+    if perdu:
+        raise ValueError("Le texte développé a perdu « %s » (nom exact de l'élément, jamais un autre)." % perdu)
     dites = [m.group(0) for m in _REPLIQUE_OU_BALISE.finditer(original)]
     if any(d not in t for d in dites) or len(_REPLIQUE_OU_BALISE.findall(t)) > len(dites):
         raise ValueError("Le texte développé change ou ajoute une réplique.")
@@ -4105,7 +4233,16 @@ def defaut_de_lumiere(courbe: list, texte: str = "", t_s: float = 0.0):
                                            debut, courbe[pire])}
 
 
-def consigne_correction(plans: list, retours: str, histoire: str = "") -> str:
+# Un article anglais en tête d'un nom d'élément : « a lantern » et « the lantern » sont le même nom.
+_ARTICLE_EN_TETE = re.compile(r"^(?:the|an?)\s+", re.I)
+
+
+def consigne_correction(plans: list, retours: str, histoire: str = "", noms=()) -> str:
+    """`noms` : les noms des fiches du film (tout genre) ; avec ceux des tableaux `elements`, nommés exactement
+    (W2b, propriétaire, 09/10)."""
+    tous = _noms_gardes(list(noms) + [n for p in plans if isinstance(p, dict) for n in noms_des_elements(p)])
+    exacts = ("The characters and objects of the film are named %s; %s. " % (
+        ", ".join("« %s »" % n for n in tous), REGLE_NOMS_EXACTS)) if tous else ""
     # L'histoire vient du scénario initial : des plans déjà réécrits peuvent l'avoir
     # abîmée, et la correction ne voyait qu'eux (28/09/2026).
     reference = ("The story the shots must tell (what happens, in order; it must stay true, even where the shots "
@@ -4118,7 +4255,7 @@ def consigne_correction(plans: list, retours: str, histoire: str = "") -> str:
             "same number of shots in the same order, keep each \"enchainement\", and copy every line of "
             "dialogue between « » EXACTLY in its own shot; never add, move or remove dialogue. " + MARQUES
             + "Change only what "
-            "the feedback requires; write in the language of the shots. "
+            "the feedback requires; write in the language of the shots. " + exacts +
             # Le 28/09, pour effacer un défaut d'image, la correction a fait asseoir un
             # personnage avant qu'on l'y invite : on change la façon de montrer, pas l'histoire.
             "Change how the scene is shown (framing, clothing, who else is in the frame), never what happens: "
@@ -4498,8 +4635,10 @@ def plans_a_scinder(plans: list) -> list:
             if len(repliques(p["image_paroles"] + " " + p.get("ambiance", ""))) > 1]
 
 
-def consigne_scission(plan: dict) -> str:
+def consigne_scission(plan: dict, noms=()) -> str:
+    """`noms` : les fiches du film ; avec les éléments du plan, chacun nommé tel quel (revue W2b)."""
     n = len(repliques(plan["image_paroles"] + " " + plan.get("ambiance", "")))
+    tous = _noms_gardes(list(noms) + noms_des_elements(plan))
     return ("This shot of a short film has %d lines of dialogue; the video model renders one line per shot "
             "clearly, and two make the sound confused. Split it into exactly %d consecutive shots, one line each, "
             "in the same order. The first shot keeps the place and framing of the original; each following "
@@ -4508,6 +4647,8 @@ def consigne_scission(plan: dict) -> str:
             "the line copied EXACTLY between « », its mark in square brackets included; a character who does not "
             "speak in that shot only reacts, silently. Never add, change or move dialogue, never invent an "
             "action the original does not have. " % (n, n)
+            + ("The characters and objects are named %s; %s. " % (", ".join("« %s »" % x for x in tous),
+                                                                 REGLE_NOMS_EXACTS) if tous else "")
             + TABLEAU + "For each shot give \"elements\", \"image_paroles\" and \"ambiance\" (the original "
             "sounds). Answer with the JSON array only.\n\nShot: %s" % json.dumps(plan, ensure_ascii=False))
 
@@ -5062,7 +5203,7 @@ def preparer(payload: dict, graine_hasard=None) -> dict:
         # de départ, était « shown in <Picture 1> » au plan 3 ; H3 lui a fait un visage d'écran noir.
         premier = _PLAN_SUIVANT.split(image_paroles, 1)[0]
         ancrees = {f["id"] for f in fiches if _norme_replique(f["nom"]) not in absents
-                   and re.search(r"(?<![\w<])" + re.escape(f["nom"]) + r"(?!\w)", premier)} if bords else set()
+                   and re.search(motif_fiche(f["nom"]), premier)} if bords else set()
         image_paroles = noms_en_etiquettes(image_paroles, fiches, ancrees)
         ambiance = noms_en_etiquettes(ambiance, fiches)
     texte = invite(image_paroles, ambiance, payload.get("musique", ""), langue, "(S1)",

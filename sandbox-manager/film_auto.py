@@ -76,6 +76,8 @@ CONSIGNE_SEQUENCES = (
     "such a reveal happens at the cut between two sequences, the next one opening on the revealed character. "
     "Each sequence opens by naming its place and its time of day or light, as the story sets them "
     "(\"Dans le jardin, la nuit, ...\"), so that it reads alone; it never changes them unless the story does. "
+    "Each character and each object keeps the exact name the story gives it, every time, never a synonym, a "
+    "description or another name. "
     "No dialogue. Answer with JSON only: {\"sequences\": [\"...\", \"...\"]}"
     "\n\nStory:\n%s")
 # « Le robot perdu », film 4, 04/10 : chaque séquence est découpée seule ; « Pixel flotte dans les
@@ -136,7 +138,25 @@ def objets_absents_du_depart(detail, plan: dict, fiches: list) -> list:
 CONSIGNE_CONDENSER = (
     "Shorten this film shot description to at most %d characters. Keep the shot size, the light, every "
     "character with where they stand and face, and every action in order; drop repetitions and adjectives "
-    "that change nothing on screen. English. Answer with the shortened text only.\n\n%s")
+    "that change nothing on screen. %sEnglish. Answer with the shortened text only.\n\n%s")
+CONDENSER_ESSAIS = 2
+
+
+def condenser(chat, texte: str, cible: int, noms=(), elements=()) -> str:
+    """Le texte condensé par le chat (CONSIGNE_CONDENSER), "" s'il est vide ou perd un nom, deux demandes au plus.
+    Revue W2b : les noms des fiches restent en français ; sans règle ni contrôle, la condensation rendait « le vieux
+    gardien de phare » en « the old keeper ». Une fiche `noms` se cherche par motif_fiche ; un élément `elements`
+    comme dans lire_developpe (element_perdu : « the lantern » rendu « a lantern » ou « lanterns » est gardé ; exigé
+    mot pour mot, il arrêtait le film au maître trop long, revue 2)."""
+    from video_h3 import REGLE_NOMS_EXACTS, _nom_perdu, _noms_gardes, element_perdu
+    gardes = _noms_gardes(list(noms) + list(elements))
+    regle = ("The characters and objects are named %s; %s. " % (", ".join("« %s »" % n for n in gardes),
+                                                               REGLE_NOMS_EXACTS)) if gardes else ""
+    for _ in range(CONDENSER_ESSAIS):
+        court = " ".join(str(chat(CONSIGNE_CONDENSER % (cible, regle, texte)) or "").split()).strip('"')
+        if court and not _nom_perdu(texte, court, noms) and not element_perdu(texte, court, elements):
+            return court
+    return ""
 # La caméra (04/10, propriétaire : « la caméra doit être mise en œuvre aussi ») : le découpage laisse la
 # caméra au Studio (le menu de la page), et le film automatique n'en choisissait aucune — « The camera
 # holds a static shot » dans chaque plan. Le chat en choisit une par plan, dans le menu du Studio.
@@ -416,7 +436,7 @@ class Film:
         for _ in range(3):
             if len(joint) <= part:
                 break
-            court = " ".join(str(self.chat(CONSIGNE_CONDENSER % (part * 4 // 5, joint)) or "").split()).strip('"')
+            court = condenser(self.chat, joint, part * 4 // 5, *self._noms_a_garder(plans))
             if court:
                 joint = _un_cadrage(court)
         if len(joint) > part:
@@ -439,6 +459,11 @@ class Film:
     def _commun(self, fiches: list = None) -> dict:
         ids = [f["id"] for f in (fiches or self.etat["fiches"])]
         return {"fiches": ids} if len(ids) > 1 else {"fiche": ids[0]}
+
+    def _noms_a_garder(self, plans: list) -> tuple:
+        """(noms des fiches du film, noms des éléments de ces plans), que la condensation garde."""
+        from video_h3 import noms_des_elements
+        return [f["nom"] for f in self.etat.get("fiches") or []], [n for p in plans for n in noms_des_elements(p)]
 
     def _fiches_de(self, texte: str) -> list:
         """Les personnages qu'une séquence nomme ; tous si elle n'en nomme aucun. Une fiche donnée au
@@ -537,7 +562,8 @@ class Film:
         for p in plans:
             texte = str(p.get("image_paroles") or "")
             cible = max(len(texte) // 2, len(texte) - -(-exces * len(texte) // total))   # la moitié au plus par tour
-            court = _un_cadrage(" ".join(str(self.chat(CONSIGNE_CONDENSER % (cible, texte)) or "").split()).strip('"'))
+            court = condenser(self.chat, texte, cible, *self._noms_a_garder([p]))
+            court = _un_cadrage(court) if court else ""
             nouveaux.append(dict(p, image_paroles=court if court and len(court) < len(texte) else texte))
         if self.etat.get("plans") == plans:
             self.etat["plans"] = nouveaux

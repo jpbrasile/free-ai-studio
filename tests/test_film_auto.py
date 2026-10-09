@@ -129,6 +129,38 @@ def test_un_film_de_2_minutes_joue_ses_8_sequences_dans_un_maitre_puis_les_depli
     assert next(x for m, c, x in studio.appels if c == "/chanson/creer")["duree"] == "2"
 
 
+def test_la_condensation_garde_le_nom_des_fiches(fa):
+    """Revue W2b, 1 : la condensation donne la règle des noms ; un texte qui perd une fiche est redemandé une fois,
+    puis le texte n'est pas condensé ("")."""
+    texte = "Le vieux gardien de phare climbs the stairs of the lighthouse with a brass lantern, slowly."
+    consignes = []
+
+    def perd(consigne):
+        consignes.append(consigne)
+        return "The old keeper climbs."
+    assert fa.condenser(perd, texte, 40, ["le vieux gardien de phare", "a brass lantern"]) == ""
+    assert len(consignes) == fa.CONDENSER_ESSAIS == 2
+    assert "named « le vieux gardien de phare », « a brass lantern »;" in consignes[0]
+    reponses = iter(["The old keeper climbs.", "Le vieux gardien de phare climbs."])
+    assert fa.condenser(lambda c: next(reponses), texte, 40, ["le vieux gardien de phare"]) == \
+        "Le vieux gardien de phare climbs."
+    assert "exact name the story gives it" in fa.CONSIGNE_SEQUENCES
+    # Revue 2 : un élément se garde comme dans lire_developpe (article, casse, pluriel libres) ; une fiche, non.
+    lanterne = "Leila climbs the stairs of the lighthouse and lifts the lantern above her head, slowly."
+    for court in ("Leila climbs and lifts a lantern.", "Leila climbs and lifts her Lanterns."):
+        assert fa.condenser(lambda c, court=court: court, lanterne, 40, ["Leila"], ["the lantern"]) == court
+    consignes = []
+
+    def sans_lanterne(consigne):
+        consignes.append(consigne)
+        return "Leila climbs and lifts a lamp."
+    assert fa.condenser(sans_lanterne, lanterne, 40, ["Leila"], ["the lantern"]) == "" and len(consignes) == 2
+    assert "named « Leila », « the lantern »;" in consignes[0]
+    reponses = iter(["The girl climbs and lifts a lantern.", "Leila climbs and lifts a lantern."])
+    assert fa.condenser(lambda c: next(reponses), lanterne, 40, ["Leila"], ["the lantern"]) == \
+        "Leila climbs and lifts a lantern."
+
+
 def test_une_sequence_trop_longue_pour_le_maitre_est_condensee_par_le_chat(fa, tmp_path):
     """« Le robot perdu », film 4 : 8 séquences jointes, invite du maître de 4 254 caractères (4 000 au plus)."""
     class Bavard(FauxStudio):
