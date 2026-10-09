@@ -115,6 +115,52 @@ def test_une_erreur_de_la_fonction_est_un_refus(f, tmp_path):
     assert [e["verdict"] for e in noter] == ["refus", "ok"]
 
 
+def _etape_erreurs(f, suite, appels):
+    """Une étape dont l'essai n lève ValueError(texte) si suite[n] commence par « ! », sinon est refusée par le
+    juge avec suite[n] comme raison."""
+    def fonction(entrees):
+        n = entrees["essai"]
+        appels.append(n)
+        if suite[n].startswith("!"):
+            raise ValueError(suite[n][1:])
+        return {"gros_plan.png": b"png", "rapport": {"essai": n}}
+    return f.Etape("gros_plan", ("source", "texte"), ("gros_plan.png", "rapport"), fonction,
+                   juge=lambda s: suite[s["rapport"]["essai"]], essais=len(suite))
+
+
+def test_erreurs_sautees_comme_le_tour(f, tmp_path):
+    """W4 (dsh3-14, 09/10) : dans le tour, une ValueError du générateur est sautée, jamais comptée comme refus
+    (tour360 1532, 1633, 1673). Deux pannes identiques ne l'arrêtent pas ; par défaut, elles l'arrêtent."""
+    suite = {1: "!Qwen n'a rendu aucun gros plan.", 2: "!Qwen n'a rendu aucun gros plan.",
+             3: "!Qwen n'a rendu aucun gros plan."}
+    appels, noter = [], Journal()
+    with pytest.raises(f.Arret, match="Qwen n'a rendu aucun gros plan"):
+        f.executer(_etape_erreurs(f, suite, appels), _entrees(tmp_path), tmp_path / "d", noter,
+                   arret=f.arret_motif_exact, erreurs_comme_refus=False)
+    assert appels == [1, 2, 3] and noter.quoi() == ["essai"] * 3
+    assert [e["verdict"] for e in noter] == ["erreur"] * 3
+    appels = []
+    with pytest.raises(f.Arret):
+        f.executer(_etape_erreurs(f, suite, appels), _entrees(tmp_path), tmp_path / "d2", Journal(),
+                   arret=f.arret_motif_exact)
+    assert appels == [1, 2]                                   # défaut : deux refus identiques, le 3e n'est pas payé
+
+
+def test_une_erreur_sautee_ne_remet_pas_la_garde_a_zero(f, tmp_path):
+    """Comme `refus` du tour : une panne entre deux refus identiques n'y entre pas ; le second refus arrête."""
+    suite = {1: "pas un gros plan : le cadre est trop large", 2: "!panne", 3: "pas un gros plan : trop large",
+             4: "pas un gros plan"}
+    appels, noter = [], Journal()
+    with pytest.raises(f.Arret, match="pas un gros plan"):
+        f.executer(_etape_erreurs(f, suite, appels), _entrees(tmp_path), tmp_path / "d", noter,
+                   arret=f.arret_motif_exact, erreurs_comme_refus=False, garder_refus=True)
+    assert appels == [1, 2, 3] and noter.quoi() == ["essai", "essai", "essai", "sans_progres"]
+    assert [e["verdict"] for e in noter if e["quoi"] == "essai"] == ["refus", "erreur", "refus"]
+    # rien n'est gardé pour l'essai en panne : il n'a rien rendu
+    assert sorted(p.name for p in (tmp_path / "d").glob("*_refuse_*")) == ["gros_plan_refuse_1.png",
+                                                                          "gros_plan_refuse_3.png"]
+
+
 def test_controle_attend_apres_un_essai_accepte(f, tmp_path):
     entrees = _entrees(tmp_path)
     with pytest.raises(f.Attente) as exc:

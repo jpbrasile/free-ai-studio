@@ -191,11 +191,15 @@ def _garder_refus(etape: Etape, dossier: Path, sorties: dict, n: int):
 
 
 def executer(etape: Etape, entrees: dict, dossier, noter: Callable, controle: bool = False,
-             reglages: Optional[dict] = None, arret: Optional[Callable] = None, garder_refus: bool = False) -> dict:
+             reglages: Optional[dict] = None, arret: Optional[Callable] = None, garder_refus: bool = False,
+             erreurs_comme_refus: bool = True) -> dict:
     """Les sorties de l'étape ({nom: Path pour un fichier, valeur sinon}). `noter(quoi, **champs)` comme
     Tour.noter : « saute », puis un « essai » par essai, « sans_progres » à l'arrêt. `arret(tentatives) -> raison |
     None` (défaut : arret_familles). Arret si aucun essai n'est accepté ; Attente(nom) en contrôle après un essai
-    accepté (pas après un saut : le résultat attendait déjà)."""
+    accepté (pas après un saut : le résultat attendait déjà). `erreurs_comme_refus=False` (le tour, W4) : une
+    ValueError de la fonction est notée (verdict « erreur ») et sautée, comme dans tour360 : elle n'entre pas dans
+    les tentatives, ne déclenche pas la garde et ne la remet pas à zéro ; sa raison reste celle de l'Arret final
+    si aucun essai ne suit."""
     arret = arret or arret_familles
     dossier = Path(dossier)
     la_cle = cle(etape, entrees, reglages)
@@ -211,6 +215,9 @@ def executer(etape: Etape, entrees: dict, dossier, noter: Callable, controle: bo
             sorties = etape.fonction(dict(vues, essai=n, reglages=dict(reglages or {})))
         except ValueError as exc:
             sorties, raison = None, str(exc) or SANS_RAISON
+            if not erreurs_comme_refus:
+                noter("essai", etape=etape.nom, essai=n, cle=la_cle, verdict="erreur", raison=raison)
+                continue
         else:
             manque = set(etape.sorties) - set(sorties or {})
             if manque:      # une faute de la fonction, pas un refus : ne pas la payer encore
