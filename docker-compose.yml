@@ -1,9 +1,21 @@
+# Le journal de chaque conteneur, dit ici plutot que laisse au moteur : son
+# defaut a change sous nos pieds (09/10/2026, Docker Desktop mis a jour, moteur
+# 29.2.1 -> 29.8.2 : json-file -> local) sans qu'aucune ligne ne bouge ici, et
+# json-file sans option ne tourne jamais. 3 x 10 Mo par conteneur. Une ancre ne
+# passe pas d'un fichier a l'autre : docker-compose.gpu.yml a la sienne, la meme.
+x-logging: &journal
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   sandbox-worker:
     build:
       context: ./sandbox-worker
     container_name: free-ai-studio-sandbox-worker
     restart: unless-stopped
+    logging: *journal
     environment:
       SANDBOX_WORKER_KEY: ${SANDBOX_WORKER_KEY}
       SANDBOX_TIMEOUT_SECONDS: ${SANDBOX_TIMEOUT_SECONDS:-120}
@@ -34,6 +46,7 @@ services:
       context: ./sandbox-manager
     container_name: free-ai-studio-sandbox-manager
     restart: unless-stopped
+    logging: *journal
     depends_on:
       sandbox-worker:
         condition: service_healthy
@@ -172,6 +185,7 @@ services:
       context: ./free-tier-manager
     container_name: free-ai-studio-manager
     restart: unless-stopped
+    logging: *journal
     environment:
       # Posee ici et pas seulement dans .env : un .env recopie d'une version
       # anterieure n'aurait pas la ligne, et le service demarrerait en croyant
@@ -215,6 +229,7 @@ services:
       context: ./voix
     container_name: free-ai-studio-voix
     restart: unless-stopped
+    logging: *journal
     volumes:
       # Le MEME volume que le routeur : les voix qu'il avait telechargees sous
       # /modeles/piper servent telles quelles, et scripts/ressources.* les
@@ -244,6 +259,7 @@ services:
       context: ./separer
     container_name: free-ai-studio-separer
     restart: unless-stopped
+    logging: *journal
     networks:
       - sandbox-internal
     read_only: true
@@ -267,6 +283,7 @@ services:
     image: ghcr.io/open-webui/open-webui:v0.11.4
     container_name: free-ai-studio-open-webui
     restart: unless-stopped
+    logging: *journal
     depends_on:
       free-tier-manager:
         condition: service_healthy

@@ -18,8 +18,18 @@
 #
 # Usage : docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 # `scripts/demarrer.ps1` le fait tout seul quand une carte repond.
+
+# La meme que dans docker-compose.yml (une ancre ne passe pas d'un fichier a
+# l'autre) : voir la raison la-bas.
+x-logging: &journal
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   sandbox-manager:
+    logging: *journal
     environment:
       GPU_LOCAL_ACTIF: "${GPU_LOCAL_ACTIF:-true}"
       SANDBOX_WORKER_GPU_URL: http://sandbox-worker-gpu:8000
@@ -60,6 +70,7 @@ services:
       dockerfile: sandbox-worker-gpu/Dockerfile
     container_name: free-ai-studio-sandbox-worker-gpu
     restart: unless-stopped
+    logging: *journal
     environment:
       SANDBOX_WORKER_KEY: ${SANDBOX_WORKER_KEY}
       # Un clip de 3 s a pris 412 s de calcul le 19/09, plus 24 s de chargement.
@@ -153,6 +164,7 @@ services:
     image: free-ai-studio-comfy-maison
     container_name: free-ai-studio-sandbox-worker-comfy
     restart: unless-stopped
+    logging: *journal
     environment:
       SANDBOX_WORKER_KEY: ${SANDBOX_WORKER_KEY}
       # Mesure du 01/10 sur la 4090 : 215 s pour un plan 768p de 5 s. 1800 s
@@ -196,6 +208,7 @@ services:
     image: free-ai-studio-sandbox-worker-chanson
     container_name: free-ai-studio-sandbox-worker-chanson
     restart: unless-stopped
+    logging: *journal
     environment:
       SANDBOX_WORKER_KEY: ${SANDBOX_WORKER_KEY}
       SANDBOX_TIMEOUT_SECONDS: ${CHANSON_TIMEOUT_SECONDS:-2400}
