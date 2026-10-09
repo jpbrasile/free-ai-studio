@@ -192,18 +192,19 @@ def _garder_refus(etape: Etape, dossier: Path, sorties: dict, n: int):
 
 def executer(etape: Etape, entrees: dict, dossier, noter: Callable, controle: bool = False,
              reglages: Optional[dict] = None, arret: Optional[Callable] = None, garder_refus: bool = False,
-             erreurs_comme_refus: bool = True) -> dict:
+             erreurs_comme_refus: bool = True, sauter: bool = True) -> dict:
     """Les sorties de l'étape ({nom: Path pour un fichier, valeur sinon}). `noter(quoi, **champs)` comme
     Tour.noter : « saute », puis un « essai » par essai, « sans_progres » à l'arrêt. `arret(tentatives) -> raison |
     None` (défaut : arret_familles). Arret si aucun essai n'est accepté ; Attente(nom) en contrôle après un essai
     accepté (pas après un saut : le résultat attendait déjà). `erreurs_comme_refus=False` (le tour, W4) : une
     ValueError de la fonction est notée (verdict « erreur ») et sautée, comme dans tour360 : elle n'entre pas dans
     les tentatives, ne déclenche pas la garde et ne la remet pas à zéro ; sa raison reste celle de l'Arret final
-    si aucun essai ne suit."""
+    si aucun essai ne suit. `sauter=False` (le tour, W4 : son seul saut est celui de tour.json) : un résultat de
+    même clé est rejoué, et l'essai accepté réécrit sorties et fiche comme d'habitude."""
     arret = arret or arret_familles
     dossier = Path(dossier)
     la_cle = cle(etape, entrees, reglages)
-    deja = _resultat(etape, dossier, la_cle)
+    deja = _resultat(etape, dossier, la_cle) if sauter else None
     if deja is not None:
         noter("saute", etape=etape.nom, cle=la_cle)
         return deja

@@ -57,6 +57,20 @@ def test_saute_si_la_cle_n_a_pas_change(f, tmp_path):
     assert sorties["gros_plan.png"].read_bytes() == b"png-1" and sorties["rapport"] == {"essai": 1}
 
 
+def test_sans_saut_rejoue_meme_cle_et_reecrit_sa_fiche(f, tmp_path):
+    """W4 (le tour) : un seul saut, celui de tour.json ; `sauter=False` rejoue un résultat de même clé, et l'écrit
+    encore (sorties et fiche), si bien qu'un appel suivant avec le saut le trouve."""
+    appels, entrees, d = [], _entrees(tmp_path), tmp_path / "d"
+    f.executer(_etape(f, appels=appels), entrees, d, Journal(), sauter=False)
+    noter = Journal()
+    sorties = f.executer(_etape(f, appels=appels), entrees, d, noter, sauter=False)
+    assert appels == [1, 1] and noter.quoi() == ["essai"]
+    assert sorties["gros_plan.png"].read_bytes() == b"png-1" and (d / "gros_plan.etape.json").is_file()
+    noter = Journal()
+    f.executer(_etape(f, appels=appels), entrees, d, noter)
+    assert appels == [1, 1] and noter.quoi() == ["saute"]
+
+
 def test_rejoue_si_une_entree_change(f, tmp_path):
     appels = []
     f.executer(_etape(f, appels=appels), _entrees(tmp_path), tmp_path / "d", Journal())
