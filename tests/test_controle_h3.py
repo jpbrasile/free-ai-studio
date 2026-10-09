@@ -1,0 +1,362 @@
+"""Contrôle mécanique d'une demande H3 (sandbox-manager/controle_h3.py), sur de vraies demandes enregistrées.
+
+Base Ref2VA : les trois invites du groupe 1 du tour v15d (fixtures/invites_tour_v15d.json, copiées du tour.json
+de l'atelier, telles que tour360_chaine les a envoyées). Base à image clé : le texte du maître du film d151
+(fixtures/maitre_d151.json, rendu par video_h3.texte_maitre). Chaque règle : la base passe, une retouche
+d'un mot la fait échouer.
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+RACINE = Path(__file__).resolve().parents[1]
+FIXTURES = Path(__file__).parent / "fixtures"
+TOUR = json.loads((FIXTURES / "invites_tour_v15d.json").read_text(encoding="utf-8"))
+MAITRE = json.loads((FIXTURES / "maitre_d151.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def c():
+    sys.path.insert(0, str(RACINE / "sandbox-manager"))
+    try:
+        import controle_h3
+        return controle_h3
+    finally:
+        sys.path.remove(str(RACINE / "sandbox-manager"))
+
+
+def _images(texte):
+    return max([int(n) for n in re.findall(r"<Picture (\d+)>", texte)] or [0])
+
+
+def ref(c, texte, images=None, longueur=124, sons=0):
+    g = c.video_h3.graphe("references", texte, longueur, 11, _images(texte) if images is None else images,
+                          nb_sons=sons)
+    return {"graphe": g}
+
+
+def maitre(c, texte=None, images=1):
+    m = c.video_h3.texte_maitre(MAITRE["plans"])
+    mode = {0: "texte", 1: "premiere", 2: "premiere_derniere"}[images]
+    return {"graphe": c.video_h3.graphe(mode, m["texte"] if texte is None else texte, m["longueur"], 11, images)}
+
+
+def regles(fautes):
+    return [f["regle"] for f in fautes]
+
+
+def _un(fautes, regle, morceau):
+    assert any(f["regle"] == regle and morceau in f["quoi"] for f in fautes), fautes
+
+
+BASE = TOUR["invites"][0]
+
+
+# --- Les vraies demandes ---------------------------------------------------------------------------------------
+
+def test_les_deux_premieres_invites_du_tour_passent(c):
+    for inv in TOUR["invites"][:2]:
+        assert c.controler(ref(c, inv), tour=True) == []
+
+
+def test_la_troisieme_invite_du_tour_dit_des_degres(c):
+    """Vraie faute : « after the camera has turned about 60 degrees » dans la définition de <Picture 1> ; une
+    caméra en degrés, même dans une définition (dsh3-14, 08/10, §4 et §2)."""
+    fautes = c.controler(ref(c, TOUR["invites"][2]), tour=True)
+    assert regles(fautes) == ["§4"] and fautes[0]["niveau"] == "faute"
+    assert "tour360._invite_clip" in fautes[0]["quoi"]
+
+
+def test_le_maitre_d151_n_a_que_l_ecart_connu_de_mise_en_page(c):
+    """Le texte du maître n'a pas la mise en page de base-en (§2) : dit, non bloquant, jusqu'à la décision du
+    propriétaire."""
+    fautes = c.controler(maitre(c), noms=[f["nom"] for f in MAITRE["fiches"]])
+    assert regles(fautes) == ["§2", "§2"]
+    assert {f["niveau"] for f in fautes} == {"ecart_connu"} and c.bloquantes(fautes) == []
+
+
+BASE_EN = ("For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully "
+           "referenced.\n\nintegrated_multimodal_description: [Shot 1] Live-action, cinematic, a wide shot frames "
+           "the keeper from <Picture 1>.\n\noverall_soundscape: Waves break softly below.\n\nnon_diegetic_music: N/A")
+
+
+def test_mise_en_page_base_en(c):
+    assert c.controler(maitre(c, BASE_EN)) == []
+    sans_ligne = BASE_EN.replace("referenced.\n\n", "referenced.\n")
+    _un(c.controler(maitre(c, sans_ligne)), "§2", "ligne d'alignement")
+    desordre = BASE_EN.replace("overall_soundscape:", "@@").replace("non_diegetic_music:", "overall_soundscape:")
+    _un(c.controler(maitre(c, desordre.replace("@@", "non_diegetic_music:"))), "§2", "champs de base-en")
+    # T2VA : pas d'image, pas de ligne d'alignement
+    assert c.controler(maitre(c, BASE_EN.split("\n\n", 1)[1].replace("<Picture 1>", "the sea"), images=0)) == []
+
+
+def test_chaque_faute_a_un_niveau(c):
+    fautes = c.controler(ref(c, BASE.replace("N/A", "Soft lute music."), images=10), tour=True)
+    assert fautes and all(f["niveau"] in ("faute", "ecart_connu") for f in fautes)
+    assert c.bloquantes(fautes) == [f for f in fautes if f["niveau"] == "faute"]
+
+
+def test_depend_de_video_h3_repliques(c):
+    """controle_h3 se sert du nom PRIVÉ video_h3._REPLIQUE_D : s'il disparaît, ce test le dit."""
+    assert hasattr(c.video_h3, "_REPLIQUE_D"), (
+        "video_h3._REPLIQUE_D a disparu : controle_h3._hors_repliques et _repliques en dépendent ; "
+        "les faire pointer vers le nouveau nom")
+    assert c.video_h3._REPLIQUE_D.split("a <d>[French] b</d> c") == ["a ", "<d>[French] b</d>", " c"]
+    assert hasattr(c.video_h3, "_motif_nom"), "video_h3._motif_nom a disparu : controle_h3.controler en dépend"
+
+
+def test_un_graphe_de_groupe_est_lu_clip_par_clip(c):
+    g = {}
+    for k, inv in enumerate(TOUR["invites"][:2]):
+        for cle, nd in ref(c, inv)["graphe"].items():
+            g["%d%s" % (k, cle)] = nd
+    assert c.controler({"graphe": g, "latent_avant": ""}) == []
+    g["110"]["inputs"]["prompt"] = g["110"]["inputs"]["prompt"].replace("N/A", "Soft lute music.")
+    _un(c.controler({"graphe": g, "latent_avant": ""}), "§5", "clip 110 : non_diegetic_music")
+
+
+# --- §1 : le mode et ses étiquettes -----------------------------------------------------------------------------
+
+def test_pas_de_noeud_h3(c):
+    _un(c.controler({"graphe": {"1": {"class_type": "UNETLoader", "inputs": {}}}}), "§1", "aucun nœud")
+
+
+def test_invite_vide(c):
+    _un(c.controler(maitre(c, "  ")), "§1", "invite vide")
+
+
+def test_sujet_hors_du_ref2va(c):
+    assert "§1" not in regles(c.controler(maitre(c, "[Shot 1] The shot begins from <Picture 1>.")))
+    _un(c.controler(maitre(c, "[Shot 1] <Subject 1> walks.")), "§1", "<Subject 1> hors du Ref2VA")
+
+
+def test_image_cle_absente(c):
+    assert c.bloquantes(c.controler(maitre(c, "[Shot 1] From <Picture 1> to <Picture 2>.", images=2))) == []
+    _un(c.controler(maitre(c, "[Shot 1] From <Picture 1> to <Picture 2>.", images=1)), "§1", "<Picture 2>")
+
+
+# --- §3 bis : 9 images au plus ----------------------------------------------------------------------------------
+
+def test_neuf_images_au_plus(c):
+    assert "§3 bis" not in regles(c.controler(ref(c, BASE, images=9)))
+    _un(c.controler(ref(c, BASE, images=10)), "§3 bis", "10 images")
+
+
+# --- §3 : les six sections et leurs étiquettes ------------------------------------------------------------------
+
+def test_section_absente(c):
+    _un(c.controler(ref(c, BASE.replace("retention_analysis:", "retention:"))), "§3", "absente(s) : retention_analysis")
+
+
+def test_sections_dans_le_desordre(c):
+    s = BASE.replace("summary:", "@@").replace("retention_analysis:", "summary:").replace("@@", "retention_analysis:")
+    _un(c.controler(ref(c, s)), "§3", "désordre")
+
+
+def test_etiquette_non_definie(c):
+    s = BASE.replace("only the flames and the people move.", "only the flames and <Subject 9> move.")
+    _un(c.controler(ref(c, s, images=9)), "§3", "<Subject 9> utilisée sans définition")
+
+
+def test_sujet_defini_jamais_decrit(c):
+    s = BASE.replace("<Subject 5>, a heavy dark oak chest, stands", "a heavy dark oak chest stands")
+    s = s.replace("As the camera turns, <Subject 5> drifts", "As the camera turns, the chest drifts")
+    _un(c.controler(ref(c, s)), "§3", "<Subject 5> définie mais absente de detailed_description")
+
+
+def test_image_citee_sans_entree(c):
+    _un(c.controler(ref(c, BASE, images=8)), "§3", "<Picture 9> mais 8 Picture")
+
+
+def test_article_en_majuscule(c):
+    s = BASE.replace("<Subject 5> is a heavy", "<Subject 5> is A heavy")
+    _un(c.controler(ref(c, s)), "§3", "<Subject 5> is A")
+
+
+def test_prefixe_de_tache(c):
+    s = BASE.replace("[keyframe completion + reference generation]", "[keyframe generation]")
+    _un(c.controler(ref(c, s)), "§3", "préfixe de tâche")
+
+
+def test_marqueur_de_retention(c):
+    s = BASE.replace("<Subject 5> (appears in [Shot 1]): fully_preserved", "<Subject 5> (appears in [Shot 1]): kept")
+    _un(c.controler(ref(c, s)), "§3", "<Subject 5> doit avoir une ligne")
+
+
+def test_marqueur_de_son(c):
+    s = BASE.replace("<Subject 7> is a large", "<Audio 1> is the voice profile.\n<Subject 7> is a large")
+    s = s.replace("<Subject 7> (appears", "<Audio 1> (voice): fully_preserved - x.\n<Subject 7> (appears")
+    _un(c.controler(ref(c, s, sons=1)), "§3", "<Audio 1> doit avoir une ligne et un marqueur parmi fully_copy")
+    s = s.replace("<Audio 1> (voice): fully_preserved", "<Audio 1> (voice): fully_copy")
+    assert "<Audio 1>" not in json.dumps(c.controler(ref(c, s, sons=1)), ensure_ascii=False)
+
+
+def test_longueur_de_la_description(c):
+    s = BASE.replace("The whole shot is one continuous take;", "The whole shot is one continuous take; " + "slowly " * 200)
+    _un(c.controler(ref(c, s)), "§3", "detailed_description de")
+
+
+def test_les_gens_bougent_sans_marcher(c):
+    fin = "while the flames keep moving and the people walk slowly through the room with natural steps."
+    assert fin in BASE
+    _un(c.controler(ref(c, BASE.replace(fin, "while the people keep moving."))), "§3", "without walking")
+    assert c.controler(ref(c, BASE.replace(fin, "while the people keep moving, without walking."))) == []
+
+
+def test_aucun_nom_de_fiche(c):
+    assert c.controler(ref(c, BASE), noms=["Leila"]) == []
+    s = BASE.replace("there is only one <Subject 2>", "there is only one Leila")
+    _un(c.controler(ref(c, s), noms=["Leila"]), "§3", "« Leila »")
+    # dans une réplique, le nom est dit mot pour mot : pas une faute
+    s = BASE.replace("the lips stay closed;", "<Subject 2> (S1) says, <d>[French] Leila !</d>;")
+    assert "§3" not in regles(c.controler(ref(c, s), noms=["Leila"]))
+
+
+def test_un_nom_se_cherche_en_mot_entier(c):
+    s = BASE.replace("there is only one <Subject 2>", "there is only one leopard")     # même nombre de mots
+    assert c.controler(ref(c, s), noms=["Leo"]) == []
+    _un(c.controler(ref(c, s.replace("leopard", "Leo")), noms=["Leo"]), "§3", "« Leo »")
+    # accents facultatifs, comme video_h3._motif_nom : « Lea » pour « Léa »
+    _un(c.controler(ref(c, s.replace("leopard", "Lea")), noms=["Léa"]), "§3", "« Léa »")
+
+
+# --- §3 bis : chaque élément nommé a sa carte (skill, 06/10 ; idée 5 de Director-Studio) -----------------------
+
+def test_un_element_nomme_sans_carte_est_une_faute(c):
+    assert "bench" in BASE
+    # le banc a une image (sa carte) : rien à redire
+    assert c.controler(ref(c, BASE), elements=[{"nom": "the bench", "image": True}]) == []
+    # sans image : faute, le nom cherché sans son article
+    f = c.controler(ref(c, BASE), elements=[{"nom": "a bench", "image": False}])
+    _un(f, "§3 bis", "« bench » nommé sans carte")
+    assert c.bloquantes(f)
+    # un nom seul vaut « sans image » ; un élément que le texte ne nomme pas n'est pas une faute
+    _un(c.controler(ref(c, BASE), elements=["bench"]), "§3 bis", "« bench »")
+    assert c.controler(ref(c, BASE), elements=["bookshelf"]) == []
+    # pas un mot dans un autre (« benchmark » n'est pas « bench ») et hors des répliques
+    assert c.controler(ref(c, BASE.replace("bench", "benchmark")), elements=["bench"]) == []
+    # en base-en (images clés), un objet se nomme en mots : la règle ne vaut qu'en Ref2VA (skill §1)
+    assert "§3 bis" not in regles(c.controler(maitre(c), elements=["lantern"]))
+
+
+# Cas connu mauvais (revue 09/10, N1) : l'ancien _ARTICLE finissait par \s* et mangeait le début d'un nom sans
+# article (« lantern » -> « ntern », « Laura » -> « ura », « desk » -> « k »).
+@pytest.mark.parametrize("nom, mot", [("lantern", "lantern"), ("Laura", "Laura"), ("desk", "desk"),
+                                      ("Atom", "Atom"), ("l'épée", "épée"), ("the lantern", "lantern"),
+                                      ("an oak desk", "oak desk")])
+def test_un_nom_sans_article_garde_ses_lettres(c, nom, mot):
+    s = BASE.replace("there is only one <Subject 2>", "there is only one %s" % mot)
+    _un(c.controler(ref(c, s), elements=[{"nom": nom, "image": False}]), "§3 bis", "« %s » nommé sans carte" % mot)
+
+
+def test_atom_n_est_pas_tom(c):
+    s = BASE.replace("there is only one <Subject 2>", "there is only one Tom")
+    assert "§3 bis" not in regles(c.controler(ref(c, s), elements=["Atom"]))
+    s = BASE.replace("there is only one <Subject 2>", "there is only one Atom")
+    assert "§3 bis" not in regles(c.controler(ref(c, s), elements=["Tom"]))
+
+
+def test_une_etiquette_n_est_pas_un_element(c):
+    """Un élément « a picture » ou « subject » sans carte ne se trouve pas dans <Picture 2> / <Subject 1>, qui
+    restent dans le texte ; dit en mots (« a picture on the wall »), il est une faute."""
+    assert "<Picture 2>" in BASE and "<Subject 1>" in BASE and not re.search(r"(?<!<)\bpicture\b", BASE, re.I)
+    assert "§3 bis" not in regles(c.controler(ref(c, BASE), elements=["a picture", "subject"]))
+    s = BASE.replace("there is only one <Subject 2>", "there is only one picture")
+    _un(c.controler(ref(c, s), elements=["a picture"]), "§3 bis", "« picture » nommé sans carte")
+
+
+def test_un_element_se_cherche_comme_un_nom(c):
+    """N3 : accents facultatifs (video_h3._motif_nom, comme le correctif 8) et pluriel simple -s / -es."""
+    s = BASE.replace("there is only one <Subject 2>", "there is only one epee")
+    _un(c.controler(ref(c, s), elements=["épée"]), "§3 bis", "« épée »")
+    for pluriel, nom in (("lanterns", "lantern"), ("boxes", "box")):
+        s = BASE.replace("there is only one <Subject 2>", "there are two %s" % pluriel)
+        _un(c.controler(ref(c, s), elements=[nom]), "§3 bis", "« %s » nommé sans carte" % nom)
+
+
+def test_un_element_sans_debut_n_est_pas_suppose_visible(c):
+    """N3 : sans `debut`, rien ne dit qu'il est sur l'image de départ : il lui faut une carte."""
+    plan = {"elements": [{"nom": "a lantern"}, {"nom": "a desk", "debut": "  "},
+                         {"nom": "a chair", "debut": "by the window"}]}
+    assert [e["image"] for e in c.elements_du_plan(plan)] == [False, False, True]
+
+
+def test_elements_du_plan_d151(c):
+    """d151, plan 1 : la lanterne, hors champ au début et sans fiche, n'a aucune image ; le gardien a sa fiche ;
+    l'escalier est sur l'image de départ."""
+    plan = MAITRE["plans"][0]
+    els = c.elements_du_plan(plan, [f["nom"] for f in MAITRE["fiches"]])
+    assert [(e["nom"], e["image"]) for e in els] == [
+        ("le vieux gardien de phare", True), ("a lantern", False), ("the spiral staircase", True)]
+    # sans image de départ, seul ce qui a sa fiche a une image
+    assert [e["image"] for e in c.elements_du_plan(plan, [f["nom"] for f in MAITRE["fiches"]], depart=False)] == [
+        True, False, False]
+
+
+# --- §2 : les plans datés ---------------------------------------------------------------------------------------
+
+DEUX = "[Shot 1] A wide shot from <Picture 1>. [Shot 2] At 00:03.500, the camera cuts to a close-up."
+
+
+def test_plans_dates_et_croissants(c):
+    assert c.bloquantes(c.controler(maitre(c, DEUX))) == []
+    _un(c.controler(maitre(c, DEUX.replace("[Shot 2] At 00:03.500,", "[Shot 2]"))), "§2", "sans « At")
+    _un(c.controler(maitre(c, DEUX.replace("[Shot 1]", "[Shot 1] At 00:01.000,"))), "§2", "[Shot 1] porte une date")
+    _un(c.controler(maitre(c, DEUX + " [Shot 3] At 00:02.000, back.")), "§2", "pas après le plan d'avant")
+    _un(c.controler(maitre(c, DEUX.replace("[Shot 2]", "[Shot 3]"))), "§2", "[Shot 3] vient en 2e position")
+
+
+# --- §4 : la caméra ---------------------------------------------------------------------------------------------
+
+def test_camera_sans_degres(c):
+    s = BASE.replace("The camera pans right with large amplitude at slow speed,", "The camera pans 60° right,")
+    _un(c.controler(ref(c, s)), "§4", "degrés")
+    s = BASE.replace("at slow speed,", "at slow speed without moving forward,")
+    _un(c.controler(ref(c, s)), "§4", "without moving forward")
+
+
+# --- §5 : répliques, son, musique, durée ------------------------------------------------------------------------
+
+def test_fond_sonore_continu(c):
+    s = BASE.replace("Log fires crackle softly in the hearths;", "A quiet room tone;")
+    _un(c.controler(ref(c, s)), "§5", "room tone")
+
+
+def test_fond_sonore_trop_long(c):
+    son = "Log fires crackle softly in the hearths; the quiet echo of a large stone hall."
+    _un(c.controler(ref(c, BASE.replace(son, "Fire crackles. " * 5))), "§5", "en 5 phrases")
+
+
+def test_musique_dans_un_tour(c):
+    s = BASE.replace("non_diegetic_music:\nN/A", "non_diegetic_music:\nSoft lute music.")
+    assert "§5" not in regles(c.controler(ref(c, s), tour=False))
+    _un(c.controler(ref(c, s), tour=True), "§5", "non_diegetic_music doit rester N/A")
+
+
+def test_repliques(c):
+    bon = BASE.replace("the lips stay closed;", "<Subject 2> (S1) says, <d>[English] Here.</d>;")
+    assert c.controler(ref(c, bon)) == []
+    _un(c.controler(ref(c, bon.replace("</d>", ""))), "§5", "<d> et </d>")
+    _un(c.controler(ref(c, bon.replace("[English] ", ""))), "§5", "sans [Langue]")
+    _un(c.controler(ref(c, bon.replace("(S1)", "(S2)"))), "§5", "S1 à S1 sans trou")
+
+
+def test_duree_sur_la_grille(c):
+    assert c.controler(ref(c, BASE, longueur=141)) == []
+    _un(c.controler(ref(c, BASE, longueur=125)), "§5", "grille du modèle")
+
+
+def test_apercu_du_tour_hors_grille_est_un_ecart_connu(c):
+    for n in c.tour360_chaine.APERCU["longueurs"]:
+        f = c.controler(ref(c, BASE, longueur=n))
+        assert c.bloquantes(f), n                                # sans le drapeau : faute
+        f = c.controler(ref(c, BASE, longueur=n), apercu=True)
+        assert f and not c.bloquantes(f) and "APERCU" in f[0]["quoi"], (n, f)
+    # le drapeau n'excuse que la longueur : une longueur sur la grille ne dit rien
+    assert c.controler(ref(c, BASE, longueur=141), apercu=True) == []
+    # N2 : il n'excuse que les longueurs d'APERCU ; 125, hors grille et hors aperçu, reste une faute
+    assert 125 not in c.tour360_chaine.APERCU["longueurs"]
+    _un(c.bloquantes(c.controler(ref(c, BASE, longueur=125), apercu=True)), "§5", "grille du modèle")

@@ -1,0 +1,129 @@
+"""La provenance d'un clip : de quoi il est fait, en empreintes, écrite à côté de lui.
+
+Idée prise à Director-Studio (08/10, idées seulement, rien copié) : chaque clip garde son graphe ComfyUI,
+le texte de son invite, l'empreinte de chaque fichier d'entrée et ses réglages, plus une clé qui les résume.
+Deux clips de même clé ont été faits des mêmes choses.
+
+La clé suit la convention de QFlow (dsh3/qflow/qflow/cache.py, `cle`, et hashing.py) sans l'importer :
+JSON canonique (clés triées, sans espace, UTF-8), sha256, et chaque partie hachée à part avant la clé.
+
+Pas encore branché : ni app.py ni video_h3.py ne l'appellent.
+"""
+import hashlib
+import json
+import os
+import time
+
+import video_h3
+
+VERSION = 1
+SUFFIXE = ".provenance.json"
+
+
+def canonique(obj) -> bytes:
+    """JSON sans espace, clés triées, UTF-8 : deux objets égaux donnent les mêmes octets (comme QFlow)."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def empreinte(obj) -> str:
+    return hashlib.sha256(canonique(obj)).hexdigest()
+
+
+def empreinte_fichier(chemin) -> str:
+    h = hashlib.sha256()
+    with open(chemin, "rb") as f:
+        for bloc in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloc)
+    return h.hexdigest()
+
+
+def cle_etape(nom, entrees: dict, reglages: dict, version) -> str:
+    """La clé d'une étape : `entrees` va de nom à empreinte. Comme `cache.cle` de QFlow, les entrées et les
+    réglages sont hachés à part, puis la clé hache le tout."""
+    return empreinte({"etape": nom, "entrees": empreinte(entrees), "reglages": empreinte(reglages),
+                      "version": version})
+
+
+def fiche_provenance(graphe_comfy: dict, texte_invite: str, entrees: dict, reglages: dict) -> dict:
+    """{graphe, invite, entrees{nom: sha256}, reglages, cle, cree_le}. `entrees` va de nom à chemin.
+    `cree_le` (secondes depuis 1970) sert à verifier_suite ; il n'entre pas dans la clé."""
+    sha = {nom: empreinte_fichier(chemin) for nom, chemin in entrees.items()}
+    cle = cle_etape("clip_h3", sha, {"graphe": empreinte(graphe_comfy), "invite": texte_invite,
+                                     "reglages": reglages}, VERSION)
+    return {"graphe": graphe_comfy, "invite": texte_invite, "entrees": sha, "reglages": reglages,
+            "cle": cle, "cree_le": time.time()}
+
+
+def chemin_fiche(clip) -> str:
+    return str(clip) + SUFFIXE
+
+
+def ecrire_fiche(clip, fiche: dict) -> str:
+    """Écrit la fiche à côté du clip (fichier temporaire puis remplacement : jamais une fiche à moitié).
+    Si le clip existe, `sortie` = son empreinte, hors de la clé : un clip accepté se rejoue depuis sa fiche,
+    et une suite prouve qu'elle part de lui."""
+    if os.path.isfile(clip):
+        fiche = dict(fiche, sortie=empreinte_fichier(clip))
+    chemin = chemin_fiche(clip)
+    tmp = chemin + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(fiche, f, ensure_ascii=False, indent=1, sort_keys=True)
+    os.replace(tmp, chemin)
+    return chemin
+
+
+def lire_fiche(clip):
+    try:
+        with open(chemin_fiche(clip), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _date(clip, fiche):
+    if fiche and isinstance(fiche.get("cree_le"), (int, float)):
+        return fiche["cree_le"]
+    try:
+        return os.path.getmtime(clip)
+    except OSError:
+        return None
+
+
+def verifier_suite(source, cible) -> list:
+    """Une suite (`cible`) peut-elle reprendre `source` ? Liste des fautes ; vide = oui.
+    - la source a une fiche lisible ;
+    - elle est antérieure à la cible (fiche de la cible, sinon date du fichier ; cible absente = maintenant) ;
+    - son nombre d'images (`reglages.longueur`) est sur la grille 17k+5 du modèle : la règle est
+      video_h3.lire_longueur_plan (LONGUEURS), appelée ici, pas recopiée (la grille part de 124 images, bien
+      plus que les video_h3.RACCORD_IMAGES du raccord : pas d'autre contrôle de nombre) ;
+    - si la cible a une fiche, son entrée « source » porte la `sortie` de la source (elle part bien d'elle) ;
+      une fiche de source sans `sortie` (ancienne) est dite telle, rien n'est deviné.
+    Règle de branchement (dsh3-14, 08/10) : la fiche d'une suite DOIT lister le clip source lui-même parmi ses
+    entrées, sous « source », à côté de raccord.mp4 (fait de ses dernières images, donc d'une autre empreinte) :
+    sans lui, rien ne prouve d'où elle part."""
+    fautes = []
+    fiche = lire_fiche(source)
+    if fiche is None:
+        return ["la source n'a pas de fiche de provenance (%s)" % chemin_fiche(source)]
+    fiche_cible = lire_fiche(cible)
+    if fiche_cible is not None:
+        if not fiche.get("sortie"):
+            fautes.append("la fiche de la source n'a pas de sortie (ancienne fiche) : départ de la cible non vérifié")
+        elif (fiche_cible.get("entrees") or {}).get("source") != fiche["sortie"]:
+            # sous « source » précisément : la même empreinte sous un autre nom ne dit pas que c'est la source
+            fautes.append("la cible ne part pas de cette source")
+    avant = _date(source, fiche)
+    apres = _date(cible, fiche_cible)
+    if apres is None:
+        apres = time.time()
+    if avant is None or avant >= apres:
+        fautes.append("la source n'est pas antérieure à la cible")
+    n = (fiche.get("reglages") or {}).get("longueur")
+    try:
+        n = video_h3.lire_longueur_plan(n)
+    except ValueError as exc:
+        fautes.append("nombre d'images de la source : %s (%r)" % (exc, n))
+    else:
+        if n is None:
+            fautes.append("la fiche de la source ne dit pas son nombre d'images")
+    return fautes
