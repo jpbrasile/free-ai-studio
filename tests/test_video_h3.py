@@ -9981,3 +9981,97 @@ def test_un_clip_tourne_ici_a_sa_fiche_de_provenance(h3, monkeypatch):
     fiche = h3.provenance.lire_fiche(h3._video_h3_octets(jid))
     assert fiche["invite"] == "ici" and fiche["sortie"] == h3.provenance.empreinte_octets(b"ICI")
     assert h3.file_carte.etat() == {"en_cours": None, "en_attente": []}
+
+
+# --- Spec I : un objet déjà à l'image de départ part sans carte (propriétaire, 10/10) ------------------------------
+
+# Le plan 2 du maître 984f186d (film c2cff661), lu tel que /deplier l'a eu, et ses fiches : son clip (182b553f)
+# a reçu la lampe, la lanterne et l'escalier en <Subject 2…4> ET dans l'image de départ ; une seconde lampe.
+DEJA_C2CFF = json.loads((Path(__file__).parent / "fixtures" / "deja_en_vue_c2cff.json").read_text(encoding="utf-8"))
+
+
+def _maitre_c2cff(h3, monkeypatch, tmp_path, cartes=True, retouche=None):
+    """Le maître réel du plan 2 de c2cff (un seul plan, en coupe), le gardien en fiche et, si `cartes`, les trois
+    cartes d'objet que /maitre lui avait faites."""
+    v = h3.video_h3
+    plan = dict(DEJA_C2CFF["plan"], enchainement="coupe")
+    if retouche:
+        plan = retouche(json.loads(json.dumps(plan)))
+    objets = [f["nom"] for f in DEJA_C2CFF["fiches"] if f["genre"] == "objet"]
+
+    def avec_cartes(fiches):
+        for nom in objets if cartes else ():
+            fiches.append(v.fiche_objet_clef(nom)["id"])
+            v.fiche_poser_image(fiches[-1], v.ANGLE_DEPART, PNG)
+        return []
+    film = {"plans": [plan], "fiches": [f for f in DEJA_C2CFF["fiches"] if f["genre"] != "objet"]}
+    return _maitre_reel(h3, monkeypatch, tmp_path, film, "lue", cartes=False, requis=avec_cartes)
+
+
+def _video_du_deplie(h3, lances, r):
+    for _ in range(50):
+        if lances:
+            break
+        time.sleep(0.05)
+    return h3.read_job(r.json()["clips"][0])["video"]
+
+
+def test_les_objets_deja_a_l_image_de_c2cff_partent_sans_carte_et_le_gardien_garde_la_sienne(h3, monkeypatch,
+                                                                                              tmp_path):
+    """Spec I : lampe, lanterne et escalier ont leur `debut` dans le cadre ; ni carte, ni <Subject>. Une phrase, une
+    seule et sans les renommer (propriétaire, 10/10 : renommé, l'objet est doublé), dit que ce qui est déjà à
+    l'image reste à sa place. Le gardien garde sa carte : Références, l'image de départ épinglée."""
+    jid, lances = _maitre_c2cff(h3, monkeypatch, tmp_path)
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE, json={"plans": [1], "developper": False})
+    assert r.status_code == 200, r.text
+    video = _video_du_deplie(h3, lances, r)
+    invite = video["invite"]
+    # la carte d'abord : c'est elle qui faisait la seconde lampe
+    assert "is the object in" not in invite and "<Subject 2>" not in invite, invite
+    assert [f["nom"] for f in video["fiches"]] == ["le vieux gardien de phare"]
+    assert video["mode"] == "references"
+    assert "<Picture 2> is the first frame of [Shot 1], showing <Subject 1>." in invite
+    assert invite.count("Everything already in view at the start keeps its place.") == 1, invite
+    assert invite.count(h3.video_h3.DEJA_EN_VUE) == 1, invite
+    assert "raises lantern in his left hand towards large lamp" in invite
+    assert r.json()["deja_en_vue"] == {"1": ["lantern", "spiral staircase", "large lamp"]}
+
+
+def test_un_objet_qui_entre_pendant_le_plan_garde_sa_carte(h3, monkeypatch, tmp_path):
+    """Spec I : la même lampe hors champ au début (elle entre) garde sa carte et son étiquette ; l'escalier, à
+    l'image, part sans."""
+    def lampe_qui_entre(plan):
+        for e in plan["elements"]:
+            if e["nom"] == "large lamp":
+                e["debut"] = "off-frame on the right"
+        return plan
+    jid, lances = _maitre_c2cff(h3, monkeypatch, tmp_path, retouche=lampe_qui_entre)
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE, json={"plans": [1], "developper": False})
+    assert r.status_code == 200, r.text
+    video = _video_du_deplie(h3, lances, r)
+    assert [f["nom"] for f in video["fiches"]] == ["le vieux gardien de phare", "large lamp"]
+    assert video["invite"].count("is the object in") == 1 and "<Subject 2> is the object in" in video["invite"]
+    assert video["invite"].count("Everything already in view at the start keeps its place.") == 1
+    assert r.json()["deja_en_vue"] == {"1": ["lantern", "spiral staircase"]}
+
+
+def test_le_point_5_ne_demande_pas_de_carte_pour_un_objet_a_l_image_de_depart(h3, monkeypatch, tmp_path):
+    """Spec I : P5 ne demande une carte qu'à un objet qui entre (ou sans `debut`) ; c2cff plan 2, ses trois objets
+    à l'image : aucun requis, le maître sans carte se déplie sans 409 ni avertissement."""
+    plan = dict(DEJA_C2CFF["plan"], enchainement="coupe")
+    assert h3.controle_h3.objets_requis([plan], ["le vieux gardien de phare"]) == []
+    jid, lances = _maitre_c2cff(h3, monkeypatch, tmp_path, cartes=False)
+    r = client(h3).post("/video-h3/maitre/%s/deplier" % jid, headers=CLE, json={"plans": [1], "developper": False})
+    assert r.status_code == 200, r.text
+    assert "cartes_manquantes" not in r.json() and "deja_en_vue" not in r.json()
+
+
+def test_deja_en_vue_une_seule_tournure_pour_le_tour_et_le_film(h3):
+    v = h3.video_h3
+    assert v.deja_en_vue() == "Everything already in view at the start keeps its place"
+    plan = {"elements": [{"nom": "the large lamp", "debut": "on the right", "mouvement": "none"},
+                         {"nom": "a rope", "debut": "", "mouvement": "none"},
+                         {"nom": "a boat", "debut": "out of frame", "mouvement": "enters"},
+                         {"nom": "a cup", "debut": "in her hand", "mouvement": "is raised"}]}
+    assert v.objets_deja_en_vue(plan, ["large lamp", "rope", "boat", "cup", "absent"]) == [
+        ("large lamp", "the large lamp", True), ("cup", "a cup", False)]

@@ -1,0 +1,52 @@
+{
+ "source": "maître 984f186dc64445508e79193195a7b2bf (film c2cff661, 10/10), plan 2 ; clip 182b553f",
+ "plan": {
+  "image_paroles": "Medium shot. At night under a starry sky, le vieux gardien de phare starts in the middle ground in the center, standing in profile facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside, with spiral staircase in the background on the left, and large lamp in the foreground on the right, unlit. Le vieux gardien de phare turns his head to face large lamp, and raises lantern in his left hand towards large lamp.",
+  "elements": [
+   {
+    "nom": "le vieux gardien de phare",
+    "debut": "in the middle ground in the center, standing in profile facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside",
+    "mouvement": "turns his head to face large lamp, and raises lantern in his left hand towards large lamp",
+    "fin": "in the middle ground in the center, standing in profile facing right, holding lantern in his left hand raised towards large lamp, lit with a flame inside"
+   },
+   {
+    "nom": "lantern",
+    "debut": "in his left hand, held upright by its handle, lit with a flame inside",
+    "mouvement": "is raised by his left hand towards large lamp",
+    "fin": "in his left hand raised towards large lamp, lit with a flame inside"
+   },
+   {
+    "nom": "spiral staircase",
+    "debut": "in the background on the left",
+    "mouvement": "none",
+    "fin": "in the background on the left"
+   },
+   {
+    "nom": "large lamp",
+    "debut": "in the foreground on the right, unlit",
+    "mouvement": "none",
+    "fin": "in the foreground on the right, unlit"
+   }
+  ],
+  "enchainement": "suite",
+  "ambiance": "Soft metallic clink"
+ },
+ "fiches": [
+  {
+   "nom": "le vieux gardien de phare",
+   "genre": null
+  },
+  {
+   "nom": "lantern",
+   "genre": "objet"
+  },
+  {
+   "nom": "spiral staircase",
+   "genre": "objet"
+  },
+  {
+   "nom": "large lamp",
+   "genre": "objet"
+  }
+ ]
+}

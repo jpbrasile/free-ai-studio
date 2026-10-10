@@ -3701,6 +3701,39 @@ def nomme_la_fiche(plan: dict, nom: str) -> bool:
                                for e in plan.get("elements") or []))
 
 
+# Ce qui est déjà à l'image au début reste à sa place, dit sans le nommer (tour360, château, 07/10) : une seule
+# tournure, pour le tour et pour les objets d'un plan déplié qui partent sans carte (spec I, 10/10). Renommé dans le
+# texte, l'objet est doublé lui aussi (propriétaire, 10/10).
+DEJA_EN_VUE = "already in view at the start"
+
+
+def deja_en_vue() -> str:
+    """« Everything already in view at the start keeps its place »."""
+    return "Everything %s keeps its place" % DEJA_EN_VUE
+
+
+_SANS_MOUVEMENT = ("", "none", "no movement", "still", "static", "motionless", "nothing")
+
+
+def objets_deja_en_vue(plan: dict, noms_objets) -> list:
+    """[(nom de la fiche, nom de l'élément, immobile)] : les objets (`noms_objets` : noms de fiches « objet ») que l'image de départ
+    du plan montre déjà. Lu dans `elements` : le `debut` de l'élément est dit et pas hors champ (hors_champ, la règle
+    d'elements_du_plan) ; un objet qui n'a pas d'élément, ou pas de `debut`, n'est pas réputé à l'image. `immobile` :
+    son `mouvement` est vide ou « none »."""
+    sortie = []
+    for nom in noms_objets or ():
+        n = str(nom or "").casefold()
+        for e in plan.get("elements") or []:
+            if not (n and isinstance(e, dict) and n in str(e.get("nom") or "").casefold()):
+                continue
+            debut = str(e.get("debut") or "").strip()
+            if debut and not hors_champ(debut):
+                sortie.append((nom, " ".join(str(e["nom"]).split()),
+                               str(e.get("mouvement") or "").strip().rstrip(".").casefold() in _SANS_MOUVEMENT))
+            break
+    return sortie
+
+
 # Une personne dite sans nom (08/10, eb1712 : « A character » dans le texte et dans `elements`).
 # Jusqu'à deux mots entre l'article et le nom (« the old man », « an elderly woman », « a lone figure »).
 PERSONNE_ANONYME = re.compile(r"\b(?:an?|the|another|one)\s+(?:\w+\s+){0,2}?"

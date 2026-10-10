@@ -1008,8 +1008,8 @@ def _invite_clip(consigne: dict, cartes: list, a: float, b: float, demi: float, 
                        % (geste_silencieux(c.get("action")), gauche,
                           "of the frame" if c["nom"] in dans_fin else "edge and slides out of the frame"))
     if porte - {c["nom"] for c in portes_gens}:
-        phrases.append("Everything already in view at the start keeps its place in the room and drifts toward the %s "
-                       "edge of the frame as the camera turns." % gauche)
+        phrases.append(video_h3.deja_en_vue() + " in the room and drifts toward the %s edge of the frame as the "
+                       "camera turns." % gauche)
     # ce qui vit et que le latent porte : son mouvement, sans le renommer
     for phrase in vivants_portes:
         phrases.append("Wherever they are already in view, %s, all through the shot." % phrase.replace("its ", "the ", 1))

@@ -721,6 +721,7 @@ class Film:
                 c["suite"] = True
         self.noter("deplier", clips=d["clips"], cles=d.get("cles"), retouches=d.get("retouches"),
                    departs=d.get("departs"), continus=d.get("continus"),
+                   **({"deja_en_vue": d["deja_en_vue"]} if d.get("deja_en_vue") else {}),
                    **({"cartes_manquantes": d["cartes_manquantes"]} if d.get("cartes_manquantes") else {}))
         if self.etat["reglages"].get("routage"):
             self._deplies_par_cause(m, d.get("retouches") or {})

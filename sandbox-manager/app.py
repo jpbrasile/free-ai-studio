@@ -7974,7 +7974,7 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
         coupes, faibles = await _coupes_du_maitre(film)
         continus = []
         cles = video_h3.cles_du_maitre(plans, maitre["debuts_s"], coupes, maitre["longueur"], faibles, continus)
-        travaux, retouches, departs, developpes = [], {}, {}, {}
+        travaux, retouches, departs, developpes, deja_vus = [], {}, {}, {}, {}
         await _etiquettes_assurer(maitre["commun"].get("fiches") or [maitre["commun"].get("fiche")])
         for k, (a, b) in enumerate(cles):
             if k + 1 not in voulus:
@@ -8038,6 +8038,21 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
             mal = {n.casefold() for n in faux}
             nommees = [f for f in fiches_film if video_h3.nomme_la_fiche(plans[k], video_h3.fiche_lire(f)["nom"])
                        and video_h3.fiche_lire(f)["nom"].casefold() not in mal]
+            # Spec I (propriétaire, 10/10 : « doublon quand l'objet est déjà dans le latent, ou nommé en texte, ou en
+            # syntaxe H3 ») : un OBJET que l'image de départ montre déjà (son `debut` dans le cadre) part sans carte
+            # ni étiquette ; s'il ne bouge pas, le texte dit une fois, sans le renommer, que ce qui est déjà à
+            # l'image reste à sa place (video_h3.deja_en_vue). c2cff661, clip 2 (182b553f) : la grande lampe à
+            # l'image ET en <Subject 4>, H3 en a mis une seconde. Les personnages gardent leur carte (propriétaire) ;
+            # un objet qui entre pendant le plan (hors champ au début) aussi.
+            objets = [video_h3.fiche_lire(f)["nom"] for f in nommees if video_h3.fiche_lire(f).get("genre") == "objet"]
+            vus = video_h3.objets_deja_en_vue(plans[k], objets)
+            if vus:
+                sans_carte = {n.casefold() for n, _e, _i in vus}
+                nommees = [f for f in nommees if video_h3.fiche_lire(f)["nom"].casefold() not in sans_carte]
+                deja_vus[k + 1] = [e for _n, e, _i in vus]
+                if any(immobile for _n, _e, immobile in vus):
+                    payload["image_paroles"] = (texte_deplie.rstrip() + " " + video_h3.deja_en_vue() + ". "
+                                                + video_h3.PERSONNE_D_AUTRE)
             if not suite_apres and nommees:
                 nb_photos, visages_seuls = video_h3.photos_avec_depart(nommees)
                 if 0 < nb_photos < video_h3.MODES["references"]["images_max"]:
@@ -8074,6 +8089,7 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
                 **({"developpes": developpes} if developpes else {}),
                 **({"corriges": corriges} if corriges else {}),
                 **({"continus": continus} if continus else {}),
+                **({"deja_en_vue": deja_vus} if deja_vus else {}),
                 **({"cartes_manquantes": bloques} if bloques else {}))
 
 

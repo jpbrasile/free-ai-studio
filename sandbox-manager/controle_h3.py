@@ -288,7 +288,9 @@ def objets_requis(plans: list, fiches=()) -> list:
     """[(plan 1…, nom)] : les éléments à qui il faut une carte avant le clip (point 5, dsh3-14, 09/10, Q1) : nommés
     dans le texte de leur plan hors des répliques, sans fiche (ni par son nom exact, video_h3.motif_fiche), et pas à
     l'image au début (elements_du_plan, appelé tel quel). d151 : la lanterne hors champ au plan 1 en demande une,
-    tenue en main au plan 2 non. `fiches` : leurs noms."""
+    tenue en main au plan 2 non. `fiches` : leurs noms. Spec I (propriétaire, 10/10) : un objet à l'image au début
+    ne part pas avec une carte (le dépliage la retire, video_h3.objets_deja_en_vue) ; n'en demander une qu'à ceux qui
+    entrent pendant le plan (hors champ au début), ou dont rien ne dit où ils sont (sans `debut`)."""
     sortie = []
     for k, p in enumerate(plans or [], 1):
         if not isinstance(p, dict):
