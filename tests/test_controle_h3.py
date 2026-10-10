@@ -501,3 +501,80 @@ def test_un_objet_seulement_dans_une_replique_ou_une_fiche_n_est_pas_requis(c):
     assert c.objets_requis([plan], ["Pixel"]) == []
     assert c.objets_requis([dict(plan, image_paroles="Medium shot. Leila finds the key.")], ["Pixel"]) == [
         (1, "the key")]
+
+
+# --- I3 (dsh3-14, 10/10) : doublons d'objet des clips à image de départ, à brancher -------------------------------
+
+# Le maître du film c2cff (984f186d), début de sa description : la lampe a sa ligne de mise en place, puis la phrase
+# du plan la replace (« …and the white dome pendant lamp in the foreground on the right, unlit »).
+C2CFF = ("[Shot 1] Live-action, cinematic. The shot begins from <Picture 1>, preserving its people, their appearance, "
+         "the setting and the composition: Medium shot. At night as night falls over the sea. The elderly man with "
+         "white beard shown in <Picture 1> : on the wooden spiral staircase shown in <Picture 1> on the left, "
+         "standing facing right, holding the dark bronze candle lantern shown in <Picture 1> in his left hand, held "
+         "upright by its handle, lit with a flame inside. The dark bronze candle lantern : in his left hand, held "
+         "upright by its handle, lit with a flame inside. The white dome pendant lamp shown in <Picture 1> : in the "
+         "foreground on the right, unlit. Medium shot. The camera follows the moving subject in a tracking shot "
+         "with small amplitude at slow speed. The elderly man with white beard holds the dark bronze candle lantern "
+         "in his left hand, with the white dome pendant lamp in the foreground on the right, unlit.")
+# Le clip 3e1c3042 (maître 7b0ec7ce) : « Close-up. » au milieu du plan, sans coupe ni verbe de caméra.
+CAPSULE = ("[Shot 1] Wide shot, night, starry garden. The camera follows the moving subject in a tracking shot. The "
+           "girl with light brown hair shown in <Picture 1> stands centre background facing camera, a closed silver "
+           "capsule in foreground. She walks forward, stops facing it. Close-up. She grips the lid, opens it, rests "
+           "her hand by her side.")
+
+
+def _base_en(desc):
+    return BASE_EN.replace(BASE_EN.split("integrated_multimodal_description: ")[1].split("\n\n")[0], desc)
+
+
+def _cles(fautes, cle):
+    return [f for f in fautes if f["cle"] == cle]
+
+
+def test_i3_objet_replace_apres_sa_mise_en_place(c):
+    fautes = c.controler(maitre(c, _base_en(C2CFF)))
+    vues = _cles(fautes, "objet_redecrit")
+    assert len(vues) == 1 and "white dome pendant lamp" in vues[0]["quoi"] and "1 fois" in vues[0]["quoi"]
+    assert vues[0]["niveau"] == "faute" and vues[0] in c.a_brancher(fautes) and not c.bloquantes(fautes)
+    # le nom seul, sans place (« holding the dark bronze candle lantern in his left hand ») ne compte pas ;
+    # « it » et « the same … » non plus
+    sans = C2CFF.replace("with the white dome pendant lamp in the foreground on the right, unlit", "near it")
+    assert _cles(c.controler(maitre(c, _base_en(sans))), "objet_redecrit") == []
+    meme = C2CFF.replace("with the white dome pendant lamp in", "with the same lamp in")
+    assert _cles(c.controler(maitre(c, _base_en(meme))), "objet_redecrit") == []
+
+
+def test_i3_objet_replace_apres_une_coupe_datee_passe(c):
+    """Un nouveau plan se décrit : replacer l'objet après « [Shot 2] At … » est la règle."""
+    coupe = C2CFF.replace(" Medium shot. The camera follows", " [Shot 2] At 00:02.583, the camera cuts to a new "
+                          "shot. Medium shot. The camera follows")
+    assert _cles(c.controler(maitre(c, _base_en(coupe))), "objet_redecrit") == []
+
+
+def test_i3_objet_redecrit_seulement_avec_une_image_cle(c):
+    """Ni en T2VA (pas d'image de départ) ni en Ref2VA (les objets y sont des <Subject N>)."""
+    t2va = _base_en(C2CFF).split("\n\n", 1)[1].replace("<Picture 1>", "the sea")
+    assert _cles(c.controler(maitre(c, t2va, images=0)), "objet_redecrit") == []
+
+
+def test_i3_une_personne_n_est_pas_un_objet(c):
+    """« The elderly man with white beard shown in <Picture 1> », replacé ensuite : la règle des personnes est
+    ailleurs (PERSONNAGE_FAUX, juge)."""
+    texte = C2CFF + " The elderly man with white beard stands in the foreground on the left."
+    assert all("man" not in f["quoi"] for f in _cles(c.controler(maitre(c, _base_en(texte))), "objet_redecrit"))
+
+
+def test_i3_taille_de_plan_sans_coupe(c):
+    fautes = c.controler(maitre(c, _base_en(CAPSULE)))
+    vues = _cles(fautes, "taille_sans_coupe")
+    assert len(vues) == 1 and "Close-up" in vues[0]["quoi"] and vues[0] in c.a_brancher(fautes)
+    # un verbe de caméra qui change la taille, ou une coupe datée : rien à redire
+    pousse = CAPSULE.replace("Close-up.", "The camera pushes in. Close-up.")
+    assert _cles(c.controler(maitre(c, _base_en(pousse))), "taille_sans_coupe") == []
+    coupe = CAPSULE.replace("Close-up.", "[Shot 2] At 00:02.500, the camera cuts to a new shot. Close-up.")
+    assert _cles(c.controler(maitre(c, _base_en(coupe))), "taille_sans_coupe") == []
+    # la même taille redite (« Medium shot. … Medium shot. » des maîtres d'aujourd'hui) : rien à redire
+    assert _cles(c.controler(maitre(c, _base_en(C2CFF))), "taille_sans_coupe") == []
+    # un verbe de caméra qui ne change pas la taille (« tilts up ») ne la justifie pas
+    penche = CAPSULE.replace("Close-up.", "The camera tilts up. Close-up.")
+    assert len(_cles(c.controler(maitre(c, _base_en(penche))), "taille_sans_coupe")) == 1

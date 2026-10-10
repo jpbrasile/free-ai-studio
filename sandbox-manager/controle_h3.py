@@ -101,6 +101,13 @@ REGLES_A_BRANCHER = {
             "Hall ») ; cause : la pièce passe en minuscule (tour360._minuscule)",
     "son_phrases": "video_h3.texte_maitre fait une phrase par ambiance de plan : un maître de 5 plans et plus "
                    "dépasse 4 phrases ; cause : l'ambiance du maître se résume en 1 à 4 phrases",
+    # I3 (dsh3-14, 10/10) : doublons d'objet des clips à image de départ (I0 de dsh3-06 ; analyse dsh3-97) ;
+    # un facteur de risque, pas une cause prouvée (360111cc, même invite que ce70c0d5, sans doublon)
+    "objet_redecrit": "video_h3.texte_maitre écrit la ligne de mise en place de chaque élément PUIS la phrase du "
+                      "plan qui le replace (c2cff : « …and the white dome pendant lamp in the foreground… ») ; "
+                      "cause : une seule mise en place, ensuite « it » / « the same X »",
+    "taille_sans_coupe": "les textes courts des anciens maîtres (7b0ec7ce, 8e0af988) écrivent « Close-up. » dans le "
+                         "plan ; cause : une coupe datée ([Shot N] At …) ou un verbe de caméra",
     "base_en": "écart connu seulement (§2)",
 }
 
@@ -328,6 +335,80 @@ def _sans_carte(fautes, texte, elements, clip):
             _faute(fautes, "§3 bis", "« %s » nommé sans carte ni image dans ce clip : H3 l'invente" % mot, clip, cle="sans_carte")
 
 
+# I3 (c1) : un objet de l'image de départ, présenté (« the X shown in <Picture 1> » ou sa ligne « The X : … »), puis
+# replacé dans le cadre par un nouveau groupe nominal (« …and the X in the foreground on the right »). Le nom seul,
+# sans place (« holding the X in his left hand »), « it » et « the same X » ne comptent pas. Mots d'un nom : pas
+# d'article ni de préposition ; une personne (« man with white beard ») n'y entre donc pas, un objet « with » non
+# plus (limite).
+_MOT_NOM = r"(?!(?:the|a|an|of|at|on|in|and|with|to|by|from|into|its|his|her|their)\b)[a-z][\w-]*"
+_PRESENTE = re.compile(r"\b(?:the\s+)+(%s(?:\s+%s){0,5}?)(?:\s+shown in <Picture 1>|\s+:\s)" % (_MOT_NOM, _MOT_NOM),
+                       re.I)
+_PERSONNE = re.compile(r"^(?:man|woman|girl|boy|child|person|keeper|lady|gentleman|robot|people)$", re.I)
+_DANS_LE_CADRE = re.compile(r"\b(?:fore|back)ground\b|\bmiddle ground\b|\b(?:in|on|at) the (?:left|right|cent(?:er|re))"
+                            r"\b|\b(?:rests?|resting|lies|lying|stands?|standing|sits?|sitting|hangs?|hanging|placed|"
+                            r"positioned)\b", re.I)
+# I3 (c2) : une taille de plan en tête de phrase, autre que celle d'avant, dans le même [Shot N], sans verbe de
+# caméra qui change la taille dans la phrase d'avant ou d'après : H3 recadre d'un coup et redessine l'objet.
+_TAILLES = ("extreme close-up", "medium close-up", "close-up", "medium-wide shot", "medium wide shot",
+            "extreme wide shot", "medium shot", "wide shot", "long shot", "full shot", "establishing shot")
+_TAILLE = re.compile(r"(?:^|(?<=[.:!?])\s+)(%s)\b" % "|".join(re.escape(t) for t in _TAILLES), re.I)
+_CAMERA_TAILLE = re.compile(r"\bcamera\s+(?:\w+\s+){0,2}?(?:push(?:es)?\s+in|pull(?:s)?\s+(?:out|back)|"
+                            r"zoom(?:s)?\s+(?:in|out)|doll(?:y|ies)\s+(?:in|out)|moves?\s+(?:in|closer)|"
+                            r"tracks?\s+in)|\bcuts? to\b", re.I)
+
+
+def _description(texte, refs):
+    """La description où vivent les plans : detailed_description (Ref2VA), integrated_multimodal_description."""
+    if refs:
+        return _sections(texte)[0].get("detailed_description", "")
+    m = re.search(r"^integrated_multimodal_description:(.*?)(?=^overall_soundscape:|^non_diegetic_music:|\Z)",
+                  texte, re.M | re.S)
+    return m.group(1) if m else texte
+
+
+def _objet_redecrit(fautes, desc, clip):
+    """I3 (c1), clip base-en à image clé : chaque objet présenté une fois, replacé ensuite DANS LE MÊME [Shot N] = une
+    faute par objet. Après une coupe datée, le replacer est la règle (un nouveau plan se décrit)."""
+    coupes = [m.start() for m in _PLAN.finditer(desc)][1:] + [len(desc)]
+    vus = {}
+    for m in _PRESENTE.finditer(desc):
+        mots = m.group(1).lower().split()
+        if _PERSONNE.match(mots[-1]) or tuple(mots) in vus:
+            continue
+        vus[tuple(mots)] = m.end()
+    for mots, apres in vus.items():
+        tete, qualites = mots[-1], mots[:-1]
+        # au moins un qualificatif du nom (deux lampes ont la même tête), sauf un nom d'un seul mot
+        motif = (r"\b(?<!same )(?:(?:%s)\s+)+%s\b" % ("|".join(map(re.escape, qualites)), re.escape(tete))
+                 if qualites else r"\b(?<!same )%s\b" % re.escape(tete))
+        plan = desc[apres:next(c for c in coupes if c >= apres)]
+        n = 0
+        for r in re.finditer(motif, plan, re.I):
+            fenetre = re.split(r"[.;,]", plan[r.end():], maxsplit=1)[0]
+            n += bool(_DANS_LE_CADRE.search(fenetre))
+        if n:
+            _faute(fautes, "§2", "« %s » présenté sur l'image de départ puis replacé %d fois dans le cadre par un "
+                   "nouveau groupe nominal, au lieu de « it » ou « the same %s » : H3 peut en faire un second"
+                   % (" ".join(mots), n, tete), clip, cle="objet_redecrit")
+
+
+def _taille_sans_coupe(fautes, desc, clip):
+    """I3 (c2) : une taille de plan nouvelle dans le même [Shot N], sans coupe datée ni verbe de caméra."""
+    bornes = [m.start() for m in _PLAN.finditer(desc)] + [len(desc)]
+    for a, b in zip([0] + bornes[:-1], bornes):
+        phrases = [p for p in re.split(r"(?<=[.:!?])\s+", desc[a:b]) if p.strip()]
+        avant = None
+        for i, p in enumerate(phrases):
+            m = _TAILLE.match(re.sub(r"^\[Shot \d+\][^A-Za-z]*(?:At [\d:.]+,?\s*)?", "", p.strip()))
+            if not m:
+                continue
+            taille = m.group(1).lower().replace("medium wide", "medium-wide")
+            if avant is not None and taille != avant and not _CAMERA_TAILLE.search(" ".join(phrases[max(i - 1, 0):i + 2])):
+                _faute(fautes, "§2", "« %s » après « %s » dans le même plan, sans coupe datée ni verbe de caméra : "
+                       "H3 recadre d'un coup" % (m.group(1), avant), clip, cle="taille_sans_coupe")
+            avant = taille
+
+
 def controler(demande: dict, noms=(), tour=None, elements=(), apercu=False, personnes=None) -> list:
     """[{regle: "§x", quoi, niveau}] ; liste vide = rien à redire. `noms` : les noms des fiches (aucun ne va à H3) ;
     `tour` : None = deviné (une demande de tour360_chaine porte `latent_avant`) ; `elements` : [{nom, image}] du
@@ -364,12 +445,11 @@ def controler(demande: dict, noms=(), tour=None, elements=(), apercu=False, pers
             _base_en(fautes, texte, entrees["Picture"], clip)
         # Les plans se comptent dans la description (« appears in [Shot 1] », « (from [Shot 1]) » ailleurs) :
         # detailed_description en Ref2VA, integrated_multimodal_description en base-en, sinon tout le texte.
-        if nd["class_type"] == NOEUD_REFS:
-            _plans(fautes, _sections(texte)[0].get("detailed_description", ""), clip)
-        else:
-            m = re.search(r"^integrated_multimodal_description:(.*?)(?=^overall_soundscape:|^non_diegetic_music:|\Z)",
-                          texte, re.M | re.S)
-            _plans(fautes, m.group(1) if m else texte, clip)
+        desc = _description(texte, nd["class_type"] == NOEUD_REFS)
+        _plans(fautes, desc, clip)
+        _taille_sans_coupe(fautes, desc, clip)
+        if nd["class_type"] != NOEUD_REFS and entrees["Picture"]:
+            _objet_redecrit(fautes, desc, clip)
         _repliques(fautes, texte, clip, personnes)
         libre = _hors_repliques(texte)
         for nom in noms:
