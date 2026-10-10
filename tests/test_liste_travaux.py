@@ -98,6 +98,19 @@ def test_abrege_retire_les_champs_SANS_BORNE_et_garde_ce_que_l_auto_test_lit(
     assert len(r.content) < 10_000
 
 
+def test_abrege_retire_la_provenance_d_un_clip_H3(sandbox, monkeypatch, tmp_path):
+    """Revue W3 de dsh3-14, 2 : job["provenance"] (graphe, empreintes, ~20 ko) ne voyage pas dans la liste
+    abrégée ; il reste sur GET /jobs/{id}."""
+    fiche(tmp_path, "clip", 1000, provenance={"graphe": {"1": "x" * 20_000}, "empreintes": {}},
+          video={"description": "un phare"})
+
+    c = client(sandbox, monkeypatch, tmp_path)
+    (job,) = c.get("/jobs?abrege=1", headers=CLE).json()
+    assert "provenance" not in job and job["video"] == {"description": "un phare"}
+    (entier,) = c.get("/jobs", headers=CLE).json()
+    assert entier["provenance"]["graphe"]["1"] == "x" * 20_000
+
+
 def test_la_liste_reste_derriere_la_cle(sandbox, monkeypatch, tmp_path):
     r = client(sandbox, monkeypatch, tmp_path).get("/jobs?limite=1")
     assert r.status_code in (401, 403)

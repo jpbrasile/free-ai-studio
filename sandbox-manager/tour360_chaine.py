@@ -289,6 +289,9 @@ def demande_groupe(clips: list, invites: list, sujets: list, cartes_png: dict, p
             "delai_s": delai_s, "longueur": (longueurs[1] - CONTEXTE if suite_1 else longueurs[0])
                                              + (len(clips) - 1) * (longueurs[1] - CONTEXTE),
             "graine": graine,
+            # pour la fiche de provenance du groupe (W3) : une invite et un nombre d'images par clip, dans l'ordre
+            "invites": list(invites),
+            "longueurs": [longueurs[1] if i or suite_1 else longueurs[0] for i in range(len(clips))],
             "vues": {"pano": base64.b64encode(pano_png).decode(), "fx": fx, "l": 1344, "h": 768, "caps": vues,
                      **({"depart": base64.b64encode(depart_png).decode(), "caps_depart": vues_depart}
                         if vues_depart else {})},

@@ -71,6 +71,7 @@ import montage
 import notebooklm_pont
 import ou_calculer
 import poids_video
+import provenance
 import retouche_qwen
 import tour360
 import fluide
@@ -2803,7 +2804,8 @@ def create_job(req: JobRequest, request: Request, authorization: Optional[str] =
 # disque part dans l'en-tete `X-Total-Count` : le corps reste une liste, et
 # aucun lecteur existant n'a a changer.
 LISTE_TRAVAUX_MAX = 100
-CHAMPS_SANS_BORNE = ("stdout", "stderr", "code", "submit_log")
+# W3 : "provenance" (graphe, empreintes) pèse ~20 ko par travail H3, 2 Mo sur 100 fiches.
+CHAMPS_SANS_BORNE = ("stdout", "stderr", "code", "submit_log", "provenance")
 
 
 def _date_de_fiche(p: Path) -> float:
@@ -4013,6 +4015,7 @@ def run_video_h3(jid: str, code: str, precedent: Optional[str] = None, retirer: 
         write_job(jid, job)
     if a_recoller:
         recoller_h3(jid, precedent, retirer)
+    _provenance_h3(jid, precedent)
 
 
 def attendre_la_carte(jid: str) -> bool:
@@ -4064,6 +4067,7 @@ def run_video_h3_maison(jid: str, code: str, precedent: Optional[str] = None, re
     write_job(jid, job)
     if a_recoller:
         recoller_h3(jid, precedent, retirer)
+    _provenance_h3(jid, precedent)
 
 
 def _video_h3_octets(jid: str) -> Optional[Path]:
@@ -4106,6 +4110,39 @@ def recoller_h3(jid: str, precedent: str, retirer: int):
     video["secondes"] = round(montage.images(plan) / video_h3.IMAGES_PAR_SECONDE, 2)
     job.update({"video": video, "status": "succeeded", "etape": ""})
     write_job(jid, job)
+
+
+def _provenance_h3(jid: str, precedent: Optional[str] = None):
+    """W3 (09/10) : la fiche de provenance d'un clip H3 réussi, écrite à côté de son fichier (provenance.ecrire_fiche,
+    `sortie` = l'empreinte du clip servi). Une suite l'écrit après recoller_h3 (sa sortie est la chaîne entière) ;
+    elle cite le clip précédent sous « source » (haché AU DÉPART, _travail_h3 : le raccord est fait de ce clip-là),
+    à côté de raccord.mp4, puis provenance.verifier_suite juge le lien (job["provenance_suite_apres"], dit
+    seulement). Un groupe de tour garde l'empreinte de son latent (`latent_sortie`), que le groupe suivant cite sous
+    « latent_avant ». Une erreur va au journal, jamais à l'échec du clip."""
+    try:
+        job = read_job(jid)
+        depart = job.get("provenance")
+        clip = _video_h3_octets(jid)
+        if job.get("status") != "succeeded" or not depart or clip is None:
+            return
+        latent = _latent_garde(jid)
+        fiche = provenance.fiche_provenance(depart["graphe"], depart["invite"], {}, depart["reglages"],
+                                            empreintes=depart["empreintes"],
+                                            latent_sortie=provenance.empreinte_fichier(latent) if latent else None)
+        provenance.ecrire_fiche(clip, fiche)
+        if precedent:
+            source = _video_h3_octets(precedent)
+            fautes = (_source_sans_depart(precedent)
+                      or (["le clip source n'a plus de fichier"] if source is None
+                          else provenance.verifier_suite(source, clip)))
+            if fautes:
+                log.info("provenance %s : suite de %s, après : %s", jid, precedent,
+                         fautes["non_verifie"] if isinstance(fautes, dict) else " | ".join(fautes))
+            job = read_job(jid)
+            job["provenance_suite_apres"] = fautes
+            write_job(jid, job)
+    except Exception as exc:  # noqa: BLE001 -- la provenance ne fait jamais échouer un clip réussi
+        log.warning("provenance %s : fiche non écrite (%r)", jid, exc)
 
 
 def run_poids_h3(jid: str, code: str):
@@ -4446,6 +4483,72 @@ def _noms_du_tour(etat: dict) -> list:
     return noms
 
 
+# Les réglages d'une demande H3 gardés dans sa fiche de provenance (la définition est dans le graphe).
+REGLAGES_PROVENANCE = ("mode", "longueur", "graine", "coupe_s", "comfy_version")
+
+
+def _empreintes_demande(demande: dict) -> dict:
+    """W3 (09/10) : {nom : sha256} des médias que la demande emporte en base64 (images, sons, videos, latent_avant,
+    vues du panorama), hachés DÉCODÉS (provenance.empreinte_octets) : la même empreinte que le fichier écrit sur la
+    machine (provenance.empreinte_fichier). Le graphe ne porte aucun média (il nomme leurs fichiers)."""
+    empreintes = {}
+    for cle in ("images", "sons", "videos"):
+        for nom, b64 in (demande.get(cle) or {}).items():
+            empreintes[nom] = provenance.empreinte_octets(base64.b64decode(b64))
+    if demande.get("latent_avant"):
+        empreintes["latent_avant"] = provenance.empreinte_octets(base64.b64decode(demande["latent_avant"]))
+    vues = demande.get("vues") or {}
+    for cle, nom in (("pano", "pano.png"), ("depart", "pano_depart.png")):
+        if vues.get(cle):
+            empreintes[nom] = provenance.empreinte_octets(base64.b64decode(vues[cle]))
+    return empreintes
+
+
+def _provenance_depart(jid: str, demande: dict, invite, reglages: dict) -> Optional[dict]:
+    """job["provenance"] au départ : le graphe tel quel (5 à 20 ko, sans média : sonde W3), l'invite, les
+    empreintes, les réglages ; jamais de base64. Une erreur est dite au journal, le clip part sans fiche."""
+    try:
+        return {"graphe": demande["graphe"], "invite": invite, "empreintes": _empreintes_demande(demande),
+                "reglages": reglages}
+    except Exception as exc:  # noqa: BLE001 -- la provenance ne retient jamais un clip
+        log.warning("provenance %s : empreintes impossibles au départ (%r)", jid, exc)
+        return None
+
+
+def _source_sans_depart(precedent: str) -> Optional[dict]:
+    """Un précédent sans job["provenance"] (gros plan recollé, film de _film_h3, plans repris, montage, clip d'avant
+    W3) n'a pas de fiche par construction : le lien est « non vérifié », jamais une faute (une faute refuserait à
+    tort le jour où la vérification bloquera ; revue W3 de dsh3-14). None : le précédent est un clip H3 à fiche."""
+    try:
+        job = read_job(precedent)
+    except Exception:  # noqa: BLE001 -- travail introuvable : verifier_suite dira l'absence du fichier
+        return None
+    if job.get("provenance"):
+        return None
+    return {"non_verifie": "source hors H3 ou d'avant W3 (%s)"
+            % ((job.get("video") or {}).get("mode") or job.get("title") or "?")}
+
+
+def _verifier_suite_avant(jid: str, precedent: str):
+    """W3 (09/10) : provenance.verifier_suite avant qu'une suite parte. Pour l'instant dit seulement (journal et
+    job["provenance_suite"]), jamais bloquant ; bloquant plus tard, règle par règle, comme controle_h3 (dsh3-14).
+    Rend la liste des fautes, ou la marque « non_verifie » d'un précédent sans fiche (_source_sans_depart)."""
+    marque = _source_sans_depart(precedent)
+    if marque:
+        log.info("provenance %s : suite de %s non vérifiée : %s", jid, precedent, marque["non_verifie"])
+        return marque
+    try:
+        source = _video_h3_octets(precedent)
+        fautes = (["le clip source n'a pas de fichier"] if source is None
+                  else provenance.verifier_suite(source, ART / jid / "video.mp4"))
+    except Exception as exc:  # noqa: BLE001 -- la vérification ne retient jamais un clip
+        log.warning("provenance %s : vérification de la suite impossible (%r)", jid, exc)
+        return ["vérification impossible : %r" % exc]
+    if fautes:
+        log.info("provenance %s : suite de %s : %s", jid, precedent, " | ".join(fautes))
+    return fautes
+
+
 def _travail_h3(plan: dict, precedent: Optional[str] = None, retirer: int = 0, ou: str = "modal"):
     """Controles, puis la fiche du travail ; rend (jid, arguments de run_video_h3).
     Le scenario tourne s'en sert pour attendre chaque plan avant le suivant."""
@@ -4465,6 +4568,20 @@ def _travail_h3(plan: dict, precedent: Optional[str] = None, retirer: int = 0, o
         "titre": (resume["invite"][:60] or "Vidéo H3"),
         "controle_h3": _controle_du_plan(jid, plan, demande),
     }
+    depart = _provenance_depart(jid, demande, resume.get("invite", ""),
+                                {k: demande.get(k) for k in REGLAGES_PROVENANCE})
+    if depart:
+        fiche["provenance"] = depart
+    if precedent:
+        fiche["provenance_suite"] = _verifier_suite_avant(jid, precedent)
+        # « source » hachée au départ : le raccord est fait de ce fichier-là ; haché à la fin, un clip source
+        # remplacé ou rechaîné entre-temps ferait passer un faux lien (revue W3 de dsh3-14)
+        try:
+            source = _video_h3_octets(precedent)
+            if depart and source is not None:
+                depart["empreintes"]["source"] = provenance.empreinte_fichier(source)
+        except Exception as exc:  # noqa: BLE001 -- la provenance ne retient jamais un clip
+            log.warning("provenance %s : source non hachée au départ (%r)", jid, exc)
     if ou == "maison":
         # Le résumé vient de `preparer`, écrit pour Modal : ici, ni carte louée ni prix.
         resume.update(carte="ici", cout_max_usd=0.0, prix_estime_usd=0.0)
@@ -8778,13 +8895,10 @@ def video_h3_tour360_plan_vue(fid: str, tid: str, vue: str, authorization: Optio
     return Response(dessin, media_type="image/svg+xml")
 
 
-def _tour360_latent(etat: dict, k: int) -> Optional[bytes]:
-    """Le latent gardé par le travail du groupe k-1 (artefact tour360_chaine.LATENT_FICHIER) ; None sans lui."""
-    rendus = etat.get("troncons") or []
-    if not 0 < k <= len(rendus) or not rendus[k - 1]:
-        return None
+def _latent_garde(jid: str) -> Optional[Path]:
+    """Le latent gardé par un travail (artefact tour360_chaine.LATENT_FICHIER d'un groupe de tour) ; None sans lui."""
     try:
-        arts = read_job(rendus[k - 1]).get("artifacts", [])
+        arts = read_job(jid).get("artifacts", [])
     except Exception:
         return None
     for art in arts:
@@ -8792,8 +8906,17 @@ def _tour360_latent(etat: dict, k: int) -> Optional[bytes]:
                 and not art.get("skipped"):
             chemin = ART / art["path"]
             if chemin.is_file() and not chemin.is_symlink():
-                return chemin.read_bytes()
+                return chemin
     return None
+
+
+def _tour360_latent(etat: dict, k: int) -> Optional[bytes]:
+    """Le latent gardé par le travail du groupe k-1 (artefact tour360_chaine.LATENT_FICHIER) ; None sans lui."""
+    rendus = etat.get("troncons") or []
+    if not 0 < k <= len(rendus) or not rendus[k - 1]:
+        return None
+    chemin = _latent_garde(rendus[k - 1])
+    return chemin.read_bytes() if chemin else None
 
 
 @app.post("/video-h3/fiches/{fid}/tour360/{tid}/groupe/{k}")
@@ -8838,6 +8961,12 @@ def video_h3_tour360_groupe(fid: str, tid: str, k: int, authorization: Optional[
              "internet": ou == "modal", "status": "queued", "created_at": time.time(), "artifacts": [],
              "video": resume, "titre": resume["invite"][:60],
              "controle_h3": _controle_h3(jid, demande, _noms_du_tour(etat), apercu=etat.get("apercu") is True)}
+    # W3 : une invite et un nombre d'images par clip ; le groupe se juge clip par clip (provenance.verifier_suite)
+    depart = _provenance_depart(jid, demande, list(demande.get("invites") or []),
+                                dict({k: demande.get(k) for k in REGLAGES_PROVENANCE},
+                                     longueurs=demande.get("longueurs"), groupe=True))
+    if depart:
+        fiche["provenance"] = depart
     if ou == "maison":
         resume.update(carte="ici", cout_max_usd=0.0, prix_estime_usd=0.0)
         fiche.update(machine="comfy", attente_carte=True, provider_effective="maison",

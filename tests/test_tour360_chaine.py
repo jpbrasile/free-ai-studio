@@ -195,3 +195,20 @@ def test_les_vues_de_la_machine_sont_celles_des_cles(ch):
         attendu = tp.vue(pano, cap, 904.0)
         assert rendu.shape == attendu.shape == (768, 1344, 3)
         assert np.abs(rendu.astype(int) - attendu.astype(int)).max() <= 1
+
+
+def test_la_demande_d_un_groupe_dit_ses_invites_et_ses_longueurs(ch):
+    """W3 (09/10) : la fiche de provenance d'un groupe a besoin de ses invites et du nombre d'images de chaque clip ;
+    le reste de la demande est inchangé (mêmes clés qu'avant, plus ces deux-là)."""
+    clips = _chemin(ch)[0]
+    d = ch.demande_groupe(clips, ["a", "b", "c"], [[], [], []], {}, b"\x89PNG pano", 904.0, 11, 1680)
+    assert d["invites"] == ["a", "b", "c"]
+    assert d["longueurs"] == [ch.LONGUEUR_1, ch.LONGUEUR_SUITE, ch.LONGUEUR_SUITE]
+    lie = ch.demande_groupe(clips, ["a", "b", "c"], [[], [], []], {}, b"\x89PNG pano", 904.0, 11, 1680,
+                            latent_avant=b"L")
+    assert lie["longueurs"] == [ch.LONGUEUR_SUITE] * 3
+    vite = ch.demande_groupe(clips, ["a", "b", "c"], [[], [], []], {}, b"\x89PNG pano", 904.0, 11, 1680, apercu=True)
+    assert vite["longueurs"] == [ch.APERCU["longueurs"][0]] + [ch.APERCU["longueurs"][1]] * 2
+    assert set(d) - {"invites", "longueurs"} == {"mode", "graphe", "classes", "images", "sons", "latent_avant",
+                                                 "garder_latent", "fichiers", "base_poids", "comfy", "comfy_version",
+                                                 "coupe_s", "delai_s", "longueur", "graine", "vues", "assembler"}

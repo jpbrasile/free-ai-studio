@@ -9502,3 +9502,282 @@ def test_un_objet_hors_champ_venu_apres_le_controle_se_deplie_avec_un_avertissem
     assert r.status_code == 200, r.text
     assert r.json()["cartes_manquantes"] == [{"plan": 1, "element": "a lantern",
                                               "raison": "pas de carte : le clip maître a été tourné sans elle"}]
+
+
+# --- W3 : la provenance branchée (09/10) ----------------------------------------------------------------------
+
+def _gros_png(graine: int, n: int = 300_000) -> str:
+    """Une image de ~300 ko en base64 (le contenu compte peu : seule sa taille et son empreinte servent)."""
+    import random
+    return base64.b64encode(b"\x89PNG\r\n\x1a\n" + random.Random(graine).randbytes(n)).decode()
+
+
+def _artefact(h3, jid, nom, octets):
+    """Un artefact du travail jid, rangé comme finish_execution le range (ART / path)."""
+    chemin = h3.ART / jid / nom
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.write_bytes(octets)
+    return {"name": "sortie/" + nom, "id": nom, "path": "%s/%s" % (jid, nom)}
+
+
+def _groupe(h3, latent_avant=None, garder=True):
+    ch = h3.tour360_chaine
+    clips = ch.chemin(ch.lire_camera({}))[0]
+    cartes = {"s%d" % j: base64.b64decode(_gros_png(j)) for j in range(6)}
+    return ch.demande_groupe(clips, ["invite du clip %d " % i + "x" * 3000 for i in range(3)],
+                             [["s%d" % j for j in range(6)]] * 3, cartes, base64.b64decode(_gros_png(99, 1_000_000)),
+                             904.0, 11, 1680, latent_avant=latent_avant, garder_latent=garder)
+
+
+def test_l_empreinte_d_une_demande_decodee_est_celle_du_fichier(h3, tmp_path):
+    """W3 : empreinte_octets des médias décodés d'une vraie demande = empreinte_fichier des mêmes octets écrits ;
+    jamais l'empreinte du texte base64."""
+    plan = h3.video_h3.preparer(demande(mode="references", images=[_gros_png(k) for k in range(3)]))
+    empreintes = h3._empreintes_demande(plan["demande"])
+    assert set(empreintes) == set(plan["demande"]["images"]) and len(empreintes) == 3
+    for nom, b64 in plan["demande"]["images"].items():
+        fichier = tmp_path / nom
+        fichier.write_bytes(base64.b64decode(b64))
+        assert empreintes[nom] == h3.provenance.empreinte_fichier(fichier)
+        assert empreintes[nom] != h3.provenance.empreinte_octets(b64.encode())
+
+
+def test_la_fiche_de_provenance_reste_petite(h3, tmp_path):
+    """W3 : le graphe est gardé tel quel (il nomme les fichiers des médias, sans les porter) ; une fiche d'un clip
+    Ref2VA de 9 images de 300 ko et d'un groupe de tour de 3 clips reste sous 200 ko, et la fiche du travail ne
+    porte aucun base64."""
+    plan = h3.video_h3.preparer(demande(mode="references", images=[_gros_png(k) for k in range(9)],
+                                        image_paroles="x" * 3000))
+    groupe = _groupe(h3, latent_avant=b"L" * 1_000_000)
+    for i, (d, invite, reglages) in enumerate([(plan["demande"], "x" * 3000, {"longueur": 124}),
+                                              (groupe, groupe["invites"], {"longueurs": groupe["longueurs"]})]):
+        depart = h3._provenance_depart("j", d, invite, reglages)
+        assert len(json.dumps(depart)) < 200_000
+        clip = tmp_path / ("clip%d.mp4" % i)
+        clip.write_bytes(b"MP4")
+        fiche = h3.provenance.fiche_provenance(depart["graphe"], depart["invite"], {}, depart["reglages"],
+                                               empreintes=depart["empreintes"])
+        chemin = h3.provenance.ecrire_fiche(clip, fiche)
+        assert Path(chemin).stat().st_size < 200_000, Path(chemin).stat().st_size
+    assert "latent_avant" in h3._empreintes_demande(groupe) and "pano.png" in h3._empreintes_demande(groupe)
+
+
+def test_un_clip_et_sa_suite_ont_leur_fiche_et_la_chaine_se_verifie(h3, monkeypatch):
+    """W3 : un clip réussi a sa fiche à côté de son fichier ; sa suite, lancée par _travail_h3 (« source » hachée au
+    départ), a la sienne APRÈS le recollage (sortie = la chaîne), avec « source » = la sortie du clip ;
+    verifier_suite les relie sans faute, avant (fiche du travail) et après (provenance_suite_apres). Une « source »
+    qui n'est pas la sortie du clip est dite après ; un clip source rechaîné entre le départ et la fin aussi (la
+    source hachée au départ reste celle du raccord). Un recollage raté : pas de fiche."""
+    v, pv = h3.video_h3, h3.provenance
+    monkeypatch.setattr(h3, "modal_execute", lambda *a, **k: {"exit_code": 0})
+    monkeypatch.setattr(h3, "_h3_peut", lambda *a, **k: None)
+
+    def suite_lancee(precedent):
+        plan = v.preparer(demande())
+        plan["demande"]["videos"] = {"raccord.mp4": base64.b64encode(b"RACCORD").decode()}
+        return h3._travail_h3(plan, precedent, 1, "modal")
+
+    def premier_clip(jid):
+        h3.write_job(jid, {"id": jid, "status": "queued", "artifacts": [], "video": {},
+                           "provenance": h3._provenance_depart(jid, v.preparer(demande())["demande"], "pluie",
+                                                               {"longueur": 124})})
+        h3.run_video_h3(jid, "print(1)")
+        return h3._video_h3_octets(jid)
+
+    def fini(jid, ou, resultat):
+        job = h3.read_job(jid)
+        job.update(status="succeeded", artifacts=[_artefact(h3, jid, "video.mp4", jid.encode())])
+        h3.write_job(jid, job)
+    monkeypatch.setattr(h3, "finish_execution", fini)
+    monkeypatch.setattr(h3.montage, "recoller_son", lambda a, b, retirer: a + b)
+    monkeypatch.setattr(h3.montage, "images", lambda chemin: 247)
+    clip_b = premier_clip("1a" * 16)
+    fiche_b = pv.lire_fiche(clip_b)
+    assert fiche_b["sortie"] == pv.empreinte_fichier(clip_b) and fiche_b["invite"] == "pluie"
+    jid_c, args = suite_lancee("1a" * 16)
+    assert h3.read_job(jid_c)["provenance"]["empreintes"]["source"] == fiche_b["sortie"]   # hachée au départ
+    h3.run_video_h3(*args)
+    clip_c = h3._video_h3_octets(jid_c)
+    fiche_c = pv.lire_fiche(clip_c)
+    assert clip_c.read_bytes() == b"1a" * 16 + jid_c.encode()      # la chaîne recollée
+    assert fiche_c["sortie"] == pv.empreinte_fichier(clip_c)       # écrite après le recollage
+    assert fiche_c["entrees"]["source"] == fiche_b["sortie"]
+    assert fiche_c["entrees"]["raccord.mp4"] == pv.empreinte_octets(b"RACCORD")
+    assert pv.verifier_suite(clip_b, clip_c) == []
+    assert h3.read_job(jid_c)["provenance_suite_apres"] == []
+    # une « source » qui n'est pas la sortie du clip : dite après, le travail reste réussi
+    jid_f, args = suite_lancee("1a" * 16)
+    job = h3.read_job(jid_f)
+    job["provenance"]["empreintes"]["source"] = "0" * 64
+    h3.write_job(jid_f, job)
+    h3.run_video_h3(*args)
+    job = h3.read_job(jid_f)
+    assert job["status"] == "succeeded" and "la cible ne part pas de cette source" in job["provenance_suite_apres"]
+    # le clip source rechaîné entre le départ et la fin : la fiche garde la source du départ, l'écart est dit
+    clip_e = premier_clip("1e" * 16)
+    avant = pv.lire_fiche(clip_e)["sortie"]
+    jid_g, args = suite_lancee("1e" * 16)
+    clip_e.write_bytes(b"RECHAINE")
+    pv.ecrire_fiche(clip_e, pv.lire_fiche(clip_e))
+    h3.run_video_h3(*args)
+    assert pv.lire_fiche(h3._video_h3_octets(jid_g))["entrees"]["source"] == avant
+    assert "la cible ne part pas de cette source" in h3.read_job(jid_g)["provenance_suite_apres"]
+    # recollage raté (clip précédent sans fichier) : le travail échoue, aucune fiche
+    h3.write_job("1d" * 16, {"id": "1d" * 16, "status": "succeeded", "artifacts": [], "video": {}})
+    h3.write_job("1c" * 16, {"id": "1c" * 16, "status": "queued", "artifacts": [], "video": {"plans": 2},
+                            "provenance": h3._provenance_depart("1c" * 16, v.preparer(demande())["demande"], "suite",
+                                                                {"longueur": 141})})
+    h3.run_video_h3("1c" * 16, "print(1)", "1d" * 16, 1)
+    assert h3.read_job("1c" * 16)["status"] == "failed"
+    assert pv.lire_fiche(h3.ART / ("1c" * 16) / "video.mp4") is None
+
+
+def test_une_erreur_de_provenance_ne_fait_pas_echouer_le_clip(h3, monkeypatch, caplog):
+    monkeypatch.setattr(h3, "modal_execute", lambda *a, **k: {"exit_code": 0})
+
+    def fini(jid, ou, resultat):
+        job = h3.read_job(jid)
+        job.update(status="succeeded", artifacts=[_artefact(h3, jid, "video.mp4", b"MP4")])
+        h3.write_job(jid, job)
+    monkeypatch.setattr(h3, "finish_execution", fini)
+
+    def casse(*a, **k):
+        raise RuntimeError("disque plein")
+    monkeypatch.setattr(h3.provenance, "fiche_provenance", casse)
+    plan = h3.video_h3.preparer(demande())
+    h3.write_job("2a" * 16, {"id": "2a" * 16, "status": "queued", "artifacts": [], "video": {},
+                            "provenance": h3._provenance_depart("2a" * 16, plan["demande"], "x", {"longueur": 124})})
+    with caplog.at_level("WARNING"):
+        h3.run_video_h3("2a" * 16, "print(1)")
+    assert h3.read_job("2a" * 16)["status"] == "succeeded"
+    assert h3.provenance.lire_fiche(h3._video_h3_octets("2a" * 16)) is None
+    assert any("disque plein" in r.getMessage() for r in caplog.records)
+    # une demande illisible au départ : pas de provenance, le clip part quand même
+    assert h3._provenance_depart("2a" * 16, {"graphe": {}, "images": {"x.png": "pas du base64 !"}}, "x", {}) is None
+
+
+def test_deux_groupes_de_tour_se_relient_par_le_latent(h3, monkeypatch):
+    """W3 : le groupe 1 garde son latent (latent_sortie de sa fiche) ; le groupe 2 le reçoit (latent_avant, haché
+    décodé) ; verifier_suite les relie sans faute, et juge le groupe 1 clip par clip (longueurs)."""
+    pv = h3.provenance
+    monkeypatch.setattr(h3, "modal_execute", lambda *a, **k: {"exit_code": 0})
+    latent = b"LATENT" * 1000
+
+    def fini(jid, ou, resultat):
+        job = h3.read_job(jid)
+        arts = [_artefact(h3, jid, "video.mp4", jid.encode())]
+        if jid == "3a" * 16:
+            arts.append(_artefact(h3, jid, h3.tour360_chaine.LATENT_FICHIER, latent))
+        job.update(status="succeeded", artifacts=arts)
+        h3.write_job(jid, job)
+    monkeypatch.setattr(h3, "finish_execution", fini)
+    for jid, d in (("3a" * 16, _groupe(h3)), ("3b" * 16, _groupe(h3, latent_avant=latent, garder=False))):
+        reglages = dict({k: d.get(k) for k in h3.REGLAGES_PROVENANCE}, longueurs=d["longueurs"], groupe=True)
+        h3.write_job(jid, {"id": jid, "status": "queued", "artifacts": [], "video": {},
+                           "provenance": h3._provenance_depart(jid, d, d["invites"], reglages)})
+        h3.run_video_h3(jid, "print(1)", None, 0, "modal", groupe=True)
+    clip_b, clip_c = h3._video_h3_octets("3a" * 16), h3._video_h3_octets("3b" * 16)
+    fiche_b, fiche_c = pv.lire_fiche(clip_b), pv.lire_fiche(clip_c)
+    assert fiche_b["latent_sortie"] == pv.empreinte_octets(latent) == fiche_c["entrees"]["latent_avant"]
+    assert "latent_sortie" not in fiche_c and fiche_b["invite"][0].startswith("invite du clip 0")
+    assert pv.verifier_suite(clip_b, clip_c) == []
+
+
+def test_une_suite_est_verifiee_avant_de_partir_sans_etre_retenue(h3, monkeypatch):
+    """W3 : verifier_suite avant le départ d'une suite ; une faute (source sans fiche) est dite dans la fiche du
+    travail et au journal, la suite part quand même (bloquant plus tard, règle par règle)."""
+    monkeypatch.setattr(h3, "_h3_peut", lambda *a, **k: None)
+    _clip_reussi(h3)
+    source = h3.ART / ("4a" * 16) / "video.mp4"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(b"B")
+    monkeypatch.setattr(h3, "_video_h3_octets", lambda jid: source if jid == "4a" * 16 else None)
+    jid, args = h3._travail_h3(h3.video_h3.preparer(demande()), "4a" * 16, 1, "modal")
+    job = h3.read_job(jid)
+    assert any("pas de fiche de provenance" in f for f in job["provenance_suite"])
+    assert job["status"] == "queued" and args[2] == "4a" * 16
+    assert set(job["provenance"]) == {"graphe", "invite", "empreintes", "reglages"}
+    assert job["provenance"]["reglages"]["longueur"] == 124
+
+
+def test_la_suite_d_un_film_monte_est_non_verifiee_jamais_fautive(h3, monkeypatch):
+    """Revue W3 de dsh3-14, 1 : la tête d'un gros plan recollé est un film de _film_h3 (mode « coupe »), sans
+    job["provenance"] : pas de fiche par construction. Avant et après, le lien est « non vérifié », jamais une faute
+    (une faute refuserait à tort le jour où la vérification bloquera) ; « source » reste hachée au départ."""
+    v, pv = h3.video_h3, h3.provenance
+    monkeypatch.setattr(h3, "modal_execute", lambda *a, **k: {"exit_code": 0})
+    monkeypatch.setattr(h3, "_h3_peut", lambda *a, **k: None)
+    monkeypatch.setattr(h3.montage, "recoller_son", lambda a, b, retirer: a + b)
+    monkeypatch.setattr(h3.montage, "images", lambda chemin: 247)
+    tete = "5a" * 16
+    h3.write_job(tete, {"id": tete, "provider": "local", "status": "succeeded",
+                        "artifacts": [_artefact(h3, tete, "video.mp4", b"TETE")],
+                        "video": {"moteur": "MiniMax H3 (montage)", "mode": "coupe", "secondes": 5.0}})
+
+    def fini(jid, ou, resultat):
+        job = h3.read_job(jid)
+        job.update(status="succeeded", artifacts=[_artefact(h3, jid, "video.mp4", jid.encode())])
+        h3.write_job(jid, job)
+    monkeypatch.setattr(h3, "finish_execution", fini)
+    jid, args = h3._travail_h3(v.preparer(demande()), tete, 1, "modal")
+    job = h3.read_job(jid)
+    assert job["provenance_suite"] == {"non_verifie": "source hors H3 ou d'avant W3 (coupe)"}
+    assert job["provenance"]["empreintes"]["source"] == pv.empreinte_octets(b"TETE")
+    h3.run_video_h3(*args)
+    job = h3.read_job(jid)
+    assert job["status"] == "succeeded"
+    assert job["provenance_suite_apres"] == {"non_verifie": "source hors H3 ou d'avant W3 (coupe)"}
+    assert pv.lire_fiche(h3._video_h3_octets(jid))["entrees"]["source"] == pv.empreinte_octets(b"TETE")
+
+
+def test_la_route_du_groupe_de_tour_ecrit_la_provenance_du_groupe(h3, monkeypatch):
+    """Revue W3 de dsh3-14, 4 : job["provenance"] d'un groupe construit par la VRAIE route (pas l'expression
+    recopiée) : une invite et une longueur par clip, groupe = true, le latent reçu haché décodé."""
+    _autoriser(h3)
+    h3.video_h3.poids_noter(True)
+    monkeypatch.setattr(h3, "modal_configured", lambda: True)
+    latent = b"LATENT" * 1000
+    d = _groupe(h3, latent_avant=latent, garder=False)
+    etat = {"id": "c" * 32, "nom": "Château", "ou": "modal", "groupes": [{"clips": [{"a": -30, "b": 30}]}]}
+    monkeypatch.setattr(h3, "_tour360_lire", lambda fid, tid: etat)
+    monkeypatch.setattr(h3, "_tour360_dossier", lambda fid, tid: Path("tour"))
+    monkeypatch.setattr(h3, "_tour360_latent", lambda *a: None)
+    monkeypatch.setattr(h3.tour360.Tour, "_groupes", lambda self: None)
+    monkeypatch.setattr(h3.tour360, "demande_du_groupe", lambda *a: d)
+    monkeypatch.setattr(h3, "_controle_h3", lambda *a, **k: {"bloquant": False, "fautes": []})
+    monkeypatch.setattr(h3.tour360_chaine, "construire_script", lambda dd: "print(1)")
+    monkeypatch.setattr(h3, "run_video_h3", lambda jid, *a, **k: None)
+    r = client(h3).post("/video-h3/fiches/%s/tour360/%s/groupe/0" % ("a" * 12, etat["id"]), headers=CLE)
+    assert r.status_code == 200, r.text
+    depart = h3.read_job(r.json()["id"])["provenance"]
+    assert depart["invite"] == d["invites"] and len(depart["invite"]) == 3
+    assert depart["reglages"]["longueurs"] == d["longueurs"] and depart["reglages"]["groupe"] is True
+    assert depart["reglages"]["longueur"] == d["longueur"]
+    assert depart["empreintes"]["latent_avant"] == h3.provenance.empreinte_octets(latent)
+    assert depart["graphe"] == d["graphe"]
+
+
+def test_un_clip_tourne_ici_a_sa_fiche_de_provenance(h3, monkeypatch):
+    """Revue W3 de dsh3-14, 4 : run_video_h3_maison jusqu'au bout (carte et ComfyUI simulés, sans GPU) écrit la
+    fiche à côté du clip, comme run_video_h3."""
+    _ici(h3, monkeypatch)
+    monkeypatch.setattr(h3.file_carte.gpu_local, "libre_pour_un_code_inconnu", lambda *a: (True, "libre", {}))
+    monkeypatch.setattr(h3, "maison_execute", lambda *a, **k: {"exit_code": 0, "timed_out": False, "stdout": "",
+                                                                "stderr": "", "artifacts": []})
+    monkeypatch.setattr(h3, "modal_execute", lambda *a, **k: pytest.fail("Modal appelé"))
+
+    def fini(jid, ou, resultat):
+        job = h3.read_job(jid)
+        job.update(status="succeeded", artifacts=[_artefact(h3, jid, "video.mp4", b"ICI")])
+        h3.write_job(jid, job)
+    monkeypatch.setattr(h3, "finish_execution", fini)
+    jid = "6a" * 16
+    h3.write_job(jid, {"id": jid, "status": "queued", "artifacts": [], "provider": "maison", "video": {},
+                       "machine": "comfy", "attente_carte": True,
+                       "provenance": h3._provenance_depart(jid, h3.video_h3.preparer(demande())["demande"], "ici",
+                                                           {"longueur": 124})})
+    h3.run_video_h3_maison(jid, "print(1)")
+    assert h3.read_job(jid)["status"] == "succeeded"
+    fiche = h3.provenance.lire_fiche(h3._video_h3_octets(jid))
+    assert fiche["invite"] == "ici" and fiche["sortie"] == h3.provenance.empreinte_octets(b"ICI")
+    assert h3.file_carte.etat() == {"en_cours": None, "en_attente": []}
