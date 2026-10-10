@@ -1,0 +1,47 @@
+{
+ "source": "film c2cff661b5514187bdf9b1ab76f3ed0c, journal maitre_depart_regles_ignorees (10/10)",
+ "detail": {
+  "message": "Règles non suivies : plan 1, règle 6 : Compté : large lamp ×2."
+ },
+ "plan": {
+  "image_paroles": "Medium shot. At night as night falls over the sea, le vieux gardien de phare is on spiral staircase on the left, standing facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside, with spiral staircase in the background on the left, and large lamp in the foreground on the right, unlit. le vieux gardien de phare climbs spiral staircase and stops in the middle ground in the center, standing in profile facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside.",
+  "ambiance": "Footsteps on stone, wind outside",
+  "enchainement": "coupe",
+  "elements": [
+   {
+    "nom": "le vieux gardien de phare",
+    "debut": "on spiral staircase on the left, standing facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside",
+    "mouvement": "climbs spiral staircase and stops in the middle ground in the center, standing in profile facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside",
+    "fin": "in the middle ground in the center, standing in profile facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside"
+   },
+   {
+    "nom": "lantern",
+    "debut": "in his left hand, held upright by its handle, lit with a flame inside",
+    "mouvement": "swings slightly with his steps, then stays still",
+    "fin": "in his left hand, held upright by its handle, lit with a flame inside"
+   },
+   {
+    "nom": "spiral staircase",
+    "debut": "in the background on the left",
+    "mouvement": "none",
+    "fin": "in the background on the left"
+   },
+   {
+    "nom": "large lamp",
+    "debut": "in the foreground on the right, unlit",
+    "mouvement": "none",
+    "fin": "in the foreground on the right, unlit"
+   }
+  ],
+  "camera": {
+   "mouvement": "suit",
+   "amplitude": "petite",
+   "vitesse": "lente"
+  }
+ },
+ "fiches": [
+  {
+   "nom": "le vieux gardien de phare"
+  }
+ ]
+}

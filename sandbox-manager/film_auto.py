@@ -24,7 +24,7 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 
 import provenance
 import sans_progres
@@ -126,24 +126,61 @@ def avec_departs(plans: list, rendu) -> list:
 _COMPTE_REGLE_6 = re.compile(r"plan 1, r[eè]gle 6 : Compt[ée] : (.*?)\.(?:['\"]|\s*;|\s*$)", re.IGNORECASE)
 
 
+# Un nombre dit par le plan (« two lamps », « a pair of », « 3 lanterns ») : l'objet n'y est pas seul, un compte ×2
+# n'est pas un doublon. Un nom au pluriel (« lamps », pas « glass », « compass », « iris ») non plus ; « lens »,
+# « canvas », « atlas » sont au singulier (revue dsh3-14, 10/10).
+_PLUSIEURS = re.compile(r"\b(?:two|three|four|five|six|seven|eight|nine|ten|several|many|some|pair|pairs|both|"
+                        r"couple|row|rows|group|set|stack|\d+)\b", re.IGNORECASE)
+_SINGULIERS_EN_S = frozenset({"lens", "canvas", "atlas"})
+
+
+def _pluriel(nom: str) -> bool:
+    dernier = (nom.split() or [""])[-1].casefold()
+    return len(dernier) > 2 and dernier[-1] == "s" and dernier[-2] not in "siu" and dernier not in _SINGULIERS_EN_S
+
+
+def _plan_en_veut_un(nom: str, element: dict, texte: str) -> bool:
+    """Le plan veut UN seul `nom` : nom au singulier, aucun nombre dans son nom, son début, ni juste devant lui
+    dans le texte (trois mots)."""
+    if _pluriel(nom) or _PLUSIEURS.search(nom) or _PLUSIEURS.search(str(element.get("debut") or "")):
+        return False
+    for m in re.finditer(re.escape(nom), texte, re.IGNORECASE):
+        if _PLUSIEURS.search(" ".join(texte[:m.start()].split()[-3:])):
+            return False
+    return True
+
+
 def objets_absents_du_depart(detail, plan: dict, fiches: list) -> list:
-    """[(objet, raison)] : les objets nommés du plan 1 que la règle 6 a comptés ×0 sur l'image de départ ; une
-    personne de fiche n'en est pas (son absence se juge par les règles 7 et 16). La raison dit au dessin suivant
-    ce que le texte du plan en dit."""
+    """[(objet, raison)] : les objets nommés du plan 1 que la règle 6 a comptés ×0 sur l'image de départ, ou ×2 et
+    plus quand le plan n'en veut qu'un (doublon, film c2cff du 10/10 : « large lamp ×2 », la 2ᵉ lampe héritée par
+    tous les clips) ; une personne de fiche n'en est pas (elle se juge par les règles 7 et 16). La raison dit au
+    dessin suivant ce que le texte du plan en dit."""
     m = _COMPTE_REGLE_6.search(str(detail or ""))
     if not m:
         return []
-    noms = {str(e.get("nom") or "").casefold() for e in plan.get("elements") or [] if isinstance(e, dict)}
+    elements = {str(e.get("nom") or "").casefold(): e for e in plan.get("elements") or [] if isinstance(e, dict)}
     personnes = {str(f.get("nom") or "").casefold() for f in fiches or []}
     texte = str(plan.get("image_paroles") or "")
     sortie = []
     for compte in m.group(1).split(", "):
         nom, _, n = compte.strip().rpartition(" ×")
-        if n != "0" or nom.casefold() not in noms or nom.casefold() in personnes:
+        element = elements.get(nom.casefold())
+        if element is None or nom.casefold() in personnes or not n.isdigit():
+            continue
+        if n != "0" and (int(n) < 2 or not _plan_en_veut_un(nom, element, texte)):
             continue
         morceau = next((x.strip() for x in re.split(r"[;:.]", texte) if nom.casefold() in x.casefold()), "")
-        sortie.append((nom, ("%s is missing from the image: it must be there as the shot says: \"%s\""
-                             % (nom, morceau) if morceau else "%s is missing from the image." % nom)[:300]))
+        if n == "0":
+            raison = ("%s is missing from the image: it must be there as the shot says: \"%s\"" % (nom, morceau)
+                      if morceau else "%s is missing from the image." % nom)
+        else:
+            # Le début de l'élément, pas la phrase : celle du plan 1 dépasse souvent 300 signes et l'objet y est
+            # à la fin (c2cff : « …and large lamp in the foreground on the right, unlit »).
+            debut = str(element.get("debut") or "").strip()
+            raison = ("%s appears %s times in the image: there must be only one, as the shot says: \"%s %s\""
+                      % (nom, n, nom, debut) if debut
+                      else "%s appears %s times in the image: there must be only one." % (nom, n))
+        sortie.append((nom, raison[:300]))
     return sortie
 
 
@@ -408,7 +445,8 @@ class Film:
         redemande, gardé pour la ligne « decoupage » du journal (une séquence après l'autre)."""
         if isinstance(d, dict):
             vus = self.__dict__.setdefault("_noms_decoupages", [])
-            vus.append({c: d[c] for c in ("noms_unifies", "noms_restants", "redemande") if d.get(c)})
+            vus.append({c: d[c] for c in ("noms_unifies", "noms_restants", "redemande", "hauteur_absente")
+                        if d.get(c)})
         return d
 
     def _ligne_noms(self) -> dict:
@@ -416,8 +454,11 @@ class Film:
         unifies = {a: n for v in vus for a, n in (v.get("noms_unifies") or {}).items()}
         restants = [r for v in vus for r in v.get("noms_restants") or []]
         redemandes = [str(v["redemande"])[:500] for v in vus if v.get("redemande")]
+        # G4 (10/10) : une montée ou une descente sans hauteur écrite, après la redemande ; dite, jamais bloquante
+        hauteurs = [h for v in vus for h in v.get("hauteur_absente") or []]
         return dict(**({"noms_unifies": unifies} if unifies else {}), **({"noms_restants": restants} if restants else {}),
-                    **({"redemande": redemandes} if redemandes else {}))
+                    **({"redemande": redemandes} if redemandes else {}),
+                    **({"hauteur_absente": hauteurs} if hauteurs else {}))
 
     def _decouper(self, texte: str, fiches: list) -> list:
         d = self._decoupage_studio(texte, fiches)
@@ -451,7 +492,11 @@ class Film:
             self._noms_du_decoupage({"noms_unifies": unifies, "noms_restants": restants})
         else:
             self.etat["plans"] = self._decouper(self.etat["histoire"], self.etat["fiches"])
-        self.noter("decoupage", plans=len(self.etat["plans"]), **self._ligne_noms())
+        ligne = self._ligne_noms()
+        hauteurs = ligne.pop("hauteur_absente", None)
+        if hauteurs:
+            self.noter("hauteur_absente", elements=hauteurs)
+        self.noter("decoupage", plans=len(self.etat["plans"]), **ligne)
 
     def _plan_de_sequence(self, k: int, s: dict) -> dict:
         """Une séquence = un plan du maître, déplié en un clip de 15 s. Le découpage du Studio la
@@ -522,7 +567,7 @@ class Film:
             corps = dict(self._commun(fiches), plans=plans, ou="maison",
                          definition=r.get("definition_maitre") or r["definition"],
                          longueur_maitre=r["longueur_maitre"], forcer=forcer)
-            code, rendu = self._poster_maitre(corps)
+            code, rendu = self._poster_maitre(corps, marque)
             plans = corps["plans"]
             # Film 5 relancé, 04/10 : « l'image de départ montre une rue asphaltée en ville et non un
             # jardin » — noté, puis tourné quand même. Une image de départ refusée est redemandée.
@@ -531,11 +576,12 @@ class Film:
                 self.noter("maitre_depart_regles_ignorees", refus=str((rendu or {}).get("detail"))[:1500], **marque)
                 # Sauf un objet nommé absent du départ (règle 6, ×0) : redessiné UNE fois avec la raison, sur la
                 # carte d'ici, avant de tourner (dsh3-14, 08/10, d151 : la lanterne prise hors champ dans le clip).
+                # Un doublon de même (×2 d'un objet que le plan veut seul ; c2cff, 10/10 : deux lampes).
                 absents = objets_absents_du_depart((rendu or {}).get("detail"), plans[0], fiches)
                 if absents:
                     self.noter("maitre_depart_redessine", objets=[o for o, _r in absents], **marque)
                     corps["plans"] = [dict(plans[0], a_eviter_depart=[r for _o, r in absents])] + plans[1:]
-                    code, rendu = self._poster_maitre(corps)
+                    code, rendu = self._poster_maitre(corps, marque)
                     plans = corps["plans"]
             avant = None
             for _ in range(0 if self.etat.get("essai") else DEPART_REDEMANDES):
@@ -547,7 +593,7 @@ class Film:
                     self.noter("meme_refus", depart=True, regles=sorted(map(list, regles), key=str), **marque)
                     break
                 avant = regles
-                code, rendu = self._poster_maitre(corps)
+                code, rendu = self._poster_maitre(corps, marque)
                 plans = corps["plans"]
             if code == 409 and (rendu or {}).get("blocked_reasons"):
                 # Point 5 (dsh3-14, 09/10) : un objet requis sans carte ; « tourner quand même » n'en fait pas.
@@ -560,7 +606,7 @@ class Film:
                 self.noter("maitre_regles", refus=str((rendu or {}).get("detail"))[:1500], **marque)
                 forcer = corps["forcer"] = True
                 corps["plans"] = avec_departs(corps["plans"], rendu)
-                code, rendu = self._poster_maitre(corps)
+                code, rendu = self._poster_maitre(corps, marque)
                 # condensés : l'essai suivant repart d'eux (film 5 relancé, 04/10), sans les départs repris (il
                 # redessine le sien ; les plans du film n'en portent jamais). `a_eviter_depart` (objet absent du
                 # départ, redessiné plus haut) reste, comme au chemin sans forcer : le départ redessiné de l'essai
@@ -590,16 +636,25 @@ class Film:
                 break
         return essais
 
-    def _poster_maitre(self, corps: dict) -> tuple:
+    def _poster_maitre(self, corps: dict, marque: Optional[dict] = None) -> tuple:
         """POST /video-h3/maitre ; une invite trop longue pour H3 fait condenser les plans (_raccourcir),
-        deux fois au plus. `corps["plans"]` reçoit les plans condensés."""
-        code, rendu = self.appel("POST", "/video-h3/maitre", corps)
+        deux fois au plus. `corps["plans"]` reçoit les plans condensés. Chaque dessin de l'image de départ que le
+        Studio rend (refus 409 ou travail) va au journal du film (G2, dsh3-14, 10/10)."""
+        code, rendu = self._appel_maitre(corps, marque)
         for _ in range(2):
             trop = _TROP_LONGUE.search(str((rendu or {}).get("detail"))) if code == 400 else None
             if not trop:
                 break
             corps["plans"] = self._raccourcir(corps["plans"], int(trop.group(1)))
-            code, rendu = self.appel("POST", "/video-h3/maitre", corps)
+            code, rendu = self._appel_maitre(corps, marque)
+        return code, rendu
+
+    def _appel_maitre(self, corps: dict, marque: Optional[dict]) -> tuple:
+        code, rendu = self.appel("POST", "/video-h3/maitre", corps)
+        source = (rendu or {}).get("detail") if code == 409 else (rendu or {}).get("video")
+        dessins = source.get("dessins_depart") if isinstance(source, dict) else None
+        if dessins:
+            self.noter("maitre_depart_dessins", code=code, dessins=dessins, **(marque or {}))
         return code, rendu
 
     def _raccourcir(self, plans: list, longueur: int) -> list:
@@ -701,8 +756,13 @@ class Film:
         dans son début est gardé, coupé au montage (coupe_utile), sans rejeu. La même raison de refus deux fois
         de suite arrête ses rejeux (« meme_refus »). Une faute de personnage d'un plan parti de l'image du maître, quand
         le maître avait déjà la même, vient du maître (« cause_amont ») : notée, et le plan n'est pas rejoué pour elle
-        seule. Une faute de personnage dite « video » qui survit à un rejeu passe « image » au rejeu suivant."""
+        seule. Une faute de personnage dite « video » qui survit à un rejeu passe « image » au rejeu suivant. Une faute
+        de sens (« Sens : », spec H, 10/10) d'un plan quand le maître avait la sienne vient aussi du maître, sans
+        condition de retouche : les clés du déplié portent le mouvement du maître."""
         maitre_faux = any(_personnage_faux(x.get("quoi") if isinstance(x, dict) else x) for x in m.get("defauts") or [])
+        from video_h3 import SENS_FAUX
+        maitre_sens = any(SENS_FAUX.match(str((x.get("quoi") if isinstance(x, dict) else x) or ""))
+                          for x in m.get("defauts") or [])
         for k, c in enumerate(self.etat["clips"]):
             c.update(self._juge(c["job"]), essais=1)
             c.update(coupe_utile(c, suite=c.get("suite")))
@@ -712,10 +772,13 @@ class Film:
                        **({"coupe_s": c["coupe_s"]} if c.get("coupe_s") else {}))
             self._identite_vers_image(k, c["details"])
             faux = [d["quoi"] for d in c["details"] if _personnage_faux(d.get("quoi"))]
-            if faux and maitre_faux and "image du maître" in str((retouches or {}).get(str(k + 1)) or ""):
+            if not (maitre_faux and "image du maître" in str((retouches or {}).get(str(k + 1)) or "")):
+                faux = []
+            sens = [d["quoi"] for d in c["details"] if SENS_FAUX.match(d.get("quoi") or "")] if maitre_sens else []
+            if faux or sens:
                 c["cause_amont"] = "maitre"
-                self.noter("cause_amont", plan=k + 1, cause_amont="maitre", defauts=faux)
-                if len(faux) == len(c["details"]):
+                self.noter("cause_amont", plan=k + 1, cause_amont="maitre", defauts=faux + sens)
+                if len(faux) + len(sens) == len(c["details"]):
                     continue   # réparer le maître est un autre chantier ; la graine seule n'y changera rien
             remarques, corrections = route_fautes(c["details"])
             tent = self.etat.setdefault("tentatives_deplier", [])

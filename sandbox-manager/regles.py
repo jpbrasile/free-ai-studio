@@ -384,6 +384,70 @@ def raison_mouvements_refaits(fautes: list, anglais: bool = False) -> str:
         "plan %d : %s refait le mouvement du plan %d" % (k, n, k - 1) for k, n, _ in fautes)
 
 
+# G4 (dsh3-14, 10/10, film c2cff) : « climbs spiral staircase and stops in the middle ground in the center », départ
+# déjà haut dans l'escalier : H3 l'a fait descendre pour rejoindre le sol. Une montée ou une descente sur un appui
+# (escalier, marches, échelle, pente) écrit sa hauteur de début et de fin, dans le sens du mouvement.
+_MONTE = re.compile(r"\b(?:climb(?:s|ed|ing)?|ascend(?:s|ed|ing)?|(?:go(?:es)?|going|went|walks?|walking|runs?|"
+                    r"running|steps?|stepping|heads?|heading|hurries|makes (?:his|her|their|its) way) up)\b", re.I)
+_DESCEND = re.compile(r"\b(?:descend(?:s|ed|ing)?|(?:go(?:es)?|going|went|comes?|coming|came|walks?|walking|runs?|"
+                      r"running|steps?|stepping|heads?|heading|hurries|makes (?:his|her|their|its) way) down)\b", re.I)
+_APPUI = re.compile(r"\b(?:stairs?|staircase|stairway|steps|ladder|slope|hillside|ramp)\b", re.I)
+_EN_HAUT = re.compile(r"\b(?:at|on|near|reach(?:es|ing)?) the (?:very )?top\b|\bon(?:to)? the (?:upper |top )?landing\b"
+                      r"|\btop step\b|\bupper (?:steps|floor|landing)\b|\bat the summit\b", re.I)
+_EN_BAS = re.compile(r"\bat the (?:foot|bottom|base)\b|\bon the ground(?: floor)?\b|\b(?:bottom|lowest) step\b"
+                     r"|\bon the floor\b", re.I)
+_AU_SOL = re.compile(r"\bin the cent(?:er|re)\b|\bmiddle ground\b", re.I)
+
+
+def _hauteur(texte) -> str:
+    t = str(texte or "")
+    return "haut" if _EN_HAUT.search(t) else "bas" if _EN_BAS.search(t) else ""
+
+
+def hauteurs_a_revoir(plans: list) -> list:
+    """[(numéro du plan, nom, sens, faute, début, fin)] : un élément qui monte ou descend un appui (son
+    mouvement) sans écrire sa hauteur de début et de fin dans le sens du mouvement. Fin lue dans `fin`, sinon dans
+    le mouvement après son verbe (« climbs … and stops standing at the top ») ; une fin « in the center / middle
+    ground » sans hauteur est le sol. faute « contraire » = une hauteur écrite à contre-sens (bloquante) ;
+    « absente » = une hauteur non écrite (dite au journal, jamais bloquante)."""
+    fautes = []
+    for k, p in enumerate(plans, 1):
+        for e in p.get("elements") or []:
+            if not isinstance(e, dict) or not e.get("nom"):
+                continue
+            mvt = str(e.get("mouvement") or "")
+            monte, descend = _MONTE.search(mvt), _DESCEND.search(mvt)
+            # les deux dans un plan (monte puis redescend) : pas de sens principal à juger
+            if bool(monte) == bool(descend) or not _APPUI.search(mvt):
+                continue
+            verbe, sens = (monte, "monte") if monte else (descend, "descend")
+            debut = _hauteur(e.get("debut"))
+            fin = (_hauteur(e.get("fin")) or _hauteur(mvt[verbe.end():])
+                   or ("bas" if _AU_SOL.search(str(e.get("fin") or "")) else ""))
+            depart, arrivee = ("bas", "haut") if sens == "monte" else ("haut", "bas")
+            if (debut and debut != depart) or (fin and fin != arrivee):
+                fautes.append((k, e["nom"], sens, "contraire", debut, fin))
+            elif not debut or not fin:
+                fautes.append((k, e["nom"], sens, "absente", debut, fin))
+    return fautes
+
+
+def raison_hauteurs(fautes: list, anglais: bool = False) -> str:
+    if anglais:
+        return " ".join(
+            ("In shot %d, \"%s\" %s but its %s: a climb starts at the foot of the stairs (its debut) and ends at the "
+             "top of them or on the landing (its fin), a descent the reverse; an end only \"in the center\" or \"in "
+             "the middle ground\" is the floor."
+             % (k, n, "climbs" if s == "monte" else "goes down",
+                "end is lower than its start" if s == "monte" else "end is higher than its start")
+             if f == "contraire" else
+             "In shot %d, \"%s\" %s without saying at what height it starts and ends: write \"at the foot of …\" or "
+             "\"at the top of …\" / \"on the landing\" in its debut and its fin."
+             % (k, n, "climbs" if s == "monte" else "goes down")) for k, n, s, f, _d, _f in fautes)
+    return "Le découpage fait monter ou descendre à contre-sens (%s) : réessayez." % "; ".join(
+        "plan %d : %s %s, début %s, fin %s" % (k, n, s, d or "?", fi or "?") for k, n, s, _f, d, fi in fautes)
+
+
 def regle_deux_fois(plans: list, k: int) -> dict:
     """Règle 5 pour le plan k (compté de 1). Trois sources de doublon, lues dans le tableau :
     un élément présent au début que le texte (ou son mouvement) fait entrer ; pour une

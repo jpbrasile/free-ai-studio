@@ -512,3 +512,46 @@ def test_spec_f_deux_verbes_de_tete_differents_ne_sont_pas_une_redite(r):
     assert r._verbe("his right hand lifts the cup") == "lift" and r._verbe("is lowered by her hand") == "lower"
     # eb1712 : le même verbe (« climbs ») redit, toujours refusé
     assert [k for k, _, _ in r.mouvements_refaits(EB1712["plans"])] == [2]
+
+
+HAUTEURS = json.loads((FIXTURES / "hauteurs_g4.json").read_text(encoding="utf-8"))
+
+
+def test_g4_une_montee_qui_finit_au_sol_est_a_contre_sens(r):
+    """G4 (dsh3-14, 10/10), film c2cff, plan 1 réel : « climbs spiral staircase and stops in the middle ground in the
+    center », départ déjà haut ; le maître l'a fait descendre. Une fin « center / middle ground » sans hauteur est
+    le sol : contre-sens, bloquant. Même faute sur 5ee36e62 plan 2 (« climbs three steps », fin au centre)."""
+    assert r.hauteurs_a_revoir([HAUTEURS["c2cff661_p1"]]) == [
+        (1, "le vieux gardien de phare", "monte", "contraire", "", "bas")]
+    assert [h[3] for h in r.hauteurs_a_revoir([HAUTEURS["5ee36e62_p2"]])] == ["contraire"]
+    raison = r.raison_hauteurs(r.hauteurs_a_revoir([HAUTEURS["c2cff661_p1"]]), anglais=True)
+    assert "climbs but its end is lower than its start" in raison and "at the foot of the stairs" in raison
+    assert "contre-sens" in r.raison_hauteurs(r.hauteurs_a_revoir([HAUTEURS["c2cff661_p1"]]))
+
+
+@pytest.mark.parametrize("cle", ["4c343455_p1", "4c343455_p6", "66132025_p7", "11dc4851_p1", "51dc4f20_p1"])
+def test_g4_les_vaisseaux_et_les_montees_ecrites_passent(r, cle):
+    """Contre-cas réels : trois vaisseaux qui descendent du ciel (aucun appui : ni escalier, ni échelle, ni pente)
+    et deux montées écrites du pied au palier ou au sommet."""
+    assert r.hauteurs_a_revoir([HAUTEURS[cle]]) == []
+
+
+def test_g4_la_fin_se_lit_aussi_dans_le_mouvement_et_une_hauteur_absente_n_est_que_dite(r):
+    """7358 plan 2 : « climbs the spiral staircase and stops standing at the top », fin « in the background on the
+    right » : la fin (haut) se lit dans le mouvement ; le début n'a pas de hauteur : « absente », pas bloquante.
+    eb1712 plan 1 : ni l'une ni l'autre."""
+    assert r.hauteurs_a_revoir([HAUTEURS["7358e2f4_p2"]]) == [
+        (1, "le vieux gardien de phare", "monte", "absente", "", "haut")]
+    assert r.hauteurs_a_revoir([HAUTEURS["eb171285_p1"]]) == [(1, "a character", "monte", "absente", "", "")]
+    # La descente, le sens inverse ; monter puis redescendre dans un plan : pas de sens principal, rien.
+    descente = {"elements": [el("Leila", "at the top of the stairs", "at the foot of the stairs",
+                                "goes down the stairs")]}
+    assert r.hauteurs_a_revoir([descente]) == []
+    descente["elements"][0]["fin"] = "on the upper landing"
+    assert [h[3] for h in r.hauteurs_a_revoir([descente])] == ["contraire"]
+    aller_retour = {"elements": [el("Leila", "at the foot of the stairs", mouvement="climbs the stairs, then comes "
+                                                                                     "down again")]}
+    assert r.hauteurs_a_revoir([aller_retour]) == []
+    # Une marche sans verbe vertical, même près d'un escalier : rien.
+    marche = {"elements": [el("Leila", "on the left", "in the center", "walks to the stairs and stops")]}
+    assert r.hauteurs_a_revoir([marche]) == []

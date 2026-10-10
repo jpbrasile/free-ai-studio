@@ -77,7 +77,7 @@ def sans_regles(h3, monkeypatch):
 def sans_depart_auto(h3, monkeypatch):
     """Les tests du tournage écrits avant l'image de départ automatique du plan 1 (01/10) :
     le plan 1 part comme écrit ; elle a ses propres tests."""
-    async def rien(plans, commun):
+    async def rien(plans, commun, dessins=None):
         return False
     monkeypatch.setattr(h3, "_departs_des_coupes", rien)
 
@@ -1020,11 +1020,13 @@ def test_le_refus_des_regles_du_maitre_rend_ses_images_de_depart(h3, monkeypatch
     h3.video_h3.fiche_poser_image(fid, "face", PNG)
     dessins = []
 
-    async def controle(plan, corps):
+    async def controle(plan, corps, notes=None):
         dessins.append(corps["plan"])
         import numpy as np
         vraie = base64.b64encode(_png_essai(np.full((480, 832, 3), 90, dtype=np.uint8))).decode()
-        return {"id": h3.video_h3.depart_poser(vraie), "texte": "un escalier de phare"}
+        d = {"id": h3.video_h3.depart_poser(vraie), "texte": "un escalier de phare"}
+        notes.append({"plan": corps["plan"], "n": 1, "image": d["id"], "fautes": [], "garde": True})
+        return d
     monkeypatch.setattr(h3, "_depart_controle", controle)
     rapport = [{"plan": 1, "regles": [{"n": 6, "ok": False, "pourquoi": "Compté : a lantern ×0."}]}]
 
@@ -1044,10 +1046,13 @@ def test_le_refus_des_regles_du_maitre_rend_ses_images_de_depart(h3, monkeypatch
     assert list(departs) == ["1"] and departs["1"]["description_depart"] == "un escalier de phare"
     assert h3.video_h3.depart_lire(departs["1"]["image_depart"])
     assert dessins == [1]
+    # G2 (10/10) : chaque dessin part avec le refus, le film le note.
+    assert r.json()["detail"]["dessins_depart"] == [{"plan": 1, "n": 1, "image": departs["1"]["image_depart"],
+                                                    "fautes": [], "garde": True}]
     # Renvoyée avec son image de départ : rien n'est redessiné.
     r = client(h3).post("/video-h3/maitre", headers=CLE,
                         json={"plans": [dict(plan, **departs["1"])], "fiches": [fid], "ou": "maison"})
-    assert r.status_code == 409 and dessins == [1]
+    assert r.status_code == 409 and dessins == [1] and "dessins_depart" not in r.json()["detail"]
 
 
 def test_le_client_fait_refaire_l_image_en_disant_ce_qui_change(h3, monkeypatch):
@@ -2479,6 +2484,89 @@ def test_un_mouvement_refait_dans_une_suite_est_redemande_une_fois_puis_refuse(h
     assert len(vus) == 2
 
 
+HAUTEURS_G4 = json.loads((Path(__file__).parent / "fixtures" / "hauteurs_g4.json").read_text(encoding="utf-8"))
+
+
+def test_une_montee_a_contre_sens_est_redemandee_une_fois_puis_refusee(h3, monkeypatch, sans_traduction):
+    """G4 (dsh3-14, 10/10), film c2cff : le plan 1 réel monte et finit au centre (le sol) ; même redemande que les
+    autres fautes du découpage, puis 502. Écrite du pied au palier après la redemande : passe."""
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+    plan = dict(HAUTEURS_G4["c2cff661_p1"], enchainement="coupe")
+    faux = json.dumps([plan], ensure_ascii=False)
+    juste = json.loads(faux)
+    juste[0]["elements"][0].update(debut="at the foot of the spiral staircase on the left, standing facing right",
+                                   fin="on the upper landing, standing in profile facing right")
+    juste = json.dumps(juste, ensure_ascii=False)
+    rien = '{"etats": [], "problemes": []}'
+    assert "a climb starts at the foot of it and ends at the top of it" in h3.video_h3.consigne_decoupage("x")
+    vus = []
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([faux, faux, rien], vus))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 502 and "contre-sens" in r.json()["detail"], r.text
+    assert len(vus) == 2 and "its end is lower than its start" in json.dumps(vus[1], ensure_ascii=False)
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([faux, juste, rien, rien, rien], []))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    assert "hauteur_absente" not in r.json() and "lower than its start" in r.json()["redemande"]
+
+
+def test_une_montee_sans_hauteur_est_redemandee_puis_dite_jamais_refusee(h3, monkeypatch, sans_traduction):
+    """G4 : une hauteur non écrite (7358 plan 2 : le début) se redemande une fois ; restée absente, le découpage
+    passe et la dit (`hauteur_absente`, au journal du film), jamais un 502."""
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+    plan = dict(HAUTEURS_G4["c2cff661_p1"], enchainement="coupe")
+    plan["elements"] = [dict(plan["elements"][0], fin="at the top of the spiral staircase, standing in profile")] \
+        + plan["elements"][1:]
+    absente = json.dumps([plan], ensure_ascii=False)
+    rien = '{"etats": [], "problemes": []}'
+    vus = []
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite([absente, absente, rien, rien, rien], vus))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    assert "without saying at what height it starts" in json.dumps(vus[1], ensure_ascii=False)
+    assert r.json()["hauteur_absente"] == [{"plan": 1, "nom": "le vieux gardien de phare", "sens": "monte",
+                                            "debut": "", "fin": "haut"}]
+
+
+def test_une_relecture_qui_met_une_montee_a_contre_sens_rend_le_plan_d_avant(h3, monkeypatch, sans_traduction):
+    """G4, revue dsh3-14 (10/10) : la relecture peut ramener la fin au centre (le cas de c2cff) ; le plan d'avant la
+    relecture revient (`hauteur_retablie`). Une hauteur qu'elle efface seulement est dite sur les plans rendus."""
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
+    fid = h3.video_h3.fiche_creer("le vieux gardien de phare", "x")["id"]
+    plan = json.loads(json.dumps(dict(HAUTEURS_G4["c2cff661_p1"], enchainement="coupe")))
+    plan["elements"][0].update(debut="at the foot of the spiral staircase on the left, standing facing right",
+                               fin="on the upper landing, standing in profile facing right")
+    juste = json.dumps([plan], ensure_ascii=False)
+    relu = json.loads(juste)
+    relu[0]["image_paroles"] = relu[0]["image_paroles"].replace("Medium shot.", "Medium shot, slowly.")
+    relu[0]["elements"][0]["fin"] = "in the middle ground in the center, standing in profile facing right"
+    probleme = '{"etats": [], "problemes": [{"plan": 1, "quoi": "Le gardien doit finir au milieu."}]}'
+    rien = '{"etats": [], "problemes": []}'
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite(
+        [juste, probleme, json.dumps(relu, ensure_ascii=False), rien, rien], []))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["relecture"]["corrige"] is True and d["hauteur_retablie"] == [1]
+    assert d["plans"][0]["elements"][0]["fin"].startswith("on the upper landing") and "hauteur_absente" not in d
+    # La relecture n'efface que la hauteur de départ : pas de contre-sens, le plan relu reste, l'absence est dite.
+    relu[0]["elements"][0].update(debut="on the spiral staircase on the left, standing facing right",
+                                  fin="on the upper landing, standing in profile facing right")
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite(
+        [juste, probleme, json.dumps(relu, ensure_ascii=False), rien, rien], []))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
+                        json={"scenario": EB1712["histoire"], "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert "hauteur_retablie" not in d and [h["plan"] for h in d["hauteur_absente"]] == [1]
+
+
 def test_une_relecture_qui_fait_refaire_un_mouvement_rend_le_plan_d_avant(h3, monkeypatch, sans_traduction):
     """dsh3-14, 09/10 (spec F) : même retour que l'objet remis hors champ, noté `mouvement_retabli`."""
     monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
@@ -2491,12 +2579,15 @@ def test_une_relecture_qui_fait_refaire_un_mouvement_rend_le_plan_d_avant(h3, mo
     relu[1]["elements"][0]["mouvement"] = relu[0]["elements"][0]["mouvement"]
     probleme = '{"etats": [], "problemes": [{"plan": 2, "quoi": "Le gardien doit rester en bas."}]}'
     rien = '{"etats": [], "problemes": []}'
-    monkeypatch.setattr(h3.httpx, "AsyncClient",
-                        _FauxRouteurSuite([juste, probleme, json.dumps(relu, ensure_ascii=False), rien, rien], []))
+    # G4 (10/10) : la montée du plan 2 de 7358 n'écrit pas sa hauteur de départ ; redemandée une fois, rendue telle
+    # quelle, elle passe (hauteur_absente).
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite(
+        [juste, juste, probleme, json.dumps(relu, ensure_ascii=False), rien, rien], []))
     r = client(h3).post("/video-h3/scenario/decouper", headers=CLE,
                         json={"scenario": EB1712["histoire"], "fiches": [fid]})
     assert r.status_code == 200, r.text
     d = r.json()
+    assert [h["plan"] for h in d["hauteur_absente"]] == [2]
     assert d["relecture"]["corrige"] is True and d["mouvement_retabli"] == [2]
     assert d["plans"][1]["elements"][0]["mouvement"].startswith("climbs the spiral staircase")
     assert "objet_retabli" not in d and "nom_retabli" not in d
@@ -4811,7 +4902,21 @@ def test_l_image_de_depart_est_controlee_et_redessinee_avec_les_fautes_du_juge(h
     demandes.clear()
     reponses = iter(['{"ok": false, "fautes": ["a", "b"]}', '{"ok": false, "fautes": ["c"]}',
                      '{"ok": false, "fautes": ["d", "e", "f"]}'])
-    assert asyncio.run(h3._depart_controle(plan, {"texte": "x"}))["texte"] == "d2"
+    notes = []
+    d = asyncio.run(h3._depart_controle(plan, {"texte": "x", "plan": 1}, notes))
+    assert d["texte"] == "d2"
+    # G2 (dsh3-14, 10/10) : chaque dessin noté, ses fautes, celui qui est gardé (c2cff : 3 dessins, aucun dit).
+    assert [(x["plan"], x["n"], x["fautes"], x["garde"]) for x in notes] == [
+        (1, 1, ["a", "b"], False), (1, 2, ["c"], True), (1, 3, ["d", "e", "f"], False)]
+    assert notes[1]["image"] == d["id"]
+    # Juge muet : le dessin reste, gardé, sans fautes lues.
+    notes.clear()
+
+    async def muet(consigne, quoi="", images=None, modele=""):
+        raise h3.HTTPException(502, "chat muet")
+    monkeypatch.setattr(h3, "_chat_du_studio", muet)
+    d = asyncio.run(h3._depart_controle(plan, {"texte": "x", "plan": 1}, notes))
+    assert notes == [{"plan": 1, "n": 1, "image": d["id"], "fautes": None, "garde": True}]
 
 
 def test_la_retouche_garde_le_dessin_le_moins_fautif_et_saute_qwen_sans_modal(h3, monkeypatch):
@@ -8398,7 +8503,7 @@ def test_le_tournage_fait_la_fiche_du_decor_quand_le_scenario_n_en_a_pas(h3, mon
     monkeypatch.setenv("STUDIO_DECOR_AUTO", "true")
     poses = []
 
-    async def departs(plans, commun):
+    async def departs(plans, commun, dessins=None):
         poses.append(commun.get("decor"))
         raise h3.HTTPException(418, "arrêt du test")
     monkeypatch.setattr(h3, "_departs_des_coupes", departs)
@@ -9255,6 +9360,26 @@ def test_le_juge_dit_la_fin_de_chaque_faute_et_les_fautes_de_personnage(h3):
                  "deux femmes identiques portant chacune une lanterne", "Leila dédoublée"):
         assert v.PERSONNAGE_FAUX.search(faux), faux
     assert not v.PERSONNAGE_FAUX.search("le ballon traverse le filet")
+    # Spec H (10/10) : une faute de sens n'est jamais une faute de personnage, même avec « au lieu de ».
+    assert not v.PERSONNAGE_FAUX.search("Sens : le gardien descend au lieu de monter.")
+    assert v.SENS_FAUX.match("Sens : le gardien descend au lieu de monter.")
+    # une espace en tête : ni perdue entre les deux, ni faute de personnage
+    assert v.SENS_FAUX.match(" Sens : le gardien descend.") and not v.PERSONNAGE_FAUX.search(" Sens : au lieu de")
+    assert v.PERSONNAGE_FAUX.search("La lanterne\nest tenue par deux gardiens identiques.")
+
+
+def test_le_juge_regarde_le_sens_du_mouvement_dans_le_clip_pas_dans_son_debut(sandbox):
+    """Spec H (dsh3-97, acceptée par dsh3-14, 10/10) : la ligne exacte, juste après « or not in this order. », dans
+    la consigne du clip ; pas dans celle du début (0-1,5 s ne montre pas un sens)."""
+    v = sandbox.video_h3
+    ligne = (" Check the DIRECTION of every movement the text names (climbs or goes down, up or down, enters or "
+             "leaves, toward or away from the camera): compare where the character is in the first and last frames; "
+             "a character moving the opposite way from the text is a MAJOR problem, cause \"video\", and its "
+             "\"quoi\" begins with \"Sens :\".")
+    c = v.consigne_jugement(["Oscar"], "Oscar climbs the stairs.")
+    assert "or not in this order." + ligne + " For each problem, give its cause" in c
+    assert "DIRECTION" not in v.consigne_debut(["Oscar"], "Oscar climbs the stairs.")
+    assert "DIRECTION" not in v.consigne_jugement(["Oscar"], "")
 
 
 def test_la_route_d_arret_pose_le_drapeau_d_un_film_en_cours_et_la_reprise_l_efface(h3, monkeypatch, tmp_path):
@@ -9503,7 +9628,7 @@ def test_le_maitre_range_la_liste_qu_il_a_verifiee(h3, monkeypatch):
     async def image(demande):
         return "data:image/png;base64," + PNG
     monkeypatch.setattr(h3, "_image_du_studio", image)
-    monkeypatch.setattr(h3, "_departs_des_coupes", lambda plans, commun: asyncio.sleep(0, False))
+    monkeypatch.setattr(h3, "_departs_des_coupes", lambda plans, commun, dessins=None: asyncio.sleep(0, False))
     monkeypatch.setattr(h3, "_verifier_scenario", lambda plans, commun, **k: asyncio.sleep(0, []))
     monkeypatch.setattr(h3, "_corriger_avant_tournage",
                         lambda plans, commun, rapport: asyncio.sleep(0, (plans, rapport, None)))

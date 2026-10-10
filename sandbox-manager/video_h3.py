@@ -3894,6 +3894,12 @@ def consigne_decoupage(scenario: str, fiches=()) -> str:
             "%s "
             # 09/10, spec F, film eb1712 : le plan 2, une suite, redisait la montée du plan 1 mot pour mot.
             "Each shot moves the story on: a character never does again the movement of the previous shot. "
+            # G4 (dsh3-14, 10/10, film c2cff) : « climbs … and stops in the middle ground in the center », départ déjà
+            # haut : le maître l'a fait descendre pour rejoindre le sol.
+            "A character who climbs or goes down stairs, steps, a ladder or a slope says its height in its \"debut\" "
+            "and its \"fin\": a climb starts at the foot of it and ends at the top of it or on the landing, a "
+            "descent the reverse; after a climb, an end only \"in the center\" or \"in the middle ground\" is the "
+            "floor. "
             # 29/09, plan 3 retourné sans redite : le ballon encore en l'air sur l'image de
             # départ, sans suite écrite, H3 l'a relancé dans le filet.
             "An object still moving when a shot starts (falling, rolling, flying, swinging) gets its end "
@@ -4213,7 +4219,7 @@ def consigne_jugement(noms: list, texte: str = "", raccord: int = 0, depuis_s: f
              "the cut and gone after it." if raccord else "")
     # Le texte du plan : la vidéo doit faire ce qu'il dit, dans le même ordre (28/09).
     voulu = (" The shot is meant to show: «%s». Also say if the video does not show these actions, or not in "
-             "this order." % " ".join(sans_age(texte).split()) + CAUSE) if texte.strip() else ""
+             "this order." % " ".join(sans_age(texte).split()) + SENS_DIT + CAUSE) if texte.strip() else ""
     # Le modèle rend le NUMÉRO de l'image, le Studio en fait l'heure : le 28/09,
     # un départ mal annoncé dans la consigne a décalé sa réponse d'une seconde.
     return (refs + f" Image {len(noms) + 1} is a contact sheet of {quoi}: frames numbered from 1, "
@@ -4265,7 +4271,17 @@ PERSONNAGE_DIT = ("Begin \"quoi\" with \"Personnage :\" when a character is not 
                   "pictures, or is shown twice at the same time. ")
 # « au lieu d » est large (« tenu à gauche au lieu de droite ») : un faux positif rend seulement la faute non coupable
 # et la reclasse « image » au rejeu, le côté prudent ; à resserrer si les journaux en montrent (dsh3-14, 08/10).
-PERSONNAGE_FAUX = re.compile(r"^Personnage\s*:|au lieu d[eu']|en double|dédoubl|identiques", re.IGNORECASE)
+# Une faute de sens (« Sens : descend au lieu de monter », spec H, 10/10) n'en est jamais une.
+PERSONNAGE_FAUX = re.compile(r"^(?!\s*Sens\s*:)(?:Personnage\s*:|.*?(?:au lieu d[eu']|en double|dédoubl|identiques))",
+                             re.IGNORECASE | re.DOTALL)
+# Spec H (dsh3-97, acceptée par dsh3-14, 10/10) : le clip 1 de c2cff « ok » alors que le gardien descend au lieu de
+# monter. Mesuré hors app (gemini_max, 3 essais par clip) : b704 3/3 « Sens : », 592deeda (sens juste) 3/3 ok. Pas
+# dans consigne_debut : 0-1,5 s ne montre pas un sens.
+SENS_DIT = (" Check the DIRECTION of every movement the text names (climbs or goes down, up or down, enters or "
+            "leaves, toward or away from the camera): compare where the character is in the first and last frames; "
+            "a character moving the opposite way from the text is a MAJOR problem, cause \"video\", and its "
+            "\"quoi\" begins with \"Sens :\".")
+SENS_FAUX = re.compile(r"^\s*Sens\s*:", re.IGNORECASE)   # même tête que l'exclusion de PERSONNAGE_FAUX
 
 # Le second regard, serré, sur le début du plan (29/09) : sur la planche à 0,5 s, le
 # juge a dit « ok » au plan 3 v3 ; à 0,25 s puis zoomé à 1/8 s, l'agent a vu un

@@ -6462,12 +6462,16 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     # jamais de 502 pour un nom : le repli déterministe plus bas (unifier_noms_d_objets).
     noms_fiches = [f["nom"] for f in fiches]
     noms_objets = video_h3.noms_d_objets_a_revoir(plans, noms_fiches)
+    # G4 (dsh3-14, 10/10, film c2cff) : une montée qui finit au sol. Même redemande ; après elle, une hauteur à
+    # contre-sens est un 502, une hauteur non écrite part au journal du film (hauteur_absente), jamais un 502.
+    hauteurs = regles.hauteurs_a_revoir(plans)
     redemande = ""
-    if sans_nom or sans_depart or refaits or noms_objets:
+    if sans_nom or sans_depart or refaits or noms_objets or hauteurs:
         raisons = " ".join(([video_h3.raison_sans_nom(sans_nom, fiches, anglais=True)] if sans_nom else [])
                            + ([video_h3.raison_objets_sans_depart(sans_depart, anglais=True)] if sans_depart else [])
                            + ([regles.raison_mouvements_refaits(refaits, anglais=True)] if refaits else [])
-                           + ([video_h3.raison_noms_d_objets(noms_objets)] if noms_objets else []))
+                           + ([video_h3.raison_noms_d_objets(noms_objets)] if noms_objets else [])
+                           + ([regles.raison_hauteurs(hauteurs, anglais=True)] if hauteurs else []))
         redemande = raisons
         reponse = await _chat_du_studio(consigne + "\n\nYour previous answer could not be used: " + raisons
                                         + " Try again.", "le découpage en plans")
@@ -6484,6 +6488,9 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
         refaits = regles.mouvements_refaits(plans)
         if refaits:
             raise HTTPException(502, regles.raison_mouvements_refaits(refaits))
+        contraires = [h for h in regles.hauteurs_a_revoir(plans) if h[3] == "contraire"]
+        if contraires:
+            raise HTTPException(502, regles.raison_hauteurs(contraires))
     nommes = json.loads(json.dumps(plans))
     continuite = await _continuite(plans, scenario)
     plans, continuite, relecture = await _relire_et_corriger(plans, continuite, scenario,
@@ -6513,6 +6520,12 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     if mouvements_retablis:
         plans = ([nommes[k - 1] if k in mouvements_retablis else p for k, p in enumerate(plans, 1)]
                  if len(plans) == len(nommes) else nommes)
+    # Et pour une hauteur que la relecture met à contre-sens (G4, revue dsh3-14, 10/10 : c'est le cas de c2cff) ; les
+    # plans d'avant la relecture n'en ont aucune (502 plus haut).
+    hauteurs_retablies = sorted({h[0] for h in regles.hauteurs_a_revoir(plans) if h[3] == "contraire"})
+    if hauteurs_retablies:
+        plans = ([nommes[k - 1] if k in hauteurs_retablies else p for k, p in enumerate(plans, 1)]
+                 if len(plans) == len(nommes) else nommes)
     plans, marques = await _marquer_repliques(plans)
     plans, scissions = await _scinder_repliques(plans)
     # 03/10, propriétaire : « les attributs sont toujours avec des images, jamais en texte ».
@@ -6520,14 +6533,19 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     # Point 5, étape 0 : un nom par objet, choisi par le code dans elements[] (le texte n'est pas réécrit) ; ce qui
     # reste va au journal du film (noms_restants), jamais un 502.
     plans, unifies, restants = video_h3.unifier_noms_d_objets(plans, noms_fiches)
+    # G4 : une hauteur non écrite, lue sur les plans rendus (après la relecture) ; au journal du film seulement.
+    hauteur_absente = [{"plan": k, "nom": n, "sens": s, "debut": d, "fin": fi}
+                       for k, n, s, f, d, fi in regles.hauteurs_a_revoir(plans) if f == "absente"]
     return dict({"plans": plans, "continuite": continuite, "relecture": relecture, "histoire_anglais": scenario,
                  "marques": marques, "scissions": scissions}, **({"tenue_retiree": tenues} if tenues else {}),
                 **({"noms_unifies": unifies} if unifies else {}),
                 **({"noms_restants": restants} if restants else {}),
                 **({"redemande": redemande} if redemande else {}),
+                **({"hauteur_absente": hauteur_absente} if hauteur_absente else {}),
                 **({"nom_retabli": retablis} if retablis else {}),
                 **({"objet_retabli": objets_retablis} if objets_retablis else {}),
-                **({"mouvement_retabli": mouvements_retablis} if mouvements_retablis else {}))
+                **({"mouvement_retabli": mouvements_retablis} if mouvements_retablis else {}),
+                **({"hauteur_retablie": hauteurs_retablies} if hauteurs_retablies else {}))
 
 
 async def _scinder_repliques(plans: list) -> tuple:
@@ -7260,30 +7278,39 @@ async def _depart_redemande(corps: dict) -> dict:
 DEPART_CONTROLES = 3   # dessins d'une image de départ au plus, le juge entre chacun
 
 
-async def _depart_controle(plan: dict, corps: dict) -> dict:
+async def _depart_controle(plan: dict, corps: dict, dessins: Optional[list] = None) -> dict:
     """L'image de départ, comparée au texte du plan par le juge qui voit (consigne_depart_conforme) ;
     ses fautes repartent au dessin suivant (`a_eviter`), et la moins fautive est gardée. Propriétaire,
     04/10 : « autant le faire bosser lui s'il sait mieux le faire » — le relecteur de la continuité
-    avait vu la rue de ville à la place du jardin, mais seulement après coup. Un juge muet : l'image reste."""
+    avait vu la rue de ville à la place du jardin, mais seulement après coup. Un juge muet : l'image reste.
+    `dessins` (G2, dsh3-14, 10/10) reçoit chaque dessin : {plan, n, image, fautes, garde} ; fautes None = juge
+    muet (c2cff : 3 dessins chez comfy, aucun dit au journal du film)."""
     meilleur = None
-    for _ in range(DEPART_CONTROLES):
+    for n in range(1, DEPART_CONTROLES + 1):
         d = await _depart_redemande(dict(corps))
+        note = {"plan": corps.get("plan"), "n": n, "image": d.get("id"), "fautes": None, "garde": False}
+        if dessins is not None:
+            dessins.append(note)
         try:
             fautes = video_h3.lire_raccord(await _chat_du_studio(
                 video_h3.consigne_depart_conforme(plan.get("image_paroles") or ""), "le contrôle de l'image de départ",
                 images=[_data_url(video_h3.depart_lire(d["id"]))], modele=video_h3.MODELE_JUGE))
         except (HTTPException, ValueError) as exc:
             log.warning("contrôle de l'image de départ muet : %s", getattr(exc, "detail", exc))
+            note["garde"] = True
             return d
+        note["fautes"] = list(fautes)
         if not fautes:
+            note["garde"] = True
             return d
         if meilleur is None or len(fautes) < len(meilleur[0]):
-            meilleur = (fautes, d)
+            meilleur = (fautes, d, note)
         corps["a_eviter"] = (list(plan.get("a_eviter_depart") or []) + fautes)[:video_h3.A_EVITER_MAX]
+    meilleur[2]["garde"] = True
     return meilleur[1]
 
 
-async def _departs_des_coupes(plans: list, commun: dict) -> bool:
+async def _departs_des_coupes(plans: list, commun: dict, dessins: Optional[list] = None) -> bool:
     """01/10, propriétaire : « le premier clip doit démarrer à partir d'une image », puis
     « une coupure démarre par une image créée par un text to image ». Elle ne se faisait
     qu'au bouton de la page ; « Leila et un martien », lancé trois fois par la route, est
@@ -7305,7 +7332,7 @@ async def _departs_des_coupes(plans: list, commun: dict) -> bool:
                                            "decor": None if lieu else decor, "meubles": decor if lieu else None,
                                            "lieu": lieu, "coupe": bool(lieu and k),
                                            "elements": p.get("elements") or [], "plans": textes, "plan": k + 1,
-                                           "a_eviter": p.get("a_eviter_depart") or []})
+                                           "a_eviter": p.get("a_eviter_depart") or []}, dessins)
             p.update(image_depart=d["id"], description_depart=d["texte"])
             pose = True
         decor = p["image_depart"]
@@ -7827,8 +7854,9 @@ async def video_h3_maitre(request: Request, authorization: Optional[str] = Heade
     _h3_peut(ou)
     _QWEN_OU.set(ou)
     # Le maître part de l'image du plan 1 ; les autres plans n'en ont pas besoin (leurs images
-    # sont celles du maître).
-    if await _departs_des_coupes(plans[:1], commun):
+    # sont celles du maître). Chaque dessin (G2) part avec le refus comme avec le travail : le film le note.
+    dessins = []
+    if await _departs_des_coupes(plans[:1], commun, dessins):
         try:
             commun, musique, a_tourner = _scenario_prepare(corps, plans)
         except ValueError as exc:
@@ -7849,8 +7877,8 @@ async def video_h3_maitre(request: Request, authorization: Optional[str] = Heade
     # d'en redessiner (film d151, 08/10 : 3 départs de plus chez Modal, jetés par le 409).
     departs = {str(k): {c: p.get(c) or "" for c in ("image_depart", "description_depart")}
                for k, p in enumerate(plans, 1) if p.get("image_depart")}
-    regles = await _garde_des_regles(plans, commun, forcer, rapport=rapport,
-                                     refus={"departs": departs} if departs else None)
+    refus = dict({"departs": departs} if departs else {}, **({"dessins_depart": dessins} if dessins else {}))
+    regles = await _garde_des_regles(plans, commun, forcer, rapport=rapport, refus=refus or None)
     await _scenario_traduire(a_tourner, musique)
     anglais = video_h3.suites_du_maitre(
         [dict(p, image_paroles=t["payload"]["image_paroles"], ambiance=t["payload"].get("ambiance", ""))
@@ -7864,6 +7892,7 @@ async def video_h3_maitre(request: Request, authorization: Optional[str] = Heade
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     plan["resume_public"].update(texte_client=m["texte"], traduit_en_anglais=any(t.get("traduit") for t in a_tourner),
+                                 dessins_depart=dessins,
                                  maitre={"plans": anglais, "debuts_s": m["debuts_s"], "longueur": longueur,
                                          "commun": {k: commun.get(k) for k in ("fiche", "fiches", "langue",
                                                                                "langues", "definition")},

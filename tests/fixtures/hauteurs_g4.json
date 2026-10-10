@@ -1,0 +1,194 @@
+{
+ "c2cff661_p1": {
+  "image_paroles": "Medium shot. At night as night falls over the sea, le vieux gardien de phare is on spiral staircase on the left, standing facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside, with spiral staircase in the background on the left, and large lamp in the foreground on the right, unlit. le vieux gardien de phare climbs spiral staircase and stops in the middle ground in the center, standing in profile facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside.",
+  "enchainement": "coupe",
+  "elements": [
+   {
+    "nom": "le vieux gardien de phare",
+    "debut": "on spiral staircase on the left, standing facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside",
+    "mouvement": "climbs spiral staircase and stops in the middle ground in the center, standing in profile facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside",
+    "fin": "in the middle ground in the center, standing in profile facing right, holding lantern in his left hand, held upright by its handle, lit with a flame inside"
+   },
+   {
+    "nom": "lantern",
+    "debut": "in his left hand, held upright by its handle, lit with a flame inside",
+    "mouvement": "swings slightly with his steps, then stays still",
+    "fin": "in his left hand, held upright by its handle, lit with a flame inside"
+   },
+   {
+    "nom": "spiral staircase",
+    "debut": "in the background on the left",
+    "mouvement": "none",
+    "fin": "in the background on the left"
+   },
+   {
+    "nom": "large lamp",
+    "debut": "in the foreground on the right, unlit",
+    "mouvement": "none",
+    "fin": "in the foreground on the right, unlit"
+   }
+  ]
+ },
+ "5ee36e62_p2": {
+  "image_paroles": "Medium shot at night under a starry sky: le vieux gardien de phare stands in the foreground on the left, facing right, holding a lantern in his left hand, upright by its handle, switched off; the spiral staircase stands in the background on the right, facing the camera. Le vieux gardien de phare climbs the spiral staircase.",
+  "enchainement": "suite",
+  "elements": [
+   {
+    "nom": "le vieux gardien de phare",
+    "debut": "in the foreground on the left, facing right, standing",
+    "mouvement": "steps forward, climbs three steps of the spiral staircase, and stops",
+    "fin": "in the middle ground in the center, facing right, standing"
+   },
+   {
+    "nom": "a lantern",
+    "debut": "in his left hand, held upright by its handle, switched off",
+    "mouvement": "moves up with his hand",
+    "fin": "in his left hand, held upright by its handle, switched off"
+   },
+   {
+    "nom": "the spiral staircase",
+    "debut": "in the background on the right, facing the camera",
+    "mouvement": "none",
+    "fin": "in the background on the right, facing the camera"
+   }
+  ]
+ },
+ "4c343455_p1": {
+  "image_paroles": "Wide shot. In a garden at night, under a starry sky in the moonlight, Leila stands in the centre foreground, facing the camera. She turns her head up towards the dark sky. Slowed by retro-thrusters, the only small silver capsule descends slowly through the air, then lands softly on the grassy ground in the centre background, and lies still there.",
+  "enchainement": "coupe",
+  "elements": [
+   {
+    "nom": "Leila",
+    "debut": "in a garden at night, under a starry sky in the moonlight, standing in the centre foreground, facing the camera",
+    "mouvement": "turns her head up towards the dark sky",
+    "fin": "standing in the centre foreground, facing the dark sky"
+   },
+   {
+    "nom": "the only small silver capsule",
+    "debut": "off-frame",
+    "mouvement": "slowed by retro-thrusters, descends slowly through the air, then lands softly on the grassy ground in the centre background, and lies still there",
+    "fin": "in a garden at night, under a starry sky in the moonlight, lying on the grassy ground in the centre background"
+   }
+  ]
+ },
+ "4c343455_p6": {
+  "image_paroles": "Wide shot in the afternoon sun, the hill is in the foreground, stretching across the lower frame. The immense spaceship with soft lights appears off-frame, descends through the clouds above the hill until it stops and hovers in the upper background, centered.",
+  "enchainement": "coupe",
+  "elements": [
+   {
+    "nom": "the immense spaceship with soft lights",
+    "debut": "off-frame",
+    "mouvement": "descends through the clouds above the hill until it stops and hovers in the upper background, centered",
+    "fin": "in the upper background, centered, hovering"
+   },
+   {
+    "nom": "the hill",
+    "debut": "in the foreground, stretching across the lower frame",
+    "mouvement": "none",
+    "fin": "in the foreground, stretching across the lower frame"
+   }
+  ]
+ },
+ "66132025_p7": {
+  "image_paroles": "Wide shot. Hill, starry night. Leila centre foreground, facing camera. Pixel left, facing right, circles Leila. Spaceship descends. Medium shot. Hovers, shines light. Pixel right flies up.",
+  "enchainement": "coupe",
+  "elements": [
+   {
+    "nom": "Leila",
+    "debut": "on the hill behind the house, at night under a starry sky, standing in the centre foreground, facing the camera",
+    "mouvement": "Leila turns her head to follow Pixel",
+    "fin": "standing in the centre foreground, facing the camera"
+   },
+   {
+    "nom": "Pixel",
+    "debut": "on the hill behind the house, at night under a starry sky, on the ground on the left, facing right",
+    "mouvement": "Pixel circles around Leila",
+    "fin": "on the hill behind the house, at night under a starry sky, on the ground on the right, facing left"
+   },
+   {
+    "nom": "the spaceship",
+    "debut": "off-frame",
+    "mouvement": "descends from the clouds into the background",
+    "fin": "in the background, hovering in the sky"
+   }
+  ]
+ },
+ "7358e2f4_p2": {
+  "image_paroles": "Medium shot in a lighthouse tower at night under a starry sky with cool blue light. le vieux gardien de phare starts in the middle ground on the left, facing right, holding the lantern in his right hand, base down, near the spiral staircase in the background on the right. le vieux gardien de phare climbs the spiral staircase and stops standing in the background on the right, facing left, holding the lantern in his right hand, base down.",
+  "enchainement": "suite",
+  "elements": [
+   {
+    "nom": "le vieux gardien de phare",
+    "debut": "in the middle ground on the left, facing right, standing",
+    "mouvement": "climbs the spiral staircase and stops standing at the top",
+    "fin": "in the background on the right, facing left, standing"
+   },
+   {
+    "nom": "the lantern",
+    "debut": "held in his right hand, base down",
+    "mouvement": "none",
+    "fin": "held in his right hand, base down"
+   },
+   {
+    "nom": "the spiral staircase",
+    "debut": "in the background on the right, still",
+    "mouvement": "none",
+    "fin": "in the background on the right, still"
+   }
+  ]
+ },
+ "11dc4851_p1": {
+  "image_paroles": "Wide shot in the lighthouse, at twilight under a dark sky with fading light: Oscar, in the lighthouse, at the bottom of the spiral staircase, standing in the foreground, facing right, walks up the spiral staircase and stops, standing on the upper landing, facing left. The large lantern stands in the lighthouse, on the upper landing, standing in the background at the left, unlit.",
+  "enchainement": "coupe",
+  "elements": [
+   {
+    "nom": "Oscar",
+    "debut": "in the lighthouse, at the bottom of the spiral staircase, standing in the foreground, facing right",
+    "mouvement": "walks up the spiral staircase and stops, standing on the upper landing, facing left",
+    "fin": "in the lighthouse, on the upper landing, standing, facing left"
+   },
+   {
+    "nom": "the large lantern",
+    "debut": "in the lighthouse, on the upper landing, standing in the background at the left, unlit",
+    "mouvement": "none",
+    "fin": "in the lighthouse, on the upper landing, standing in the background at the left, unlit"
+   }
+  ]
+ },
+ "51dc4f20_p1": {
+  "image_paroles": "Wide shot. At dusk in the evening chill under a dark sky, Oscar is at the bottom of the spiral staircase of the lighthouse, in the foreground on the left, seen in profile facing right, standing, holding nothing, and the large lantern is at the top of the spiral staircase of the lighthouse, in the background on the right, standing, switched off. Oscar climbs the spiral staircase step by step, stops at the top in front of the large lantern on the right, standing, facing right, and his right index finger flips the toggle switch on the base of the large lantern, while the large lantern turns on and shines bright light.",
+  "enchainement": "coupe",
+  "elements": [
+   {
+    "nom": "Oscar",
+    "debut": "At the bottom of the spiral staircase of the lighthouse, in the foreground on the left, seen in profile facing right, standing, holding nothing",
+    "mouvement": "Oscar climbs the spiral staircase step by step, stops at the top in front of the large lantern on the right, standing, facing right, and his right index finger flips the toggle switch on the base of the large lantern",
+    "fin": "At the top of the spiral staircase of the lighthouse, in the foreground on the right, seen in profile facing right, standing, holding nothing"
+   },
+   {
+    "nom": "the large lantern",
+    "debut": "At the top of the spiral staircase of the lighthouse, in the background on the right, standing, switched off",
+    "mouvement": "The toggle switch on the base of the large lantern is flipped by Oscar's right index finger, and the large lantern turns on and shines bright light",
+    "fin": "At the top of the spiral staircase of the lighthouse, in the background on the right, standing, switched on and shining"
+   }
+  ]
+ },
+ "eb171285_p1": {
+  "image_paroles": "Medium shot in the spiral staircase of the lighthouse at night. A character stands in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards, and climbs the steps until stopped standing in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards.",
+  "enchainement": "coupe",
+  "elements": [
+   {
+    "nom": "a character",
+    "debut": "in the foreground on the left, standing, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards",
+    "mouvement": "climbs the steps and stops, standing in the foreground on the left, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards",
+    "fin": "in the foreground on the left, standing, facing right, holding the only lantern in their right hand by its metal handle, glass bowl upwards"
+   },
+   {
+    "nom": "the only lantern",
+    "debut": "in the foreground on the left, held in the right hand of a character by its metal handle, glass bowl upwards",
+    "mouvement": "moves with a character",
+    "fin": "in the foreground on the left, held in the right hand of a character by its metal handle, glass bowl upwards"
+   }
+  ]
+ }
+}

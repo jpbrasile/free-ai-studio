@@ -667,6 +667,30 @@ def test_routage_une_faute_de_personnage_venue_du_maitre_est_dite_sans_rejeu(fa,
     assert [(j["plan"], j["cause_amont"]) for j in amont] == [(1, "maitre")] and etat["clips"][0]["cause_amont"]
 
 
+SENS_MAITRE = "Sens : le gardien descend l'escalier au lieu de monter."
+SENS_CLIP = "Sens : le gardien descend les marches au lieu de les monter, de l'image 1 à la dernière."
+
+
+@pytest.mark.parametrize("maitre_sens, rejeux", [(True, 0), (False, 1)])
+def test_routage_une_faute_de_sens_venue_du_maitre_est_dite_sans_rejeu(fa, tmp_path, maitre_sens, rejeux):
+    """Spec H (dsh3-97, 10/10), film c2cff : le maître descend au lieu de monter, le clip déplié aussi (ses clés sont
+    celles du maître). Le maître avait la faute : « cause_amont » maître, sans condition de retouche, aucun rejeu.
+    Le maître sans faute de sens : le rejeu vidéo comme avant."""
+    maitre = {"verdict": "defaut", "defauts": [{"t_s": 1.0, "quoi": SENS_MAITRE if maitre_sens else
+                                                "La lanterne change de main."}]}
+    faux = {"verdict": "defaut", "defauts": [{"t_s": 0.0, "pas": 0.5, "quoi": SENS_CLIP, "cause": "video"}]}
+    studio = FauxStudio(verdicts_maitre=(maitre,), verdicts_clips=(faux, "ok", "ok"))
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert len([x for m, c, x in studio.appels if c.endswith("/deplier")]) - 1 == rejeux
+    amont = [j for j in etat["journal"] if j["etape"] == "cause_amont"]
+    assert [(j["plan"], j["cause_amont"], j["defauts"]) for j in amont] == (
+        [(1, "maitre", [SENS_CLIP])] if maitre_sens else [])
+    assert not fa._personnage_faux(SENS_CLIP) and not fa._personnage_faux(SENS_MAITRE)
+    assert fa._personnage_faux("Personnage : une jeune femme au lieu du gardien.")
+
+
 # Les films auto enregistrés du Studio (/config/h3-films-auto) et le jugement de chacun de leurs travaux, tels quels
 # (08/10, demande du propriétaire : vérifier le juge et le routage sur les journaux réels, sans carte).
 # Écarts de raccord mesurés le 08/10 sur les vidéos de ces travaux (montage.ecart_de_raccord : dernière image du plan
@@ -1105,17 +1129,63 @@ def test_un_objet_compte_absent_du_depart_se_redessine_avec_sa_raison(fa):
     assert [o for o, _r in absents] == ["a lantern"]
     assert "holding a lantern in his left hand" in absents[0][1] and absents[0][1].startswith("a lantern is missing")
     # Le même texte vu par str() (le film lit le détail tel que le Studio le rend) ; une personne de fiche, un
-    # compte ×2, un nom hors du tableau et « personne(s) que le texte ne nomme pas » n'en sont pas.
+    # nom hors du tableau et « personne(s) que le texte ne nomme pas » n'en sont pas. « a lantern ×2 » en est
+    # (G1, 10/10) : le plan n'en tient qu'une, c'est un doublon.
     detail = {"message": "Règles non suivies : plan 1, règle 6 : Compté : le vieux gardien de phare ×0, a lantern ×2, "
                          "a boat ×0, 1 personne(s) que le texte ne nomme pas. ; plan 2, règle 6 : Compté : a lantern ×0."}
-    assert fa.objets_absents_du_depart(detail, REGLE6_D151["plan"], REGLE6_D151["fiches"]) == []
+    doublons = fa.objets_absents_du_depart(detail, REGLE6_D151["plan"], REGLE6_D151["fiches"])
+    assert [o for o, _r in doublons] == ["a lantern"]
+    assert doublons[0][1].startswith("a lantern appears 2 times in the image: there must be only one")
     assert fa.objets_absents_du_depart({"message": "plan 1, règle 7 : faible."}, REGLE6_D151["plan"], []) == []
+    un = {"message": "Règles non suivies : plan 1, règle 6 : Compté : a lantern ×1."}
+    assert fa.objets_absents_du_depart(un, REGLE6_D151["plan"], REGLE6_D151["fiches"]) == []
 
 
-def test_en_essai_le_depart_sans_l_objet_est_redessine_une_fois_puis_tourne(fa, tmp_path):
+REGLE6_C2CFF = json.loads((Path(__file__).parent / "fixtures" / "regle6_c2cff.json").read_text(encoding="utf-8"))
+
+
+def test_un_objet_en_double_sur_le_depart_se_redessine_comme_un_absent(fa):
+    """G1 (dsh3-14, 10/10), film c2cff : « plan 1, règle 6 : Compté : large lamp ×2 » forcé en essai ; la 2ᵉ lampe
+    du départ est passée dans le maître et les deux clips. Le refus réel, le plan 1 réel : même redessin qu'un ×0,
+    la raison dit qu'il n'en faut qu'une, et où."""
+    doublons = fa.objets_absents_du_depart(REGLE6_C2CFF["detail"], REGLE6_C2CFF["plan"], REGLE6_C2CFF["fiches"])
+    assert doublons == [("large lamp", "large lamp appears 2 times in the image: there must be only one, as the shot "
+                                       "says: \"large lamp in the foreground on the right, unlit\"")]
+
+
+@pytest.mark.parametrize("texte, debut, nom", [
+    ("and two large lamps in the foreground, unlit.", "in the foreground, unlit", "large lamp"),
+    ("and large lamp in the foreground, unlit.", "two of them in the foreground, unlit", "large lamp"),
+    ("and large lamps in the foreground, unlit.", "in the foreground, unlit", "large lamps"),
+    ("and a pair of large lamp on the wall.", "on the wall", "large lamp"),
+    ("and three brass lenses on the table.", "on the table", "brass lenses"),
+])
+def test_un_plan_qui_nomme_plusieurs_lampes_ne_redessine_pas_leur_compte(fa, texte, debut, nom):
+    """Contre-cas G1 : le plan en veut plusieurs (nombre devant le nom, dans son début, ou nom au pluriel) : ×2
+    n'est pas un doublon, pas de redessin."""
+    plan = dict(REGLE6_C2CFF["plan"], image_paroles="Medium shot. A keeper stands, " + texte,
+                elements=[dict(REGLE6_C2CFF["plan"]["elements"][3], nom=nom, debut=debut)])
+    detail = {"message": "Règles non suivies : plan 1, règle 6 : Compté : %s ×2." % nom}
+    assert fa.objets_absents_du_depart(detail, plan, REGLE6_C2CFF["fiches"]) == []
+
+
+@pytest.mark.parametrize("nom", ["brass lens", "painted canvas", "old atlas", "compass", "glass", "iris"])
+def test_un_nom_singulier_en_s_est_un_doublon_a_deux(fa, nom):
+    """Revue dsh3-14 (10/10) : « lens », « canvas », « compass » ne sont pas des pluriels ; ×2 = doublon."""
+    plan = dict(REGLE6_C2CFF["plan"], image_paroles="Medium shot. A keeper stands, and %s on the table." % nom,
+                elements=[dict(REGLE6_C2CFF["plan"]["elements"][3], nom=nom, debut="on the table")])
+    detail = {"message": "Règles non suivies : plan 1, règle 6 : Compté : %s ×2." % nom}
+    assert [o for o, _r in fa.objets_absents_du_depart(detail, plan, REGLE6_C2CFF["fiches"])] == [nom]
+
+
+@pytest.mark.parametrize("source, objet, raison", [
+    (REGLE6_D151, "a lantern", "a lantern is missing"),
+    (REGLE6_C2CFF, "large lamp", "large lamp appears 2 times in the image: there must be only one"),
+])
+def test_en_essai_le_depart_sans_l_objet_est_redessine_une_fois_puis_tourne(fa, tmp_path, source, objet, raison):
     """dsh3-14, 08/10 : en essai, les règles restent indicatives, sauf un objet nommé ×0 sur le départ : UN dessin
-    de plus avec la raison, puis « tourner quand même » s'il manque encore."""
-    plan = dict(REGLE6_D151["plan"], enchainement="coupe")
+    de plus avec la raison, puis « tourner quand même » s'il manque encore. G1 (10/10) : un doublon de même."""
+    plan = dict(source["plan"], enchainement="coupe")
 
     class Lanterne(FauxStudio):
         def __call__(self, methode, chemin, corps=None):
@@ -1124,10 +1194,10 @@ def test_en_essai_le_depart_sans_l_objet_est_redessine_une_fois_puis_tourne(fa, 
                 return 200, {"plans": [plan, dict(plan, enchainement="suite")]}
             if chemin == "/video-h3/maitre" and not corps.get("forcer"):
                 self.appels.append((methode, chemin, json.loads(json.dumps(corps))))
-                return 409, {"detail": REGLE6_D151["detail"]}
+                return 409, {"detail": source["detail"]}
             return super().__call__(methode, chemin, corps)
     studio = Lanterne()
-    studio.fiches = [dict(REGLE6_D151["fiches"][0], angles=["face"], cree_le="2026-10-08 18:00:00")]
+    studio.fiches = [dict(source["fiches"][0], angles=["face"], cree_le="2026-10-08 18:00:00")]
     etat = fa.nouvel_etat("Le vieux gardien de phare monte l'escalier avec une lanterne.", essai=True)
 
     def chat_gardien(consigne):
@@ -1140,10 +1210,43 @@ def test_en_essai_le_depart_sans_l_objet_est_redessine_une_fois_puis_tourne(fa, 
     maitres = [x for m, c, x in studio.appels if c == "/video-h3/maitre"]
     assert [x["forcer"] for x in maitres] == [False, False, True]
     assert "a_eviter_depart" not in maitres[0]["plans"][0]
-    assert maitres[1]["plans"][0]["a_eviter_depart"][0].startswith("a lantern is missing")
+    assert maitres[1]["plans"][0]["a_eviter_depart"][0].startswith(raison)
     etapes = [j["etape"] for j in etat["journal"]]
     assert etapes.count("maitre_depart_redessine") == 1
-    assert next(j for j in etat["journal"] if j["etape"] == "maitre_depart_redessine")["objets"] == ["a lantern"]
+    assert next(j for j in etat["journal"] if j["etape"] == "maitre_depart_redessine")["objets"] == [objet]
+
+
+def test_chaque_dessin_du_depart_va_au_journal_du_film(fa, tmp_path):
+    """G2 (dsh3-14, 10/10) : c2cff, 3 dessins du départ chez comfy et aucun au journal du film. Ceux que le Studio
+    joint au refus 409 comme au travail lancé (`video`) sont notés, numéro, image et fautes ; aucun : rien."""
+    un = [{"plan": 1, "n": 1, "image": "d1", "fautes": ["large lamp ×2"], "garde": False},
+          {"plan": 1, "n": 2, "image": "d2", "fautes": [], "garde": True}]
+
+    class Dessins(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/maitre":
+                self.appels.append((methode, chemin, json.loads(json.dumps(corps))))
+                if not corps.get("forcer"):
+                    return 409, {"detail": {"message": "Règle 2 : la lumière change.", "dessins_depart": un}}
+                return 200, dict(self.job(), video={"dessins_depart": []})
+            return super().__call__(methode, chemin, corps)
+    etat = fa.nouvel_etat("Oscar allume le phare.")
+    fa.Film(etat, tmp_path, Dessins(), chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    notes = [j for j in etat["journal"] if j["etape"] == "maitre_depart_dessins"]
+    assert [(j["code"], j["dessins"]) for j in notes] == [(409, un)]
+
+    class Lance(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/maitre":
+                self.appels.append((methode, chemin, json.loads(json.dumps(corps))))
+                return 200, dict(self.job(), video={"dessins_depart": un[1:]})
+            return super().__call__(methode, chemin, corps)
+    etat = fa.nouvel_etat("Oscar allume le phare.")
+    fa.Film(etat, tmp_path, Lance(), chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert [(j["code"], j["dessins"]) for j in etat["journal"] if j["etape"] == "maitre_depart_dessins"] == [
+        (200, un[1:])]
 
 
 
@@ -1168,6 +1271,27 @@ def test_la_ligne_decoupage_du_journal_dit_les_noms_d_objets(fa, tmp_path):
     fa.Film(etat, tmp_path, FauxStudio(), chat_sf, dormir=lambda s: None).derouler()
     ligne = next(j for j in etat["journal"] if j["etape"] == "decoupage")
     assert not {"noms_unifies", "noms_restants", "redemande"} & set(ligne)
+    assert "hauteur_absente" not in [j["etape"] for j in etat["journal"]]
+
+
+def test_une_hauteur_absente_du_decoupage_a_sa_ligne_au_journal(fa, tmp_path):
+    """G4 (dsh3-14, 10/10) : une montée sans hauteur écrite, restée après la redemande du Studio, va au journal du
+    film (« hauteur_absente »), à brancher plus tard ; le film continue."""
+    absente = [{"plan": 1, "nom": "le vieux gardien de phare", "sens": "monte", "debut": "", "fin": "haut"}]
+
+    class Absente(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            code, rendu = super().__call__(methode, chemin, corps)
+            if chemin == "/video-h3/scenario/decouper":
+                rendu = dict(rendu, hauteur_absente=absente)
+            return code, rendu
+    etat = fa.nouvel_etat("Oscar monte au phare.")
+    fa.Film(etat, tmp_path, Absente(), chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    etapes = [j["etape"] for j in etat["journal"]]
+    assert etapes.index("hauteur_absente") == etapes.index("decoupage") - 1
+    assert next(j for j in etat["journal"] if j["etape"] == "hauteur_absente")["elements"] == absente
+    assert "hauteur_absente" not in next(j for j in etat["journal"] if j["etape"] == "decoupage")
 
 
 
