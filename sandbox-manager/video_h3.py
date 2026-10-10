@@ -27,6 +27,7 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import os
 import random
 import re
@@ -37,6 +38,8 @@ from typing import Optional
 
 import budget_modal
 import montage
+
+_log = logging.getLogger("sandbox-manager.video_h3")
 
 # Le niveau de la voix de référence envoyée à H3 (05/10, jalon 0 bis) : la voix de Leila enregistrée
 # à −15,8 LUFS, près du micro ; les clips qui l'ont reçue sont sortis à −10,8 et −14 LUFS contre −26 à
@@ -2988,10 +2991,71 @@ def _noms_gardes(noms) -> list:
     return sortie
 
 
-def _consigne_noms_gardes(noms) -> str:
-    noms = _noms_gardes(noms)
-    return ("These names are names of characters or objects: keep each one exactly as written, untranslated, every "
-            "time it is used (%s). " % ", ".join("« %s »" % n for n in noms)) if noms else ""
+# 10/10 (film 8f639a1f, repris de 7358) : la consigne « keep each one exactly as written, untranslated
+# (« le vieux gardien de phare ») » a fait rendre au chat l'histoire entière en français, 3 rejeux sur 3 (le nom n'y
+# était même pas : « Un vieux gardien… ») ; sans elle, 3 traductions sur 3. Nom présent, il le rendait « The vieux
+# gardien de phare », entre « », ou traduit : 3 refus sur 3. Le modèle ne voit donc plus le nom : chaque nom présent
+# hors des répliques devient une marque ⟦N1⟧ avant la traduction, remise au nom exact à la lecture (_remettre_noms).
+_MARQUE_LUE = re.compile(r"(?:(?<!\w)(the|an?)\s+)?⟦\s*N\s*(\d+)\s*⟧", re.I)
+_ARTICLE_DU_NOM = re.compile(r"(?:le|la|les|un|une|des|the|an?)\s|l['’]", re.I)
+
+
+def _masquer_noms(texte: str, noms, table: list) -> str:
+    """Le texte où chaque nom de fiche (motif_fiche) hors des répliques devient ⟦Nk⟧, k = sa place dans `table`
+    + 1 ; `table` se remplit, partagée entre les cases d'un même payload. Le plus long nom d'abord."""
+    texte = str(texte or "")
+    for nom in sorted(_noms_gardes(noms), key=len, reverse=True):
+        paroles = [m.span() for m in _PAROLES.finditer(texte)] + [m.span() for m in re.finditer(r"<d>.*?</d>", texte)]
+
+        def marque(m, nom=nom, paroles=paroles):
+            if any(a <= m.start() < b for a, b in paroles):
+                return m.group(0)
+            if nom not in table:
+                table.append(nom)
+            return "⟦N%d⟧" % (table.index(nom) + 1)
+        texte = re.sub(motif_fiche(nom), marque, texte)
+    return texte
+
+
+def _consigne_marques(table: list) -> str:
+    return ("Each mark such as ⟦N1⟧ stands for a name: copy every mark exactly as it is, at its place in the "
+            "sentence, without adding an article in front of it. ") if table else ""
+
+
+def _remettre_noms(texte: str, table: list, refus: str) -> str:
+    """Chaque marque ⟦Nk⟧ redevient le nom exact de `table`, majuscule en tête de phrase ; un article anglais mis
+    devant tombe si le nom commence par le sien (« The ⟦N1⟧ climbs » : « Le vieux gardien de phare climbs »). Une
+    marque inconnue ou abîmée : refus."""
+    texte = str(texte or "")
+
+    def remet(m):
+        k = int(m.group(2))
+        if not 1 <= k <= len(table):
+            return m.group(0)
+        nom, article = table[k - 1], m.group(1)
+        if article and not _ARTICLE_DU_NOM.match(nom):
+            return article + " " + nom
+        if (article and article[0].isupper()) or re.search(r"(?:^|\n|[.!?:\]]\s)$", texte[:m.start()]):
+            nom = nom[0].upper() + nom[1:]
+        return nom
+    sortie = _MARQUE_LUE.sub(remet, texte)
+    if re.search(r"[⟦⟧]", sortie):
+        raise _refus(refus, texte)
+    return sortie
+
+
+def _refus(message: str, brut: str) -> ValueError:
+    """Le refus d'une traduction, le texte brut du modèle au journal (1 500 signes au plus, 10/10 : le 502 du film
+    8f639a1f ne laissait rien pour savoir ce que le chat avait rendu)."""
+    _log.warning("%s ; texte brut du modèle : %r", message, str(brut or "")[:1500])
+    return ValueError(message)
+
+
+def _cases_masquees(payload: dict, noms) -> tuple:
+    """Les cases à traduire d'un clip, noms des fiches en marques, et la table des marques."""
+    table = []
+    cases = {k: _masquer_noms(" ".join(str(payload.get(k) or "").split()), noms, table) for k in CASES_TRADUITES}
+    return cases, table
 
 
 def _nom_perdu(original: str, traduit: str, noms) -> str:
@@ -3006,17 +3070,20 @@ def _nom_perdu(original: str, traduit: str, noms) -> str:
 
 
 def consigne_traduction(payload: dict, noms=()) -> str:
-    cases = {k: " ".join(str(payload.get(k) or "").split()) for k in CASES_TRADUITES}
+    """`noms` : les noms des fiches, remplacés par des marques ⟦Nk⟧ que lire_traduction remet (10/10)."""
+    cases, table = _cases_masquees(payload, noms)
     return ("Translate the values of this JSON object into English, for a video-generation prompt. "
             "Text between quotation marks (« », “ ” or \" \") is spoken dialogue: copy it EXACTLY, "
-            "untranslated, with its quotation marks. " + _consigne_noms_gardes(noms) + "Empty values stay empty. "
+            "untranslated, with its quotation marks. " + _consigne_marques(table) + "Empty values stay empty. "
             "Answer with the JSON object only, same keys, nothing else.\n" + json.dumps(cases, ensure_ascii=False))
 
 
 def lire_traduction(reponse: str, payload: dict, noms=()) -> dict:
     """Le JSON du modèle, contrôlé : mêmes cases, les répliques intactes, et les noms `noms` (fiches) gardés tels
-    quels là où l'original les a."""
-    t = str(reponse or "").strip()
+    quels là où l'original les a (marques ⟦Nk⟧ remises, ou nom recopié tel quel). Chaque refus garde le texte brut
+    au journal."""
+    brut = str(reponse or "")
+    t = brut.strip()
     if t.startswith("```"):
         t = t.strip("`").split("\n", 1)[-1] if "\n" in t else t.strip("`")
     debut, fin = t.find("{"), t.rfind("}")
@@ -3025,18 +3092,21 @@ def lire_traduction(reponse: str, payload: dict, noms=()) -> dict:
     except ValueError:
         d = None
     if not isinstance(d, dict) or not all(isinstance(d.get(k, ""), str) for k in CASES_TRADUITES):
-        raise ValueError("La traduction en anglais n'a pas pu être lue.")
+        raise _refus("La traduction en anglais n'a pas pu être lue.", brut)
+    table = _cases_masquees(payload, noms)[1]
+    rendu = {k: _remettre_noms(d.get(k, ""), table, "La traduction en anglais a abîmé le nom d'une fiche : rien "
+                                                      "n'est lancé.") for k in CASES_TRADUITES}
     for k in CASES_TRADUITES:
-        if repliques(d.get(k, "")) != repliques(payload.get(k, "")):
-            raise ValueError("La traduction en anglais a changé une réplique : rien n'est lancé.")
-        if str(payload.get(k) or "").strip() and not d.get(k, "").strip():
-            raise ValueError("La traduction en anglais a perdu une case : rien n'est lancé.")
-        perdu = _nom_perdu(str(payload.get(k) or ""), d.get(k, ""), noms)
+        if repliques(rendu[k]) != repliques(payload.get(k, "")):
+            raise _refus("La traduction en anglais a changé une réplique : rien n'est lancé.", brut)
+        if str(payload.get(k) or "").strip() and not rendu[k].strip():
+            raise _refus("La traduction en anglais a perdu une case : rien n'est lancé.", brut)
+        perdu = _nom_perdu(str(payload.get(k) or ""), rendu[k], noms)
         if perdu:
-            raise ValueError("La traduction en anglais a changé le nom « %s » : rien n'est lancé." % perdu)
-        if reste_du_francais(d.get(k, ""), noms):
-            raise ValueError("La traduction en anglais a laissé du français : rien n'est lancé.")
-    return dict(payload, **{k: d.get(k, "") for k in CASES_TRADUITES})
+            raise _refus("La traduction en anglais a changé le nom « %s » : rien n'est lancé." % perdu, brut)
+        if reste_du_francais(rendu[k], noms):
+            raise _refus("La traduction en anglais a laissé du français : rien n'est lancé.", brut)
+    return dict(payload, **rendu)
 
 
 # Règle 0 (décision du propriétaire, 30/09 : « the hard code is to do all the post
@@ -3045,33 +3115,41 @@ def lire_traduction(reponse: str, payload: dict, noms=()) -> dict:
 # Les deux films du 30/09 avaient un tableau aux noms français (« le cerf-volant
 # jaune ») pour un texte anglais (« the yellow kite ») : rien ne pouvait les rapprocher.
 def consigne_histoire_anglais(histoire: str, noms=()) -> str:
-    """`noms` : les noms des fiches choisies (W2b, 09/10), gardés tels quels."""
+    """`noms` : les noms des fiches choisies (W2b, 09/10), gardés tels quels : ceux que l'histoire contient y
+    deviennent des marques ⟦Nk⟧, remises par lire_histoire_anglais (10/10)."""
+    table = []
+    texte = _masquer_noms(histoire, noms, table)
     return ("Translate this story into English, for a film script. Text between quotation marks (« », “ ” or "
             "\" \") is spoken dialogue: copy it EXACTLY, untranslated, with its quotation marks, and keep any "
             "mark in square brackets in front of it ([language], [emotion] or [language, emotion]); when the "
             "story says in words how a line is said (happily, in tears, whispering…), keep that too. Keep "
-            "every name of a person as it is written. " + _consigne_noms_gardes(noms) + "Translate every other "
+            "every name of a person as it is written. " + _consigne_marques(table) + "Translate every other "
             "word, names of places and objects included. Answer with the translated story only, nothing else."
-            "\n\n" + histoire)
+            "\n\n" + texte)
 
 
 def lire_histoire_anglais(reponse: str, histoire: str, noms=()) -> str:
-    """L'histoire en anglais, contrôlée : mêmes répliques, les noms des fiches gardés, plus de français autour
-    (ces noms exceptés)."""
-    t = str(reponse or "").strip()
+    """L'histoire en anglais, contrôlée : mêmes répliques, les noms des fiches gardés (marques ⟦Nk⟧ remises, ou nom
+    recopié tel quel), plus de français autour (ces noms exceptés). Chaque refus garde le texte brut au journal."""
+    brut = str(reponse or "")
+    t = brut.strip()
     if t.startswith("```"):
         t = t.strip("`").split("\n", 1)[-1] if "\n" in t else t.strip("`")
     t = t.strip()
     if not t:
-        raise ValueError("La traduction de l'histoire en anglais est vide : rien n'est découpé.")
+        raise _refus("La traduction de l'histoire en anglais est vide : rien n'est découpé.", brut)
+    table = []
+    _masquer_noms(histoire, noms, table)
+    t = _remettre_noms(t, table, "La traduction de l'histoire en anglais a abîmé le nom d'une fiche : rien n'est "
+                                 "découpé.")
     if repliques(t) != repliques(histoire):
-        raise ValueError("La traduction de l'histoire en anglais a changé une réplique : rien n'est découpé.")
+        raise _refus("La traduction de l'histoire en anglais a changé une réplique : rien n'est découpé.", brut)
     perdu = _nom_perdu(histoire, t, noms)
     if perdu:
-        raise ValueError("La traduction de l'histoire en anglais a changé le nom « %s » : rien n'est découpé."
-                         % perdu)
+        raise _refus("La traduction de l'histoire en anglais a changé le nom « %s » : rien n'est découpé."
+                     % perdu, brut)
     if reste_du_francais(t, noms):
-        raise ValueError("La traduction de l'histoire en anglais a laissé du français : rien n'est découpé.")
+        raise _refus("La traduction de l'histoire en anglais a laissé du français : rien n'est découpé.", brut)
     return t
 
 

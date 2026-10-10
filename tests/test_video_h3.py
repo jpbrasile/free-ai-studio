@@ -1820,7 +1820,10 @@ def test_la_traduction_garde_le_nom_exact_des_fiches(h3):
     histoire = ("Le vieux gardien de phare monte l'escalier en colimaçon. Le vieux gardien de phare allume la "
                 "lanterne. Le vieux gardien de phare sourit.")
     consigne = v.consigne_histoire_anglais(histoire, [GARDIEN_D151, " ", GARDIEN_D151.upper()])
-    assert "keep each one exactly as written, untranslated" in consigne and consigne.count("« %s »" % GARDIEN_D151) == 1
+    # 10/10 : le nom n'est plus montré au modèle (il gardait tout en français) ; une marque par occurrence
+    assert consigne.split("\n\n")[-1] == "⟦N1⟧ monte l'escalier en colimaçon. ⟦N1⟧ allume la lanterne. ⟦N1⟧ sourit."
+    assert GARDIEN_D151 not in consigne.lower()
+    assert "copy every mark exactly" in consigne and "untranslated, every time" not in consigne
     with pytest.raises(ValueError, match="changé le nom « %s »" % GARDIEN_D151):
         v.lire_histoire_anglais("The old lighthouse keeper climbs the spiral staircase. He lights the lantern.",
                                 histoire, [GARDIEN_D151])
@@ -1834,7 +1837,8 @@ def test_la_traduction_garde_le_nom_exact_des_fiches(h3):
     # les cases d'un clip : même règle
     p = {"mode": "references", "image_paroles": "Le vieux gardien de phare monte l'escalier.", "ambiance": "",
          "musique": ""}
-    assert "« %s »" % GARDIEN_D151 in v.consigne_traduction(p, [GARDIEN_D151])
+    consigne = v.consigne_traduction(p, [GARDIEN_D151])
+    assert GARDIEN_D151 not in consigne.lower() and '"image_paroles": "⟦N1⟧ monte' in consigne
     with pytest.raises(ValueError, match="changé le nom"):
         v.lire_traduction('{"image_paroles": "The old keeper climbs the stairs.", "ambiance": "", "musique": ""}',
                           p, [GARDIEN_D151])
@@ -1847,7 +1851,78 @@ def test_la_traduction_garde_le_nom_exact_des_fiches(h3):
     assert v.noms_en_etiquettes("The old lighthouse keeper waits.", [fiche]) == "The old lighthouse keeper waits."
 
 
+# Film 8f639a1f (10/10, repris de 7358 à decoupage) : l'histoire et les trois réponses réelles du chat
+# (gemini-3.5-flash-lite) à la consigne W2b, rejouées : trois fois du français, 502 au découpage.
+HISTOIRE_7358 = ("Un vieux gardien de phare monte l'escalier en colimaçon avec une lanterne, puis allume la grande "
+                 "lampe au sommet pendant que la nuit tombe sur la mer.")
+REPONSES_FRANCAISES_7358 = [HISTOIRE_7358, "« le vieux gardien de phare » monte l'escalier en colimaçon avec une "
+                            "lanterne, puis allume la grande lampe au sommet pendant que la nuit tombe sur la mer."]
+
+
+def test_la_consigne_de_traduction_ne_montre_plus_le_nom_des_fiches(h3, caplog):
+    """10/10 : « keep each one exactly as written, untranslated (« le vieux gardien de phare ») » faisait rendre
+    l'histoire en français, 3 fois sur 3 (rejeu du film 8f639a1f) ; nom présent, « The vieux gardien de phare », entre
+    « » ou traduit, 3 refus sur 3. Les noms présents deviennent des marques ⟦Nk⟧, remises au nom exact à la lecture
+    (mesuré en vrai : 3 sur 3 acceptées dans les deux cas). Le détecteur de français, lui, ne bouge pas."""
+    v = h3.video_h3
+    # le cas réel : le nom de la fiche n'est pas dans l'histoire (« Un vieux… ») -> plus aucune consigne de nom
+    consigne = v.consigne_histoire_anglais(HISTOIRE_7358, [GARDIEN_D151])
+    assert consigne == v.consigne_histoire_anglais(HISTOIRE_7358) and "untranslated, every time" not in consigne
+    assert "⟦" not in consigne and GARDIEN_D151 not in consigne
+    # contre-cas : les vraies réponses françaises restent refusées, texte brut au journal
+    for reponse in REPONSES_FRANCAISES_7358:
+        caplog.clear()
+        with pytest.raises(ValueError, match="laissé du français|changé une réplique"):
+            v.lire_histoire_anglais(reponse, HISTOIRE_7358, [GARDIEN_D151])
+        assert "texte brut du modèle" in caplog.text and "monte l'escalier" in caplog.text
+    caplog.clear()
+    with pytest.raises(ValueError, match="laissé du français"):
+        v.lire_histoire_anglais("x" * 40 + " " + HISTOIRE_7358 * 20, HISTOIRE_7358, [GARDIEN_D151])
+    assert "x" * 40 in caplog.text and len(caplog.records[-1].getMessage()) < 1800      # brut tronqué à 1 500
+    # la réponse réelle du chat à la nouvelle consigne : acceptée
+    assert (v.lire_histoire_anglais("An old lighthouse keeper climbs the spiral staircase with a lantern, then "
+                                    "lights the big lamp at the top as night falls over the sea.", HISTOIRE_7358,
+                                    [GARDIEN_D151])).startswith("An old lighthouse keeper climbs")
+    # nom présent : une marque, remise au nom exact (majuscule en tête de phrase, article anglais ajouté tombé)
+    present = "Le vieux gardien de phare monte l'escalier. Puis le vieux gardien de phare dit « Le vieux gardien de phare, c'est moi. »"
+    consigne = v.consigne_histoire_anglais(present, [GARDIEN_D151])
+    assert consigne.endswith("⟦N1⟧ monte l'escalier. Puis ⟦N1⟧ dit « Le vieux gardien de phare, c'est moi. »")
+    assert (v.lire_histoire_anglais("⟦N1⟧ climbs the stairs. Then the ⟦N1⟧ says « Le vieux gardien de phare, c'est "
+                                    "moi. »", present, [GARDIEN_D151])
+            == "Le vieux gardien de phare climbs the stairs. Then le vieux gardien de phare says « Le vieux gardien "
+               "de phare, c'est moi. »")
+    assert v.lire_histoire_anglais("The ⟦N1⟧ climbs the stairs. Then ⟦N1⟧ says « Le vieux gardien de phare, c'est "
+                                   "moi. »", present, [GARDIEN_D151]).startswith("Le vieux gardien de phare climbs")
+    # les réponses mesurées à l'ancienne consigne, nom présent : toujours refusées
+    for reponse, motif in [("The vieux gardien de phare walks up the stairs. Then he says « Le vieux gardien de "
+                            "phare, c'est moi. »", "changé le nom"),
+                           ("The old lighthouse keeper walks up the stairs. Then he says « Le vieux gardien de "
+                            "phare, c'est moi. »", "changé le nom")]:
+        with pytest.raises(ValueError, match=motif):
+            v.lire_histoire_anglais(reponse, present, [GARDIEN_D151])
+    # marque inconnue ou abîmée : refus
+    for abimee in ("⟦N2⟧ climbs the stairs. Then ⟦N1⟧ says « Le vieux gardien de phare, c'est moi. »",
+                   "⟦N1 climbs the stairs. Then ⟦N1⟧ says « Le vieux gardien de phare, c'est moi. »"):
+        with pytest.raises(ValueError, match="abîmé le nom d'une fiche"):
+            v.lire_histoire_anglais(abimee, present, [GARDIEN_D151])
+    # vrai français autour d'une marque : toujours refusé
+    with pytest.raises(ValueError, match="laissé du français"):
+        v.lire_histoire_anglais("⟦N1⟧ monte l'escalier avec sa lanterne. Then ⟦N1⟧ says « Le vieux gardien de "
+                                "phare, c'est moi. »", present, [GARDIEN_D151])
+    # un nom qui ne commence pas par un article garde l'article anglais mis devant
+    assert v.lire_histoire_anglais("The ⟦N1⟧ smiles.", "Pierre sourit.", ["Pierre"]) == "The Pierre smiles."
+    # les cases d'un clip : une seule table pour toutes les cases
+    p = {"mode": "references", "image_paroles": "Léa monte vers le phare.", "ambiance": "Le phare grince.",
+         "musique": ""}
+    consigne = v.consigne_traduction(p, ["le phare", "Léa"])
+    assert '"image_paroles": "⟦N2⟧ monte vers ⟦N1⟧."' in consigne and '"ambiance": "⟦N1⟧ grince."' in consigne
+    t = v.lire_traduction(consigne.split("\n", 1)[1].replace("monte vers", "climbs toward").replace(
+        "grince", "creaks"), p, ["le phare", "Léa"])
+    assert t["image_paroles"] == "Léa climbs toward le phare." and t["ambiance"] == "Le phare creaks."
+
+
 @pytest.mark.parametrize("rendu, statut", [("Le vieux gardien de phare climbs the stairs.", 200),
+                                           ("⟦N1⟧ climbs the stairs.", 200),
                                            ("The old lighthouse keeper climbs the stairs.", 400)])
 def test_un_clip_traduit_garde_le_nom_de_sa_fiche_jusqu_a_son_etiquette(h3, monkeypatch, rendu, statut):
     """W2b, le chemin réel de /video-h3/creer : la consigne de traduction reçoit le nom de la fiche ; gardé, il
@@ -1870,7 +1945,7 @@ def test_un_clip_traduit_garde_le_nom_de_sa_fiche_jusqu_a_son_etiquette(h3, monk
     r = client(h3).post("/video-h3/creer", headers=CLE, json=demande(
         mode="references", fiches=[gardien], image_paroles="Le vieux gardien de phare monte l'escalier.",
         ambiance="Le vent."))
-    assert len(consignes) == 1 and "« %s »" % GARDIEN_D151 in consignes[0]
+    assert len(consignes) == 1 and "⟦N1⟧ monte" in consignes[0] and GARDIEN_D151 not in consignes[0].lower()
     assert r.status_code == statut, r.text
     if statut == 400:
         assert "changé le nom « %s »" % GARDIEN_D151 in r.json()["detail"] and lance == []
