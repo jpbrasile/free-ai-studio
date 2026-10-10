@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Callable
 
 import agrandir
+import flux
 import plan_piece
 import retouche_qwen as rq
 import tour360_chaine as chaine
@@ -1626,28 +1627,51 @@ class Tour:
                       + 180) % 360 - 180, 1)
         boite = boite_personne(arret, hc, fx)
         texte = texte_personnage_qwen(ACTION_ARRET, tenue, len(photos))
-        raison, refus = "", []
-        for essai in range(ESSAIS_PEINTURE):
+        vu = {"raison": "", "ajout": None}
+
+        def faire(e):
             try:
-                pano, ajout = self.peindre(vierge, vise, fx, texte, photos, boite=boite, graine=GRAINE + essai)
+                pano, vu["ajout"] = self.peindre(e["vierge"], e["vise"], e["fx"], e["texte"], e["photos"],
+                                                 boite=e["boite"], graine=GRAINE + e["essai"] - 1)
             except ValueError as exc:
-                raison = str(exc)
-                continue
+                vu["raison"] = str(exc)
+                raise
+            return {"pano_arret.png": pano}
+
+        def juger(sorties):
+            ajout = vu["ajout"]             # par la fermeture : ses octets (avant/après) ne sont pas une sortie de l'étape
             if float(ajout["demi"]) > DEMI_AJOUT_MAX:
                 raison = "l'image a changé %.0f° de la pièce" % (2 * float(ajout["demi"]))
             else:
                 raison = verdict_peinture(self.chat(CONSIGNE_PEINTURE, [_data_url(v) for v in (
                     ajout["avant"], ajout["apres"], *gros_plans(ajout, boite))]))
-                if raison is None:
-                    (self.dossier / "pano_arret.png").write_bytes(pano)
-                    self.noter("personnage_arret_peint", cap=vise)
-                    return
-            self.noter("peinture_arret_refusee", cap=vise, raison=raison)
-            refus.append(motif_refus(raison))
-            if meme_refus(refus):
-                self.noter("meme_refus", ou="peinture_arret", raison=raison)
-                break
-        raise Arret("%s n'a pas pu être peinte là où elle s'arrête : %s" % (nom, raison))
+            if raison is not None:
+                vu["raison"] = raison
+                self.noter("peinture_arret_refusee", cap=vise, raison=raison)
+            return raison
+
+        etape = flux.Etape("peinture_arret", entrees=("vierge", "vise", "fx", "boite", "texte", "photos"),
+                           sorties=("pano_arret.png",), fonction=faire, juge=juger, essais=ESSAIS_PEINTURE)
+        try:
+            flux.executer(etape, {"vierge": vierge, "vise": vise, "fx": fx, "boite": boite, "texte": texte,
+                                  "photos": photos}, self.dossier, self._noter_flux("peinture_arret", vu),
+                          arret=flux.arret_motif_exact, erreurs_comme_refus=False, sauter=False)
+        except Arret:
+            raise Arret("%s n'a pas pu être peinte là où elle s'arrête : %s" % (nom, vu["raison"])) from None
+        self.noter("personnage_arret_peint", cap=vise)
+
+    def _noter_flux(self, ou: str, vu: dict):
+        """`noter` de flux.executer -> le journal du tour (W4). « sans_progres » devient le « meme_refus »
+        d'aujourd'hui ; les « essai » de flux vont au journal sans changer etat["etape"] (Tour.noter le ferait) ;
+        « saute » n'arrive pas (sauter=False)."""
+        def noter(quoi, **champs):
+            if quoi == "sans_progres":
+                self.noter("meme_refus", ou=ou, raison=vu["raison"])
+                return
+            champs["pour"] = champs.pop("etape", ou)       # flux passe etape=<nom> : il écraserait la clé du journal
+            self.etat["journal"].append(dict(champs, le=round(time.time()), etape="flux_" + quoi))
+            self.ecrire()
+        return noter
 
     def _gros_plan(self, source: Path, place: dict, hc: float, fx: float, p: dict, photos: list, nom: str):
         """Le gros plan d'après la première coupe (08/10, propriétaire : « les coupes hard doivent être franches et pas
@@ -1666,28 +1690,40 @@ class Tour:
                 p["action"], p["tenue"], len(photos)), {"mode": mode}
         else:
             texte, option = texte_gros_plan(p["action"], p["tenue"], len(photos)), {}
-        raison, refus = "", []
-        for essai in range(ESSAIS_PEINTURE):
+        vu = {"raison": "", "essai": 0, "recolle": None}
+
+        def faire(e):
+            vu["essai"], vu["recolle"] = e["essai"], None
             try:
-                png = self.gros_plan(source.read_bytes(), cap, fx, boite, texte, photos, GRAINE + essai, **option)
+                png = self.gros_plan(e["source"], e["cap"], e["fx"], e["boite"], e["texte"], e["photos"],
+                                     GRAINE + e["essai"] - 1, **option)
             except ValueError as exc:
-                raison = str(exc)
-                continue
-            if isinstance(png, tuple):      # mode références : la personne recollée sur la pièce floue (son rapport)
-                png, recolle = png
-                self.noter("gros_plan_recolle", essai=essai + 1, **recolle)
-            raison = verdict_gros_plan(self.chat(CONSIGNE_GROS_PLAN, [_data_url(v) for v in [png] + photos[:2]]))
-            if raison is None:
-                (self.dossier / "gros_plan.png").write_bytes(png)
-                self.noter("gros_plan", cap=cap, mode=mode)
-                return
-            (self.dossier / ("gros_plan_refuse_%d.png" % (essai + 1))).write_bytes(png)
-            self.noter("gros_plan_refuse", raison=raison, mode=mode)
-            refus.append(motif_refus(raison))
-            if meme_refus(refus):
-                self.noter("meme_refus", ou="gros_plan", raison=raison)
-                break
-        raise Arret("Le gros plan de %s n'a pas pu être fait : %s" % (nom, raison))
+                vu["raison"] = str(exc)
+                raise
+            if isinstance(png, tuple):
+                png, vu["recolle"] = png
+            return {"gros_plan.png": png}
+
+        def juger(sorties):
+            if vu["recolle"] is not None:
+                self.noter("gros_plan_recolle", essai=vu["essai"], **vu["recolle"])
+            raison = verdict_gros_plan(self.chat(CONSIGNE_GROS_PLAN, [_data_url(v) for v in
+                                                                      [sorties["gros_plan.png"]] + photos[:2]]))
+            if raison is not None:
+                vu["raison"] = raison
+                self.noter("gros_plan_refuse", raison=raison, mode=mode)
+            return raison
+
+        etape = flux.Etape("gros_plan", entrees=("source", "cap", "fx", "boite", "texte", "photos", "mode"),
+                           sorties=("gros_plan.png",), fonction=faire, juge=juger, essais=ESSAIS_PEINTURE)
+        try:
+            flux.executer(etape, {"source": source.read_bytes(), "cap": cap, "fx": fx, "boite": boite,
+                                  "texte": texte, "photos": photos, "mode": mode}, self.dossier,
+                          self._noter_flux("gros_plan", vu), arret=flux.arret_motif_exact,
+                          erreurs_comme_refus=False, garder_refus=True, sauter=False)
+        except Arret:
+            raise Arret("Le gros plan de %s n'a pas pu être fait : %s" % (nom, vu["raison"])) from None
+        self.noter("gros_plan", cap=cap, mode=mode)
 
     def _zones(self, demi: float) -> list:
         """Les secteurs (caps de la caméra) où une vue exacte épinglée figerait ce qui bouge : un personnage peint

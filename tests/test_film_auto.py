@@ -1244,3 +1244,151 @@ def test_un_depliage_bloque_garde_la_liste_dans_le_journal(fa, tmp_path):
     assert etat["statut"] == "arrete"
     lignes = [j for j in etat["journal"] if j["etape"] == "maitre_non_depliable"]
     assert lignes and all(j["blocked_reasons"] == raisons for j in lignes)
+
+
+# --- W4 (09/10) : sans_progres.garde dans film_auto ----------------------------------------------------------------
+# Décisions de dsh3-14 (après revue 3a / 3b) :
+# - la garde (familles) remplace le contrôle du maître (~565) et celui des rejeux de clip (~731) ;
+# - aucune garde après le 502 du découpage (~391) : test_un_decoupage_que_le_studio_dit_a_reessayer_est_redemande
+#   reste vert tel quel ;
+# - après la redemande de l'image de départ (~531) : arrêt seulement si l'ensemble EXACT {plan, règle, compte} du
+#   refus se répète sans changement (pas les familles : elles rangent tout refus du Studio en « action ») ;
+# - rejeux de clip : 51679943 plan 1, le 2e refus de même famille arrête, aucun 3e essai payé. Cela demande que la
+#   clé du rejeu N'INCLUE PAS remarques / corrections (ni leur texte, ni leurs familles : voir W4_PREPARATION.md 3b,
+#   corrigé) : le 1er rejeu a toujours des remarques que le clip n'avait pas, donc une autre entrée ;
+# - la clé exclut l'image de départ du maître ; l'historique des refus est gardé dans l'état du film (une reprise le
+#   garde ; reprendre_de l'efface pour les étapes refaites) ; le mode essai va dans reglages, aucun appel de plus.
+# ROUGES sur a775d13 sauf les gardes (dites « garde » : vertes aujourd'hui, à garder vertes).
+
+W4_DOUBLE_1 = {"verdict": "defaut", "defauts": [{"quoi": "Leila est présente en double exemplaire côte à côte."}]}
+W4_DOUBLE_2 = {"verdict": "defaut", "defauts": [{"quoi": "Deux Leila identiques au centre, dédoublée."}]}
+
+
+def test_w4_le_maitre_refuse_deux_fois_de_la_meme_famille_n_est_plus_rejoue(fa, tmp_path):
+    """Rouge : deux refus du maître, mots différents, même famille (doublon) : la garde arrête au 2e essai ; le
+    contrôle d'aujourd'hui (texte mot pour mot) en fait 3."""
+    studio = FauxStudio(verdicts_maitre=(W4_DOUBLE_1, W4_DOUBLE_2, W4_DOUBLE_1))
+    etat = fa.nouvel_etat("Oscar allume le phare.", routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert len(etat["maitres"]) == 2
+    assert any(j["etape"] == "meme_refus" and j.get("maitre") for j in etat["journal"])
+
+
+def test_w4_un_clip_rejoue_refuse_de_la_meme_famille_n_est_plus_rejoue(fa, tmp_path, monkeypatch):
+    """Rouge : faute « video » (ni remarque ni correction), deux fois la même famille (saut) en d'autres mots :
+    arrêt après le 1er rejeu ; aujourd'hui, 3 essais."""
+    monkeypatch.setattr(fa, "ESSAIS_PLAN", 3)
+    a = _verdict((3.0, "La lanterne saute brusquement de la table au sol.", "video"))
+    b = _verdict((3.0, "La lanterne se téléporte d'un bout à l'autre de la table.", "video"))
+    studio = FauxStudio(verdicts_clips=(a, b, a, "ok"))
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True, routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert etat["clips"][0]["essais"] == 2
+    assert any(j["etape"] == "meme_refus" and j.get("plan") == 1 for j in etat["journal"])
+
+
+# 51679943, plan 1 (08/10, routage) : le juge redit la même faute de personnage en d'autres mots après la correction.
+W4_5167_CLIP = _verdict(
+    (3.0, "Personnage : le personnage apparaissant dans la scène est une jeune femme au lieu du vieux gardien de "
+          "phare de l'image de référence.", "texte"),
+    (3.0, "L'image s'éclaircit de 33 % en cours de plan (de 28 à 37) : halo ou lumière qui bave, la prise a dérapé.",
+     "video"))
+W4_5167_REJEU = _verdict(
+    (3.0, "Personnage : le personnage montré est une jeune femme au lieu du vieux gardien de phare de l'image de "
+          "référence.", "texte"),
+    (3.0, "L'image s'éclaircit de 30 % en cours de plan (de 28 à 37) : halo ou lumière qui bave, la prise a dérapé.",
+     "video"))
+
+
+def test_w4_51679943_la_meme_faute_redite_apres_correction_arrete_les_rejeux(fa, tmp_path, monkeypatch):
+    """Rouge : la correction (cause « texte ») n'a rien changé, le juge redit la faute en d'autres mots (familles
+    {apparence, lumiere} les deux fois) : arrêt après le 1er rejeu, aucun 3e essai. Aujourd'hui : 3 essais. Le
+    rejeu a bien reçu sa correction (rien n'est retiré du rejeu, seule la clé l'ignore)."""
+    monkeypatch.setattr(fa, "ESSAIS_PLAN", 3)
+    studio = FauxStudio(verdicts_clips=(W4_5167_CLIP, W4_5167_REJEU, W4_5167_CLIP, "ok"))
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True, routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    rejeux = [x for m, c, x in studio.appels if c.endswith("/deplier") and x.get("plans") == [1]]
+    assert len(rejeux) == 1 and rejeux[0]["corrections"]["1"]
+    assert etat["clips"][0]["essais"] == 2
+    assert any(j["etape"] == "meme_refus" and j.get("plan") == 1 for j in etat["journal"])
+
+
+def _w4_depart(fa, tmp_path, details):
+    details = iter(details)
+
+    class Depart(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/maitre" and not corps.get("forcer"):
+                self.appels.append((methode, chemin, json.loads(json.dumps(corps))))
+                return 409, {"detail": next(details)}
+            return super().__call__(methode, chemin, corps)
+    studio = Depart()
+    etat = fa.nouvel_etat("Oscar allume le phare.")
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    return [x["forcer"] for m, c, x in studio.appels if c == "/video-h3/maitre"]
+
+
+def test_w4_la_redemande_de_depart_s_arrete_quand_le_meme_refus_se_repete(fa, tmp_path):
+    """Rouge : les mêmes règles, les mêmes comptes, redites en d'autres mots : {(1, 6, 2), (2, 2)} deux fois ; la
+    garde ne fait pas la 2e redemande et tourne en forçant. Aujourd'hui : 3 demandes sans forcer."""
+    meme = ["Règles non suivies : plan 1, règle 6 : Compté : 2 personne(s) que le texte ne nomme pas. ; plan 2, "
+            "règle 2 : Le plan répète l'action du plan 1.",
+            "Règles non suivies : plan 1, règle 6 : Compté : 2 personne(s) que le texte ne nomme pas. ; plan 2, "
+            "règle 2 : Le plan 2 refait le même geste que le plan 1.",
+            "Règles non suivies : plan 1, règle 6 : Compté : 2 personne(s) que le texte ne nomme pas."]
+    assert _w4_depart(fa, tmp_path, meme) == [False, False, True]
+
+
+def test_w4_garde_eb171285_la_redemande_de_depart_qui_progresse_n_est_pas_coupee(fa, tmp_path):
+    """Garde (vert aujourd'hui) : eb171285, 08/10. Règle 6 du plan 1 : 2 personnes, puis 1, puis plus rien (la 3e
+    demande n'est plus un refus de départ : tournée en forçant pour les règles du plan 2). Le compte change :
+    aucun arrêt, les 3 demandes sont faites."""
+    eb1712 = ["Règles non suivies : plan 1, règle 6 : Compté : 2 personne(s) que le texte ne nomme pas. ; plan 2, "
+              "règle 2 : Le plan 2 répète exactement le même contenu et la même action que le plan 1.",
+              "Règles non suivies : plan 1, règle 6 : Compté : 1 personne(s) que le texte ne nomme pas. ; plan 2, "
+              "règle 2 : Le plan 2 répète exactement l'action de monter les marches déjà montrée dans le plan 1.",
+              "Règles non suivies : plan 2, règle 2 : Le plan répète à l'identique l'action et la position du plan "
+              "précédent. ; plan 2, règle 5 : a character refait au plan 2 le mouvement du plan 1."]
+    assert _w4_depart(fa, tmp_path, eb1712) == [False, False, False, True]
+
+
+def test_w4_une_reprise_garde_l_historique_des_refus_du_maitre(fa, tmp_path):
+    """Rouge : 1er essai du maître refusé (doublon), puis le Studio tombe (500) : arrêt. À la reprise, le premier
+    refus de la même famille et de même entrée suffit à arrêter : l'historique est dans l'état du film."""
+    class Tombe(FauxStudio):
+        tombe = True
+
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/maitre" and self.tombe and any(
+                    c.endswith("/juger") for _m, c, _x in self.appels):
+                self.appels.append((methode, chemin, corps))
+                return 500, {"detail": "Studio indisponible"}
+            return super().__call__(methode, chemin, corps)
+    studio = Tombe(verdicts_maitre=(W4_DOUBLE_1, W4_DOUBLE_2, W4_DOUBLE_2, W4_DOUBLE_2))
+    etat = fa.nouvel_etat("Oscar allume le phare.", routage=True)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "arrete" and "500" in etat["erreur"]
+    etat = json.loads(json.dumps(etat))                         # relu depuis le disque, comme une reprise
+    studio.tombe, avant = False, len(studio.appels)
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert [c for m, c, _x in studio.appels[avant:]].count("/video-h3/maitre") == 1
+
+
+def test_w4_garde_un_film_repris_n_herite_pas_des_refus_de_sa_source(fa, tmp_path):
+    """Garde (vert aujourd'hui) : reprendre_de efface l'historique des étapes refaites. La source a eu deux refus
+    du maître de même famille ; repris depuis « maitre », le nouveau film refait ses 3 essais comme un neuf."""
+    source = fa.nouvel_etat("Oscar allume le phare.", routage=True)
+    fa.Film(source, tmp_path, FauxStudio(verdicts_maitre=(W4_DOUBLE_1, W4_DOUBLE_2, W4_DOUBLE_1)), chat,
+            dormir=lambda s: None).derouler()
+    assert source["statut"] == "fini", source["erreur"]
+    etat = fa.reprendre_de(source, "maitre")
+    studio = FauxStudio(verdicts_maitre=(W4_DOUBLE_1, {"verdict": "ok", "defauts": []}))
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert [c for m, c, _x in studio.appels].count("/video-h3/maitre") == 2

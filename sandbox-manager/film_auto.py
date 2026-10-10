@@ -26,6 +26,9 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
+import provenance
+import sans_progres
+
 ESSAIS_MAITRE = 3
 ESSAIS_PLAN = 2          # un plan déplié que le juge refuse est retourné une fois ; le moins fautif reste
 PERSONNAGES_MAX = 2
@@ -96,6 +99,15 @@ INVITE_MARGE = 150
 _TROP_LONGUE = re.compile(r"Invite trop longue : (\d+) caract")
 DEPART_REDEMANDES = 2
 _DEPART_REFUSE = re.compile(r"plan 1, r[eè]gle (?:\d+ : [^;]*image de d[ée]part|(?:6|7|8|16) :)", re.IGNORECASE)
+_REGLE = re.compile(r"plan (\d+), r[eè]gle (\d+) :([^;]*)", re.IGNORECASE)
+_COMPTE = re.compile(r"Compt[ée] : (\d+)", re.IGNORECASE)
+
+
+def regles_refusees(detail) -> frozenset:
+    """{(plan, règle, compte)} d'un refus « Règles non suivies : … » ; compte = le nombre après « Compté : », sinon
+    None. Les mots du Studio changent d'une demande à l'autre : seuls ces trois-là comptent (eb171285 : 2 → 1)."""
+    return frozenset((int(p), int(r), int(m.group(1)) if (m := _COMPTE.search(t)) else None)
+                     for p, r, t in _REGLE.findall(str(detail or "")))
 
 
 def avec_departs(plans: list, rendu) -> list:
@@ -525,10 +537,16 @@ class Film:
                     corps["plans"] = [dict(plans[0], a_eviter_depart=[r for _o, r in absents])] + plans[1:]
                     code, rendu = self._poster_maitre(corps)
                     plans = corps["plans"]
+            avant = None
             for _ in range(0 if self.etat.get("essai") else DEPART_REDEMANDES):
                 if code != 409 or not _DEPART_REFUSE.search(str((rendu or {}).get("detail"))):
                     break
                 self.noter("maitre_depart_refuse", refus=str((rendu or {}).get("detail"))[:1500], **marque)
+                regles = regles_refusees((rendu or {}).get("detail"))
+                if regles and regles == avant:
+                    self.noter("meme_refus", depart=True, regles=sorted(map(list, regles), key=str), **marque)
+                    break
+                avant = regles
                 code, rendu = self._poster_maitre(corps)
                 plans = corps["plans"]
             if code == 409 and (rendu or {}).get("blocked_reasons"):
@@ -555,15 +573,19 @@ class Film:
             verdict = self.route("POST", "/video-h3/jobs/%s/juger" % rendu["id"], {})
             defauts = verdict.get("defauts") or []
             essais.append({"job": rendu["id"], "verdict": verdict.get("verdict"), "defauts": defauts})
+            tent = self.etat.setdefault("tentatives_maitre", [])
+            tent.append({"objet": "maitre" + ("" if not marque else " " + json.dumps(marque, sort_keys=True)),
+                         "verdict": verdict.get("verdict"), "defauts": [d.get("quoi") for d in defauts],
+                         "entree": provenance.empreinte({
+                             "plans": [{c: v for c, v in p.items() if c not in ("image_depart", "description_depart")}
+                                       for p in corps["plans"]],
+                             "commun": self._commun(fiches), "definition": corps["definition"],
+                             "longueur_maitre": r["longueur_maitre"], "essai": bool(self.etat.get("essai"))})})
             self.noter("maitre", essai=k + 1, job=rendu["id"], verdict=verdict.get("verdict"),
                        defauts=[d.get("quoi") for d in defauts], **marque)
             if verdict.get("verdict") == "ok":
                 break
-            # `routage` : la même raison de refus deux fois de suite, le même texte rejoué n'y changera rien. Ne joue
-            # qu'à 3 essais ou plus, et compare le texte libre du juge, qui se répète rarement mot pour mot ; si l'on
-            # monte les essais, comparer plutôt « pas de progrès » (_rang non amélioré) (dsh3-14, 08/10)
-            if r.get("routage") and len(essais) > 1 and sorted(
-                    str(d.get("quoi")) for d in essais[-2]["defauts"]) == sorted(str(d.get("quoi")) for d in defauts):
+            if r.get("routage") and sans_progres.garde(tent):
                 self.noter("meme_refus", maitre=True, defauts=[d.get("quoi") for d in defauts], **marque)
                 break
         return essais
@@ -696,7 +718,18 @@ class Film:
                 if len(faux) == len(c["details"]):
                     continue   # réparer le maître est un autre chantier ; la graine seule n'y changera rien
             remarques, corrections = route_fautes(c["details"])
-            precedent = sorted(c["defauts"])
+            tent = self.etat.setdefault("tentatives_deplier", [])
+            reclasses = []
+
+            def entree(k=k):
+                # (texte du plan, definition, forcer, route) : le texte d'un plan déplié est fixé par (maître, numéro) ;
+                # la route ne change qu'avec un reclassement. SANS remarques ni corrections : le 1er rejeu en a
+                # toujours que le clip n'avait pas, et la garde ne comparerait jamais le clip à son rejeu (W4)
+                return provenance.empreinte({"maitre": m["job"], "plan": k + 1,
+                                             "definition": self.etat["reglages"]["definition"],
+                                             "forcer": m["verdict"] != "ok", "route": sorted(reclasses)})
+            tent.append({"objet": "plan %d" % (k + 1), "verdict": c["verdict"], "defauts": list(c["defauts"]),
+                         "entree": entree()})
             vues_video = [x for x in c["details"] if x.get("cause") == "video"]
             while c["verdict"] != "ok" and not c.get("coupe_s") and c["essais"] < ESSAIS_PLAN:
                 corps = {"definition": self.etat["reglages"]["definition"], "ou": "maison",
@@ -708,31 +741,27 @@ class Film:
                 autre = dict(self._juge(r["clips"][0]), job=r["clips"][0])
                 autre.update(coupe_utile(autre, suite=c.get("suite")))
                 self._identite_vers_image(k, autre["details"])
-                reclasse = False
                 for d in autre["details"]:
                     if d.get("cause") == "video" and _personnage_faux(d.get("quoi")) and any(
                             x.get("cause") == "video" and _personnage_faux(x.get("quoi")) for x in vues_video):
                         d["cause"] = "image"
                         self.noter("cause_reclassee", plan=k + 1, quoi=d["quoi"], cause="image")
-                        reclasse = True
+                        reclasses.append(d["quoi"])
                 vues_video = [x for x in autre["details"] if x.get("cause") == "video"]
                 plus_r, plus_c = route_fautes(autre["details"])
                 remarques += [d for d in plus_r if d not in remarques]
                 corrections += [d for d in plus_c if d not in corrections]
                 c["essais"] += 1
+                tent.append({"objet": "plan %d" % (k + 1), "verdict": autre["verdict"],
+                             "defauts": list(autre["defauts"]), "entree": entree()})
                 self.noter("clip_rejoue", plan=k + 1, job=autre["job"], verdict=autre["verdict"],
                            defauts=autre["defauts"], causes=sorted({d.get("cause", "") for d in autre["details"]}),
                            **({"coupe_s": autre["coupe_s"]} if autre.get("coupe_s") else {}))
                 if _rang(autre) < _rang(c):
                     c.update({x: autre[x] for x in ("job", "verdict", "defauts", "details", "coupe_s")})
-                # ne joue qu'avec ESSAIS_PLAN >= 3 (2 au 08/10 : un seul rejeu) ; compare le texte libre du juge, qui se
-                # répète rarement : si l'on monte ESSAIS_PLAN, comparer plutôt « pas de progrès » (_rang non amélioré)
-                # une faute reclassée change la route du rejeu suivant : ce n'est pas un même refus
-                if (autre["verdict"] != "ok" and not autre.get("coupe_s") and not reclasse
-                        and sorted(autre["defauts"]) == precedent):
+                if autre["verdict"] != "ok" and not autre.get("coupe_s") and sans_progres.garde(tent):
                     self.noter("meme_refus", plan=k + 1, defauts=autre["defauts"])
                     break
-                precedent = sorted(autre["defauts"])
                 self.ecrire()
 
     def _identite_vers_image(self, k: int, details: list):
@@ -944,8 +973,8 @@ def _rang(c: dict) -> tuple:
 ETAPES_DEPART = ("decoupage", "maitre", "deplier", "montage")
 # Ce que chaque étape écrit dans l'état ; ce qui suit l'étape de départ est retiré de la copie.
 _PRODUITS = {"personnages": ("fiches",), "sequences": ("sequences",), "decoupage": ("plans",),
-             "musique_lancee": ("musique",), "maitre": ("maitres", "maitre", "maitre_choisi"),
-             "deplier": ("clips",), "montage": ("film_monte",), "agrandir": ("film_4k",), "musique": ("film",)}
+             "musique_lancee": ("musique",), "maitre": ("maitres", "maitre", "maitre_choisi", "tentatives_maitre"),
+             "deplier": ("clips", "tentatives_deplier"), "montage": ("film_monte",), "agrandir": ("film_4k",), "musique": ("film",)}
 
 
 def reprendre_de(source: dict, etape: str, routage=None) -> dict:

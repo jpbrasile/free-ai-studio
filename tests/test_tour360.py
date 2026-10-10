@@ -1658,3 +1658,147 @@ def test_le_meme_refus_apres_un_deplacement_n_arrete_pas_la_peinture(t3, tmp_pat
     assert len(vises) == 3 and len(set(vises)) == 1          # trois essais au même cap, sans arrêt
     assert sum(j["etape"] == "personnage_deplace" for j in etat["journal"]) == 2
     assert not any(j["etape"] == "meme_refus" for j in etat["journal"])
+
+
+# --- W4 (09/10) : le gros plan et la peinture à l'arrêt passent par flux.executer -----------------------------------
+# Décisions de dsh3-14 : arret=flux.arret_motif_exact, erreurs_comme_refus=False, sauter=False ; garder_refus pour
+# le gros plan seulement ; la peinture du personnage n'est pas enveloppée ; les lignes du journal d'aujourd'hui
+# restent ; un seul mécanisme de saut, celui de tour.json (aucun saut par flux). Noms d'étape supposés : « gros_plan », « peinture_arret »
+# (docs/atelier/FLUX.md) ; la preuve du passage par flux est la fiche `<nom>.etape.json` écrite à l'acceptation.
+# ROUGES sur a775d13 : les tests marqués « rouge » ; les autres sont des gardes, verts aujourd'hui, à garder verts.
+
+W4_OK_GROS = '{"visages": 1, "personnes": 1, "meme": "", "gros_plan": true, "entiere": ""}'
+W4_PAS_GROS = W4_OK_GROS.replace("true", "false")
+W4_P = {"action": "reading a book", "tenue": "a green gown"}
+
+
+def _w4_tour_gros_plan(t3, tmp_path, verdicts, gros_plan):
+    reponses = iter(verdicts)
+    etat, tour = _tour(t3, tmp_path, FauxStudio(), chat=lambda consigne, images: next(reponses))
+    etat["mesure"] = {"lacet": 13}
+    tour.gros_plan = gros_plan
+    (tmp_path / "pano_arret.png").write_bytes(b"\x89PNG arret")
+    (tmp_path / "pano_sans_personnage.png").write_bytes(b"\x89PNG vide")
+    return etat, tour
+
+
+def _w4_gros_plan(tour, tmp_path):
+    tour._gros_plan(tmp_path / "pano_arret.png", {"x": 1.0, "z": 1.0}, 1.2, 600.0, dict(W4_P), [b"\x89PNG photo"],
+                    "Leila")
+
+
+def _w4_etapes(etat):
+    return [j["etape"] for j in etat["journal"]]
+
+
+def test_w4_le_gros_plan_passe_par_flux_et_garde_son_journal(t3, tmp_path):
+    """Rouge : refusé une fois, accepté au 2e essai ; la graine suit l'essai (GRAINE + n - 1 : flux numérote à
+    partir de 1), le refusé est gardé, les lignes d'aujourd'hui restent, et flux a écrit sa fiche."""
+    graines = []
+
+    def gros_plan(pano, cap, fx, boite, texte, photos, graine, mode="retouche"):
+        graines.append(graine)
+        return b"\x89PNG gros %d" % graine
+    etat, tour = _w4_tour_gros_plan(t3, tmp_path, [W4_PAS_GROS, W4_OK_GROS], gros_plan)
+    _w4_gros_plan(tour, tmp_path)
+    assert graines == [t3.GRAINE, t3.GRAINE + 1]
+    assert (tmp_path / "gros_plan.png").read_bytes() == b"\x89PNG gros %d" % (t3.GRAINE + 1)
+    assert (tmp_path / "gros_plan_refuse_1.png").read_bytes() == b"\x89PNG gros %d" % t3.GRAINE
+    assert _w4_etapes(etat).count("gros_plan_refuse") == 1 and _w4_etapes(etat).count("gros_plan") == 1
+    assert (tmp_path / "gros_plan.etape.json").is_file()            # rouge sur a775d13 : pas de flux
+
+
+def test_w4_une_erreur_du_gros_plan_est_sautee_sans_compter(t3, tmp_path):
+    """Rouge : une ValueError (Studio en panne) n'est ni un refus ni une image gardée ; l'essai suivant change de
+    graine, comme aujourd'hui (erreurs_comme_refus=False)."""
+    graines = []
+
+    def gros_plan(pano, cap, fx, boite, texte, photos, graine, mode="retouche"):
+        graines.append(graine)
+        if len(graines) == 1:
+            raise ValueError("l'image du Studio a échoué : délai dépassé")
+        return b"\x89PNG gros"
+    etat, tour = _w4_tour_gros_plan(t3, tmp_path, [W4_OK_GROS], gros_plan)
+    _w4_gros_plan(tour, tmp_path)
+    assert graines == [t3.GRAINE, t3.GRAINE + 1]
+    assert not list(tmp_path.glob("gros_plan_refuse_*")) and "gros_plan_refuse" not in _w4_etapes(etat)
+    assert (tmp_path / "gros_plan.etape.json").is_file()            # rouge sur a775d13
+
+
+def test_w4_garde_le_meme_motif_deux_fois_arrete_avec_la_phrase_d_aujourd_hui(t3, tmp_path):
+    """Garde (vert aujourd'hui) : l'Arret de flux (« gros_plan n'a pas pu être fait ») est réécrit avec la phrase
+    d'aujourd'hui ; « meme_refus » (ou = gros_plan) reste au journal ; une erreur entre deux refus du même motif
+    n'empêche pas l'arrêt (ESSAIS_PEINTURE = 3 : refus, erreur, refus)."""
+    appels = []
+
+    def gros_plan(pano, cap, fx, boite, texte, photos, graine, mode="retouche"):
+        appels.append(graine)
+        if len(appels) == 2:
+            raise ValueError("l'image du Studio a échoué")
+        return b"\x89PNG gros %d" % graine
+    etat, tour = _w4_tour_gros_plan(t3, tmp_path, [W4_PAS_GROS, W4_PAS_GROS], gros_plan)
+    with pytest.raises(t3.Arret) as exc:
+        _w4_gros_plan(tour, tmp_path)
+    assert str(exc.value) == "Le gros plan de Leila n'a pas pu être fait : ce n'est pas un gros plan"
+    assert len(appels) == 3
+    assert any(j["etape"] == "meme_refus" and j.get("ou") == "gros_plan" for j in etat["journal"])
+    assert sorted(p.name for p in tmp_path.glob("gros_plan_refuse_*")) == ["gros_plan_refuse_1.png",
+                                                                          "gros_plan_refuse_3.png"]
+
+
+def test_w4_garde_aucun_saut_par_flux_un_gros_plan_redemande_est_refait(t3, tmp_path):
+    """Garde (vert aujourd'hui, ROUGE avec un branchement naïf) : un seul mécanisme de saut, celui de tour.json.
+    Redemandé avec les mêmes entrées (reprise de l'étape « personnage »), le gros plan est refait : flux.executer ne
+    doit pas le rendre depuis gros_plan.etape.json : le tour appelle flux.executer(…, sauter=False) (W4 3c)."""
+    appels = []
+
+    def gros_plan(pano, cap, fx, boite, texte, photos, graine, mode="retouche"):
+        appels.append(graine)
+        return b"\x89PNG gros %d" % len(appels)
+    etat, tour = _w4_tour_gros_plan(t3, tmp_path, [W4_OK_GROS, W4_OK_GROS], gros_plan)
+    _w4_gros_plan(tour, tmp_path)
+    _w4_gros_plan(tour, tmp_path)
+    assert len(appels) == 2 and (tmp_path / "gros_plan.png").read_bytes() == b"\x89PNG gros 2"
+    assert "saute" not in _w4_etapes(etat)
+
+
+def _w4_tour_arret(t3, tmp_path, verdicts, peindre):
+    reponses = iter(verdicts)
+    etat, _ = _tour(t3, tmp_path, FauxStudio())
+    etat["mesure"] = {"lacet": 13}
+    (tmp_path / "pano_sans_personnage.png").write_bytes(b"\x89PNG vide")
+    tour = t3.Tour(etat, tmp_path, FauxStudio(), lambda consigne, images: next(reponses), _panorama,
+                   decouper=lambda png, x0, x1: png, dormir=lambda s: None, peindre=peindre)
+    return etat, tour
+
+
+def test_w4_la_peinture_a_l_arret_passe_par_flux_sans_garder_ses_refus(t3, tmp_path):
+    """Rouge : refusée une fois, acceptée au 2e essai ; aucun fichier refusé (garder_refus=False, comme
+    aujourd'hui), le journal d'aujourd'hui reste, flux a écrit sa fiche."""
+    graines = []
+
+    def peindre(pano, cap, fx, texte, images, boite=None, graine=None):
+        graines.append(graine)
+        return b"\x89PNG arret %d" % graine, {"cap": cap, "demi": 4.0, "avant": b"vue", "apres": b"vue"}
+    melee = '{"personnes": 1, "autre": "", "fusion": "the throne shows through her skirt"}'
+    etat, tour = _w4_tour_arret(t3, tmp_path, [melee, '{"personnes": 1, "autre": ""}'], peindre)
+    tour._peindre_arret({"x": 1.0, "z": 1.0}, 1.2, 600.0, "a green gown", [b"\x89PNG photo"], "Leila")
+    assert graines == [t3.GRAINE, t3.GRAINE + 1]
+    assert (tmp_path / "pano_arret.png").read_bytes() == b"\x89PNG arret %d" % (t3.GRAINE + 1)
+    assert not list(tmp_path.glob("*_refuse_*"))
+    assert _w4_etapes(etat).count("peinture_arret_refusee") == 1
+    assert _w4_etapes(etat).count("personnage_arret_peint") == 1
+    assert (tmp_path / "peinture_arret.etape.json").is_file()       # rouge sur a775d13
+
+
+def test_w4_garde_la_peinture_a_l_arret_refusee_deux_fois_garde_sa_phrase(t3, tmp_path):
+    """Garde (vert aujourd'hui) : le même motif deux fois (chiffres compris : motif_refus, pas les familles)
+    arrête avec la phrase d'aujourd'hui et « meme_refus » (ou = peinture_arret)."""
+    def peindre(pano, cap, fx, texte, images, boite=None, graine=None):
+        return b"\x89PNG arret", {"cap": cap, "demi": 4.0, "avant": b"vue", "apres": b"vue"}
+    melee = '{"personnes": 1, "autre": "", "fusion": "the throne"}'
+    etat, tour = _w4_tour_arret(t3, tmp_path, [melee, melee], peindre)
+    with pytest.raises(t3.Arret) as exc:
+        tour._peindre_arret({"x": 1.0, "z": 1.0}, 1.2, 600.0, "a green gown", [b"\x89PNG photo"], "Leila")
+    assert str(exc.value).startswith("Leila n'a pas pu être peinte là où elle s'arrête : un meuble se mêle")
+    assert any(j["etape"] == "meme_refus" and j.get("ou") == "peinture_arret" for j in etat["journal"])
