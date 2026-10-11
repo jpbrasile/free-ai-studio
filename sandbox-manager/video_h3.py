@@ -575,9 +575,17 @@ def attribuer_repliques(texte: str, sujets: list, garder_noms: bool = False, obj
     texte = str(texte or "")
     repliques_vues = list(_PAROLES.finditer(texte))
     dans_une_replique = [(m.start(), m.end()) for m in repliques_vues]
-    noms = sorted((m.start(), m.end(), k) for k, (nom, _langue) in enumerate(sujets) if nom.strip()
-                  for m in re.finditer(_motif_nom(nom), texte, re.I)
-                  if not any(a <= m.start() < b for a, b in dans_une_replique))
+    trouves = sorted(((m.start(), m.end(), k) for k, (nom, _langue) in enumerate(sujets) if nom.strip()
+                      for m in re.finditer(_motif_nom(nom), texte, re.I)
+                      if not any(a <= m.start() < b for a, b in dans_une_replique)),
+                     key=lambda n: (n[0], -(n[1] - n[0])))
+    # J1 (film 09cbb68b, 11/10) : un nom dans un autre (« lantern » dans « the only lantern ») ; gardés tous deux, le
+    # nom intérieur était recopié une seconde fois (« the only lanternlantern » ×4 dans le maître). Le plus long reste.
+    noms, fin_gardee = [], 0
+    for n in trouves:
+        if n[0] >= fin_gardee:
+            noms.append(n)
+            fin_gardee = n[1]
     locuteurs, parleur, fin_precedente = {}, {}, 0
     nom_du_locuteur = {}   # début du nom qui porte (Sx) -> personnage
     dit_par_son_nom = set()   # répliques dont le locuteur est nommé dans la phrase
@@ -1319,6 +1327,41 @@ def lire_raccord(reponse: str) -> list:
     return [] if d["ok"] else (fautes or ["faux raccord (sans détail)"])
 
 
+# J5 (dsh3-14, 11/10, film 09cbb68b) : trois dessins de départ à une faute chacun, le premier gardé à égalité ; c'était
+# le gardien loin de l'escalier qu'il devait monter (le maître et ses clips ont marché au sol). Une faute GRAVE passe
+# avant le nombre : un objet en trop ou en double (« four lamps … instead of a single big lamp »), une personne en
+# trop, la place de départ d'un élément qui BOUGE dans le plan. Le reste (quelle main…) est mineur.
+_EN_TROP = re.compile(r"\b(?:two|three|four|five|six|several|multiple|many|\d+)\s+(?:[a-z-]+\s+){0,2}?[a-z-]+s\b"
+                      r"|\b(?:extra|duplicate[ds]?|duplicated|additional|second|another|more than one)\b"
+                      r"|\binstead of (?:a single|one|only one)\b", re.I)
+_MAIN = re.compile(r"\bhands?\b", re.I)
+_PLACE_FAUSSE = re.compile(r"\b(?:away from|far from|not at|not near|not on|not by|instead of|rather than|"
+                           r"should be|is supposed to be|positioned|position|placed)\b", re.I)
+
+
+def faute_de_depart_grave(faute: str, plan: dict) -> bool:
+    """Vrai si la faute du juge sur une image de départ est grave (J5) : un objet ou une personne en trop, ou la
+    place fausse d'un élément qui bouge, reconnue au nom d'un autre élément que son `debut` cite (« standing away
+    from the spiral staircase », le gardien qui la monte part « at the foot of the spiral staircase »). Une faute de
+    main n'est jamais grave."""
+    t = str(faute or "")
+    if _MAIN.search(t):
+        return False
+    if _EN_TROP.search(t):
+        return True
+    if not _PLACE_FAUSSE.search(t):
+        return False
+    elements = [e for e in (plan or {}).get("elements") or [] if isinstance(e, dict) and e.get("nom")]
+    for e in elements:
+        if str(e.get("mouvement") or "").strip().lower().rstrip(".") in _IMMOBILE:
+            continue
+        debut = str(e.get("debut") or "")
+        reperes = [x["nom"] for x in elements if x is not e and re.search(motif_element(x["nom"]), debut, re.I)]
+        if any(re.search(motif_element(r), t, re.I) for r in reperes):
+            return True
+    return False
+
+
 # 03/10, « Le jardin de verre » : « Google n'a renvoyé aucune image » sur l'image de départ du
 # plan 3 (« Crystal trunks burst from the parquet… »), et le film s'arrêtait avant le premier
 # plan, sans dire lequel. Un refus se redemande ; au dernier essai, la description est redite.
@@ -1789,8 +1832,9 @@ _ARTICLE = re.compile(r"^(?:the|a|an|le|la|les|un|une|des|l)\s+")
 def cle_objet(nom: str) -> str:
     """Le nom d'un objet sans son article : 03/10, « Le jardin de verre », « pot of soil » et
     « the pot of soil » ont eu deux fiches (deux des neuf images de H3, et <Subject 4><Subject 3>
-    dans le texte du plan 2)."""
-    return _ARTICLE.sub("", _norme_replique(nom))
+    dans le texte du plan 2). Ni ses mots d'unicité (J2, film 09cbb68b, 11/10) : « the only lantern » a eu sa fiche
+    à côté de « lantern », deux lanternes jointes à l'image de départ."""
+    return " ".join(_UNICITE_RE.sub("", _ARTICLE.sub("", _norme_replique(nom)) + " ").split())
 
 
 def objets_clefs(plans: list, exclus=(), place: int = 0, du_chat=(), requis=()) -> list:
@@ -1962,16 +2006,41 @@ def _candidats(nom: str) -> list:
     return list(dict.fromkeys([propre] + inverse + [" ".join(mots[j:i]) for j in range(i) if mots[j:i]]))
 
 
+_PAROLE_OU_REPLIQUE = re.compile(r"(<d>.*?</d>|«[^»]*»|\"[^\"]*\")", re.S)
+
+
+def _reecrire_formes(plans: list, formes: dict) -> None:
+    """Dans le texte de chaque plan, hors répliques, chaque forme ({forme sans casse : nom choisi}) précédée ou non
+    d'un mot d'unicité devient son nom choisi : une seule passe, la forme la plus longue d'abord (comme
+    noms_en_etiquettes), mot entier."""
+    if not formes:
+        return
+    cles = sorted(formes, key=len, reverse=True)
+    motif = re.compile(r"(?<![\w<])(?:(?:only|single|sole|lone|unique)\s+)?(" + "|".join(
+        r"\s+".join(map(re.escape, c.split())) for c in cles) + r")(?!\w)", re.I)
+
+    def remplacer(m):
+        nouveau = formes[" ".join(m.group(1).split()).casefold()]
+        return nouveau[:1].upper() + nouveau[1:] if m.group(0)[:1].isupper() else nouveau
+    for p in plans:
+        if isinstance(p, dict) and p.get("image_paroles"):
+            morceaux = _PAROLE_OU_REPLIQUE.split(str(p["image_paroles"]))
+            for k in range(0, len(morceaux), 2):
+                morceaux[k] = motif.sub(remplacer, morceaux[k])
+            p["image_paroles"] = "".join(morceaux)
+
+
 def unifier_noms_d_objets(plans: list, fiches=()) -> tuple:
     """Le repli déterministe après le 2e échec du chat (jamais de 502, dsh3-14, 09/10) : (plans, {ancien : nouveau},
-    restants). Seuls les noms de elements[] changent, jamais le texte ; une fiche n'est jamais touchée (motif_fiche).
+    restants). Les noms de elements[] changent, et le texte de chaque plan hors répliques (J2, 11/10 : la forme du
+    groupe y devient le nom choisi, sans mot d'unicité) ; une fiche n'est jamais touchée (motif_fiche).
     Par nom de tête : les noms dont les identités s'emboîtent sont le même objet ; le nom choisi pour tout le groupe
     est le plus long candidat (_candidats) que le texte de CHAQUE plan du groupe qui nomme sa tête contient, sinon
     la forme la plus complète. Un nom court emboîté dans deux noms longs qui ne s'emboîtent pas (« boat », « red
     boat », « blue boat ») n'est pas fondu : il reste, dit dans `restants`. Un objet seul garde son nom, sauf si son
     texte n'en a qu'une forme plus courte emboîtée (« huge spaceship » écrit « spaceship »)."""
     plans = json.loads(json.dumps(plans or []))
-    unifies, restants = {}, []
+    unifies, restants, formes = {}, [], {}
     for tete, entrees in sorted(_objets_du_tableau(plans, fiches).items()):
         ids = {}
         for _k, nom in entrees:
@@ -2016,6 +2085,12 @@ def unifier_noms_d_objets(plans: list, fiches=()) -> tuple:
                 if nouveau != nom:
                     unifies[nom] = nouveau
                     e["nom"] = nouveau
+        # J2 (film 09cbb68b, 11/10) : le texte aussi, hors répliques. Une forme du groupe y devient le nom choisi,
+        # sans son mot d'unicité (« the only lantern » : « the lantern ») ; une forme qui dit un état le garde.
+        for _k, nom in entrees:
+            forme = _sans_article_ni_unicite(nom)
+            formes.setdefault(forme.casefold(), choisi if _sans_etat(forme) == forme else forme)
+    _reecrire_formes(plans, formes)
     for k, p in enumerate(plans, 1):
         texte = sans_paroles(str(p.get("image_paroles") or ""))
         for e in p.get("elements") or []:
@@ -2026,18 +2101,27 @@ def unifier_noms_d_objets(plans: list, fiches=()) -> tuple:
     return plans, unifies, restants
 
 
-def fiche_objet_clef(nom: str) -> dict:
+def fiche_objet_clef(nom: str, collisions=None) -> dict:
     """La fiche d'objet clef de ce nom : celle d'un tournage d'avant si elle existe (même
-    objet d'un film à l'autre, rien à refaire), sinon une neuve, encore sans image."""
+    objet d'un film à l'autre, rien à refaire), sinon une neuve, encore sans image.
+    Plusieurs fiches de même clé (J2, 11/10 : « lantern » et « the only lantern ») : la plus ancienne (`cree_le`),
+    aucune n'est retirée ; la collision va dans `collisions` ({cle, gardee, autres}) quand la liste est donnée."""
     cle = cle_objet(nom)
     racine = DOSSIER_FICHES
+    memes = []
     for dossier in sorted(racine.iterdir()) if racine.is_dir() else []:
         try:
             f = fiche_lire(dossier.name)
         except ValueError:
             continue
         if f.get("genre") == "objet" and f.get("vues") and cle_objet(f["nom"]) == cle:
-            return f
+            memes.append(f)
+    if memes:
+        gardee = min(memes, key=lambda f: str(f.get("cree_le") or ""))
+        if len(memes) > 1 and collisions is not None:
+            collisions.append({"cle": cle, "gardee": gardee["id"],
+                               "autres": [f["id"] for f in memes if f is not gardee]})
+        return gardee
     fiche = fiche_creer(nom[:FICHE_NOM_MAX], nom[:FICHE_DESCRIPTION_MAX], "objet")
     fiche["vues"] = True
     _fiche_ecrire(fiche)
@@ -2192,22 +2276,51 @@ def motif_fiche(nom: str) -> str:
     return "(?:" + exact + "|" + _TETE_DE_PHRASE + _lettre_de_nom(autre) + reste + r")(?!\w)"
 
 
-def noms_en_etiquettes(texte: str, fiches: list, ancrees=()) -> str:
+_ARTICLE_DEVANT = r"(?:(?<![\w<])(?:[Tt]he|[Aa]n?)\s+)?"
+
+
+def _proteges_du_texte(texte: str, proteges) -> list:
+    """[(début, fin, nom)] des noms protégés (lieux, autres éléments) dans `texte` : mots entiers, sans casse ; un
+    lieu garde ses mots (« lantern-room » s'écrit « lantern room »)."""
+    places = []
+    for p in dict.fromkeys(" ".join(str(p or "").replace("-", " ").split()) for p in proteges or ()):
+        if p:
+            motif = r"(?<!\w)" + r"[\s-]+".join(map(re.escape, p.split())) + r"(?!\w)"
+            places += [(m.start(), m.end(), p) for m in re.finditer(motif, texte, re.I)]
+    return places
+
+
+def noms_en_etiquettes(texte: str, fiches: list, ancrees=(), proteges=()) -> str:
     """Chaque nom de fiche devient son étiquette, hors des répliques (<d>…</d>, dites mot pour mot) ;
     la première fois, « … shown in <Picture 1> » pour les fiches de `ancrees` (sur l'image de départ).
-    Une fiche sans étiquette garde son nom. Majuscule en début de phrase ou de plan."""
+    Une fiche sans étiquette garde son nom. Majuscule en début de phrase ou de plan.
+    J1 (film 09cbb68b, 11/10) : une seule passe, le nom le plus long d'abord, jamais dans une étiquette déjà posée
+    (« the black the dark bronze candle lantern shown in <Picture 1> with a handle ») ; l'article qui précède le nom
+    est avalé quand l'étiquette en a un (« the the wooden spiral staircase ») ; un nom pris dans un nom protégé plus
+    long (`proteges` : les lieux du film, les noms des éléments) reste tel quel (« the lantern room »), sauf si ce
+    nom protégé est le même objet que la fiche (même identité sans article, unicité ni état : « the only lantern »)."""
     vues = set()
     morceaux = _REPLIQUE_D.split(str(texte or ""))
-    for f in sorted((f for f in fiches if f.get("etiquette_h3")), key=lambda f: -len(f["nom"])):
-        motif = re.compile(motif_fiche(f["nom"]))
-        for k in range(0, len(morceaux), 2):
-            def remplacer(m, f=f):
-                e = f["etiquette_h3"]
-                if f["id"] in ancrees and f["id"] not in vues:
-                    e += " shown in <Picture 1>"
-                vues.add(f["id"])
-                return e
-            morceaux[k] = motif.sub(remplacer, morceaux[k])
+    avec = sorted((f for f in fiches if f.get("etiquette_h3")), key=lambda f: -len(f["nom"]))
+    motif = re.compile("|".join(
+        "(?P<f%d>%s(?P<n%d>%s))" % (i, _ARTICLE_DEVANT if _ARTICLE_OBJET.match(f["etiquette_h3"]) else "", i,
+                                     motif_fiche(f["nom"]))
+        for i, f in enumerate(avec))) if avec else None
+    for k in range(0, len(morceaux), 2) if motif else ():
+        places = _proteges_du_texte(morceaux[k], proteges)
+
+        def remplacer(m, places=places):
+            i = int(m.lastgroup[1:])
+            f, (debut, fin) = avec[i], m.span("n%d" % i)
+            if any(a < fin and debut < b and (a < debut or fin < b) and _identite_objet(p) != _identite_objet(f["nom"])
+                   for a, b, p in places):
+                return m.group(0)
+            e = f["etiquette_h3"]
+            if f["id"] in ancrees and f["id"] not in vues:
+                e += " shown in <Picture 1>"
+            vues.add(f["id"])
+            return e
+        morceaux[k] = motif.sub(remplacer, morceaux[k])
     for k in range(0, len(morceaux), 2):
         morceaux[k] = re.sub(r"(^|[.!?]\s+|\]\s+|:\s+)the\b" if k == 0 else r"([.!?]\s+|\]\s+|:\s+)the\b",
                              lambda m: m.group(1) + "The", morceaux[k])
@@ -5562,8 +5675,12 @@ def preparer(payload: dict, graine_hasard=None) -> dict:
         premier = _PLAN_SUIVANT.split(image_paroles, 1)[0]
         ancrees = {f["id"] for f in fiches if _norme_replique(f["nom"]) not in absents
                    and re.search(motif_fiche(f["nom"]), premier)} if bords else set()
-        image_paroles = noms_en_etiquettes(image_paroles, fiches, ancrees)
-        ambiance = noms_en_etiquettes(ambiance, fiches)
+        # J1 d (11/10) : un nom de fiche pris dans un lieu du film (`lieux`, film_auto) ou dans le nom d'un autre
+        # élément (ceux du plan, `noms_du_film` pour le maître et les plans dépliés) n'est pas étiqueté.
+        proteges = [str(x) for x in list(payload.get("lieux") or []) + list(payload.get("noms_du_film") or [])
+                    + [e.get("nom") for e in elements if isinstance(e, dict)] if x]
+        image_paroles = noms_en_etiquettes(image_paroles, fiches, ancrees, proteges)
+        ambiance = noms_en_etiquettes(ambiance, fiches, proteges=proteges)
     texte = invite(image_paroles, ambiance, payload.get("musique", ""), langue, "(S1)",
                    # Rubriques du mode références, dans l'ordre de la consigne de MiniMax
                    # (skills/h3-prompt-writing/SKILL.md).

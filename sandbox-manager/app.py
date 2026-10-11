@@ -6530,8 +6530,8 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     plans, scissions = await _scinder_repliques(plans)
     # 03/10, propriétaire : « les attributs sont toujours avec des images, jamais en texte ».
     plans, tenues = video_h3.sans_tenue_du_texte(plans, scenario)
-    # Point 5, étape 0 : un nom par objet, choisi par le code dans elements[] (le texte n'est pas réécrit) ; ce qui
-    # reste va au journal du film (noms_restants), jamais un 502.
+    # Point 5, étape 0 : un nom par objet, choisi par le code dans elements[] et, depuis J2 (11/10), dans le texte
+    # hors répliques ; ce qui reste va au journal du film (noms_restants), jamais un 502.
     plans, unifies, restants = video_h3.unifier_noms_d_objets(plans, noms_fiches)
     # G4 : une hauteur non écrite, lue sur les plans rendus (après la relecture) ; au journal du film seulement.
     hauteur_absente = [{"plan": k, "nom": n, "sens": s, "debut": d, "fin": fi}
@@ -7006,6 +7006,15 @@ def _refus_sans_carte(bloques: list) -> JSONResponse:
         "blocked_reasons": bloques})
 
 
+def _proteges_du_corps(corps: dict, plans: list) -> dict:
+    """J1 d (dsh3-14, 11/10) : les lieux du film (`lieux`, optionnel, film_auto) et les noms des éléments des plans,
+    où un nom de fiche n'est pas étiqueté (video_h3.noms_en_etiquettes). Sans `lieux` (la page) : les éléments seuls."""
+    lieux = corps.get("lieux")
+    if lieux is not None and (not isinstance(lieux, list) or not all(isinstance(x, str) for x in lieux)):
+        raise ValueError("Lieux illisibles : une étiquette de lieu par plan.")
+    return {"lieux": lieux or [], "noms_du_film": [n for p in plans for n in video_h3.noms_des_elements(p)]}
+
+
 async def _avec_objets_clefs(plans: list, corps: dict) -> dict:
     """Ajoute aux fiches du scénario celles de ses objets clefs (`video_h3.objets_clefs`),
     tant qu'elles tiennent avec l'image de départ dans les neuf images de H3 : sans
@@ -7026,10 +7035,11 @@ async def _avec_objets_clefs(plans: list, corps: dict) -> dict:
     # Point 5 (dsh3-14, 09/10) : un objet nommé sans fiche et pas à l'image au début de son plan a sa carte avant
     # le clip ; sans place ou sans image, le plan est bloqué (note["bloques"], _refus_sans_carte).
     requis = controle_h3.objets_requis(plans, [f["nom"] for f in fiches])
+    collisions = []
     for nom in video_h3.objets_clefs(plans, [f["nom"] for f in fiches], place, du_chat,
                                      requis=[n for _k, n in requis]):
         try:
-            fiche = video_h3.fiche_objet_clef(nom)
+            fiche = video_h3.fiche_objet_clef(nom, collisions)
             if not fiche.get("images"):
                 image = await _image_du_studio(video_h3.fiche_demande_image(fiche, video_h3.ANGLE_DEPART))
                 fiche = video_h3.fiche_poser_image(fiche["id"], video_h3.ANGLE_DEPART, image)
@@ -7040,6 +7050,8 @@ async def _avec_objets_clefs(plans: list, corps: dict) -> dict:
         note["ajoutes"].append({"nom": nom, "fiche": fiche["id"]})
     if note["ajoutes"]:
         corps["fiches"] = ids
+    if collisions:   # J2 : deux fiches d'objet pour un même nom ; la plus ancienne sert, aucune n'est retirée
+        note["collisions"] = collisions
     faites = {video_h3.cle_objet(a["nom"]) for a in note["ajoutes"]}
     erreurs = {video_h3.cle_objet(s["nom"]): s["erreur"] for s in note["sans_fiche"]}
     bloques = [{"plan": k, "element": nom, "raison": "image de la carte impossible : " + erreurs[video_h3.cle_objet(nom)]
@@ -7303,10 +7315,15 @@ async def _depart_controle(plan: dict, corps: dict, dessins: Optional[list] = No
         if not fautes:
             note["garde"] = True
             return d
-        if meilleur is None or len(fautes) < len(meilleur[0]):
+        # J5 (dsh3-14, 11/10) : les fautes graves d'abord (video_h3.faute_de_depart_grave), puis leur nombre ; le
+        # premier à égalité
+        note["graves"] = sum(video_h3.faute_de_depart_grave(f, plan) for f in fautes)
+        if meilleur is None or (note["graves"], len(fautes)) < (meilleur[2]["graves"], len(meilleur[0])):
             meilleur = (fautes, d, note)
         corps["a_eviter"] = (list(plan.get("a_eviter_depart") or []) + fautes)[:video_h3.A_EVITER_MAX]
     meilleur[2]["garde"] = True
+    if meilleur[2]["graves"]:   # chaque dessin a une faute grave : dit au journal du film (« depart_grave »)
+        meilleur[2]["depart_grave"] = True
     return meilleur[1]
 
 
@@ -7886,13 +7903,15 @@ async def video_h3_maitre(request: Request, authorization: Optional[str] = Heade
     try:
         m = video_h3.texte_maitre(anglais, longueur)
         payload = dict(video_h3.payload_maitre(a_tourner[0]["payload"], plans[0].get("description_depart", "")),
-                       image_paroles=m["texte"], ambiance=m["ambiance"], longueur=longueur, camera=None)
+                       image_paroles=m["texte"], ambiance=m["ambiance"], longueur=longueur, camera=None,
+                       **_proteges_du_corps(corps, plans))
         await _etiquettes_assurer(payload.get("fiches") or [payload.get("fiche")])
         plan = video_h3.preparer(payload)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     plan["resume_public"].update(texte_client=m["texte"], traduit_en_anglais=any(t.get("traduit") for t in a_tourner),
                                  dessins_depart=dessins,
+                                 **({"collisions_fiches": objets["collisions"]} if objets.get("collisions") else {}),
                                  maitre={"plans": anglais, "debuts_s": m["debuts_s"], "longueur": longueur,
                                          "commun": {k: commun.get(k) for k in ("fiche", "fiches", "langue",
                                                                                "langues", "definition")},
@@ -7946,6 +7965,10 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
     if not isinstance(corrections, dict) or not all(isinstance(v, list) for v in corrections.values()):
         raise HTTPException(400, "Corrections illisibles : {plan : [fautes]}.")
     corrections = {str(n): [str(x) for x in v if x] for n, v in corrections.items()}
+    try:
+        lieux = _proteges_du_corps(corps, [])["lieux"]
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     corriges = {}
     fiches_film =[f for f in (maitre["commun"].get("fiches") or [maitre["commun"].get("fiche")]) if f]
     # Point 5 (revue dsh3-14, 09/10) : /deplier juge sur la liste que /maitre a vérifiée (maitre["requis"]), jamais
@@ -8023,7 +8046,9 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
                            camera=plans[k].get("camera"), definition=definition,
                            longueur=plans[k].get("longueur") or video_h3.LONGUEUR_PAR_DEFAUT,
                            # Le plan ne reçoit que les fiches qu'il nomme ; chacun garde son (Sx) du film (W2c).
-                           locuteurs_film=list(fiches_film))
+                           locuteurs_film=list(fiches_film),
+                           # J1 d : ses lieux et ses éléments, où un nom de fiche n'est pas étiqueté
+                           lieux=lieux, noms_du_film=video_h3.noms_des_elements(plans[k]))
             # Les photos des fiches avec l'image de départ, quand elles tiennent (comme un plan « coupe »
             # parti de son image, _scenario_prepare). Audit du 04/10 : en « premiere », H3 ne recevait que
             # l'image du maître, jamais les fiches (demandes du propriétaire du 29/09 et du 03/10). Le

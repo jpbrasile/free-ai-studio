@@ -354,7 +354,74 @@ def test_un_chat_en_panne_au_montage_n_arrete_pas_le_film(fa, tmp_path):
     fa.Film(etat, tmp_path, studio, chat_en_panne, dormir=lambda s: None).derouler()
     assert etat["statut"] == "fini", etat["erreur"]
     assert "lieux" not in next(x for m, c, x in studio.appels if c == "/video-h3/montage")
-    assert any(j["etape"] == "lieux_sans_chat" and "429" in j["erreur"] for j in etat["journal"])
+    # J1 d (11/10) : les lieux sont demandés après le découpage ; la panne y est notée, le montage ne redemande pas
+    assert any(j["etape"] == "lieux_absents" and "429" in j["erreur"] for j in etat["journal"])
+    assert etat["lieux"] is None
+
+
+def _chat_compte_lieux(reponse):
+    appels = []
+
+    def chat_lieux(consigne):
+        if "label of its place" in consigne:
+            appels.append(consigne)
+            return reponse
+        return chat(consigne)
+    return chat_lieux, appels
+
+
+def test_les_lieux_se_calculent_une_fois_apres_le_decoupage_et_partent_au_maitre_et_au_depliage(fa, tmp_path):
+    """J1 d (dsh3-14, 11/10) : un seul appel, etat["lieux"] ; /maitre et /deplier les reçoivent, le montage aussi."""
+    chat_lieux, appels = _chat_compte_lieux('{"lieux": ["lantern-room", "lantern-room", "quay", "quay"]}')
+    studio = FauxStudio()
+    etat = fa.nouvel_etat("Oscar allume le phare. Un bateau rentre au port.")
+    fa.Film(etat, tmp_path, studio, chat_lieux, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert len(appels) == 1 and etat["lieux"] == ["lantern-room", "lantern-room", "quay", "quay"]
+    assert next(x for m, c, x in studio.appels if c == "/video-h3/maitre")["lieux"] == etat["lieux"]
+    assert all(x["lieux"] == etat["lieux"] for m, c, x in studio.appels if c.endswith("/deplier"))
+    assert next(x for m, c, x in studio.appels if c == "/video-h3/montage")["lieux"] == etat["lieux"]
+
+
+def test_une_reponse_incomplete_des_lieux_est_notee_et_le_film_continue_sans(fa, tmp_path):
+    chat_lieux, appels = _chat_compte_lieux('{"lieux": ["phare"]}')
+    studio = FauxStudio()
+    etat = fa.nouvel_etat("Oscar allume le phare. Un bateau rentre au port.", essai=True)
+    fa.Film(etat, tmp_path, studio, chat_lieux, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert len(appels) == 1 and etat["lieux"] is None
+    assert any(j["etape"] == "lieux_absents" for j in etat["journal"])
+    assert all("lieux" not in x for m, c, x in studio.appels if c in ("/video-h3/maitre", "/video-h3/montage"))
+
+
+def test_un_etat_d_avant_les_lieux_les_demande_au_montage_comme_avant(fa, tmp_path):
+    """Un film d'avant le 11/10 repris au montage : pas de clé « lieux », un appel au montage, comme avant."""
+    chat_lieux, appels = _chat_compte_lieux('{"lieux": ["phare", "phare"]}')
+    studio = FauxStudio()
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True)
+    fa.Film(etat, tmp_path, studio, chat_lieux, dormir=lambda s: None).derouler()
+    source = json.loads(json.dumps(etat))
+    source.pop("lieux")
+    repris = fa.reprendre_de(source, "montage")
+    assert "lieux" not in repris
+    appels.clear()
+    studio2 = FauxStudio()
+    studio2.jobs = studio.jobs
+    fa.Film(repris, tmp_path, studio2, chat_lieux, dormir=lambda s: None).derouler()
+    assert repris["statut"] == "fini", repris["erreur"]
+    assert len(appels) == 1
+    assert next(x for m, c, x in studio2.appels if c == "/video-h3/montage")["lieux"] == ["phare", "phare"]
+
+
+def test_une_reprise_au_decoupage_recalcule_les_lieux_au_maitre_les_garde(fa, tmp_path):
+    chat_lieux, appels = _chat_compte_lieux('{"lieux": ["phare", "phare"]}')
+    studio = FauxStudio()
+    etat = fa.nouvel_etat("Oscar allume le phare.", essai=True)
+    fa.Film(etat, tmp_path, studio, chat_lieux, dormir=lambda s: None).derouler()
+    assert etat["lieux"] == ["phare", "phare"]
+    assert "lieux" not in fa.reprendre_de(etat, "decoupage")
+    assert fa.reprendre_de(etat, "maitre")["lieux"] == ["phare", "phare"]
+    assert fa.reprendre_de(etat, "deplier")["lieux"] == ["phare", "phare"]
 
 
 def test_l_essai_a_blanc_va_du_texte_au_film_par_les_routes_du_studio(fa, tmp_path):

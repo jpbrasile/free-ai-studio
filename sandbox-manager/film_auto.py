@@ -497,6 +497,26 @@ class Film:
         if hauteurs:
             self.noter("hauteur_absente", elements=hauteurs)
         self.noter("decoupage", plans=len(self.etat["plans"]), **ligne)
+        self._lieux()
+
+    def _lieux(self):
+        """Le lieu de chaque plan, une fois après le découpage (J1 d, dsh3-14, 11/10) : le maître et les plans
+        dépliés n'étiquettent pas un nom de fiche pris dans un lieu (« lantern » dans « lantern room », film
+        09cbb68b), le montage y pose son fond. Chat en panne ou réponse incomplète : « lieux_absents », None, et
+        le film continue sans cette protection (ni 502 ni nouvel essai)."""
+        plans = self.etat.get("plans") or []
+        liste = "\n".join("%d. %s" % (k + 1, p.get("image_paroles") or "") for k, p in enumerate(plans))
+        lieux, erreur = None, ""
+        try:
+            lieux = lire_lieux(self.chat(CONSIGNE_LIEUX % liste), len(plans))
+        except Exception as exc:   # noqa: BLE001 -- le chat lève HTTPException (429, 502, 503)
+            erreur = str(getattr(exc, "detail", exc))[:200]
+        self.etat["lieux"] = lieux
+        if not lieux:
+            self.noter("lieux_absents", **({"erreur": erreur} if erreur else {}))
+
+    def _avec_lieux(self, corps: dict) -> dict:
+        return dict(corps, lieux=self.etat["lieux"]) if self.etat.get("lieux") else corps
 
     def _plan_de_sequence(self, k: int, s: dict) -> dict:
         """Une séquence = un plan du maître, déplié en un clip de 15 s. Le découpage du Studio la
@@ -564,9 +584,9 @@ class Film:
             # Chaque essai repart sans forcer : le Studio refait l'image de départ à chaque appel, et
             # un tournage forcé tournait une image que les règles n'avaient jamais vue.
             forcer = False
-            corps = dict(self._commun(fiches), plans=plans, ou="maison",
-                         definition=r.get("definition_maitre") or r["definition"],
-                         longueur_maitre=r["longueur_maitre"], forcer=forcer)
+            corps = self._avec_lieux(dict(self._commun(fiches), plans=plans, ou="maison",
+                                          definition=r.get("definition_maitre") or r["definition"],
+                                          longueur_maitre=r["longueur_maitre"], forcer=forcer))
             code, rendu = self._poster_maitre(corps, marque)
             plans = corps["plans"]
             # Film 5 relancé, 04/10 : « l'image de départ montre une rue asphaltée en ville et non un
@@ -655,6 +675,12 @@ class Film:
         dessins = source.get("dessins_depart") if isinstance(source, dict) else None
         if dessins:
             self.noter("maitre_depart_dessins", code=code, dessins=dessins, **(marque or {}))
+            graves = [x for x in dessins if isinstance(x, dict) and x.get("depart_grave")]
+            if graves:   # J5 (11/10) : aucun dessin sans faute grave ; le moins grave est parti
+                self.noter("depart_grave", dessins=graves, **(marque or {}))
+        collisions = source.get("collisions_fiches") if isinstance(source, dict) else None
+        if collisions:   # J2 (11/10) : deux fiches d'objet pour un même nom ; la plus ancienne a servi
+            self.noter("fiches_collision", collisions=collisions, **(marque or {}))
         return code, rendu
 
     def _raccourcir(self, plans: list, longueur: int) -> list:
@@ -699,8 +725,8 @@ class Film:
         refus = []
         for m in candidats:
             code, d = self.appel("POST", "/video-h3/maitre/%s/deplier" % m["job"],
-                                 {"definition": self.etat["reglages"]["definition"], "ou": "maison",
-                                  "forcer": m["verdict"] != "ok", "retoucher": True})
+                                 self._avec_lieux({"definition": self.etat["reglages"]["definition"], "ou": "maison",
+                                                   "forcer": m["verdict"] != "ok", "retoucher": True}))
             if code == 200:
                 break
             detail = str((d or {}).get("detail") if isinstance(d, dict) else d)[:600]
@@ -738,9 +764,9 @@ class Film:
             vues = [d for d in c["defauts"] or [] if not DERIVE_DE_LUMIERE.match(str(d or ""))]
             while c["verdict"] != "ok" and c["essais"] < ESSAIS_PLAN:
                 r = self.route("POST", "/video-h3/maitre/%s/deplier" % m["job"],
-                               {"definition": self.etat["reglages"]["definition"], "ou": "maison",
-                                "forcer": m["verdict"] != "ok", "plans": [k + 1], "retoucher": True,
-                                "remarques": {str(k + 1): vues}})
+                               self._avec_lieux({"definition": self.etat["reglages"]["definition"], "ou": "maison",
+                                                 "forcer": m["verdict"] != "ok", "plans": [k + 1], "retoucher": True,
+                                                 "remarques": {str(k + 1): vues}}))
                 autre = dict(self._juge(r["clips"][0]), job=r["clips"][0])
                 vues += [d for d in autre["defauts"] or [] if d not in vues and not DERIVE_DE_LUMIERE.match(str(d))]
                 c["essais"] += 1
@@ -801,7 +827,7 @@ class Film:
                          "remarques": {str(k + 1): remarques}}
                 if corrections:
                     corps["corrections"] = {str(k + 1): corrections}
-                r = self.route("POST", "/video-h3/maitre/%s/deplier" % m["job"], corps)
+                r = self.route("POST", "/video-h3/maitre/%s/deplier" % m["job"], self._avec_lieux(corps))
                 autre = dict(self._juge(r["clips"][0]), job=r["clips"][0])
                 autre.update(coupe_utile(autre, suite=c.get("suite")))
                 self._identite_vers_image(k, autre["details"])
@@ -904,7 +930,10 @@ class Film:
         coupes = {c["job"]: c["coupe_s"] for c in self.etat["clips"] if c.get("coupe_s")}
         plans = self.etat.get("plans") or []
         lieux = None
-        if len(plans) == len(self.etat["clips"]):
+        if "lieux" in self.etat:
+            # calculés après le découpage (_lieux) ; None = déjà absents, pas de nouvel appel
+            lieux = self.etat["lieux"] if len(plans) == len(self.etat["clips"]) else None
+        elif len(plans) == len(self.etat["clips"]):   # un état d'avant le 11/10 : comme avant
             liste = "\n".join("%d. %s" % (k + 1, p.get("image_paroles") or "") for k, p in enumerate(plans))
             # Un chat en panne (quota, délai) ne doit pas arrêter le film au montage (relecture du 05/10) :
             # sans lieux, chaque clip garde son son, comme avant le fond continu.
@@ -1036,7 +1065,7 @@ def _rang(c: dict) -> tuple:
 # ni découpage, ni image de départ, ni maître, environ 5 min au lieu de 15).
 ETAPES_DEPART = ("decoupage", "maitre", "deplier", "montage")
 # Ce que chaque étape écrit dans l'état ; ce qui suit l'étape de départ est retiré de la copie.
-_PRODUITS = {"personnages": ("fiches",), "sequences": ("sequences",), "decoupage": ("plans",),
+_PRODUITS = {"personnages": ("fiches",), "sequences": ("sequences",), "decoupage": ("plans", "lieux"),
              "musique_lancee": ("musique",), "maitre": ("maitres", "maitre", "maitre_choisi", "tentatives_maitre"),
              "deplier": ("clips", "tentatives_deplier"), "montage": ("film_monte",), "agrandir": ("film_4k",), "musique": ("film",)}
 

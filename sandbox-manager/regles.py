@@ -112,12 +112,13 @@ def position(debut: str):
     return (profondeur, cote) if profondeur and cote else None
 
 
-def en_francais(plan: dict) -> list:
-    """Les cases du plan où il reste du français hors des répliques (règle 0)."""
+def en_francais(plan: dict, noms=()) -> list:
+    """Les cases du plan où il reste du français hors des répliques (règle 0). `noms` : les noms des fiches du film,
+    gardés tels quels (J4, film 09cbb68b, 11/10 : « le vieux gardien de phare » dans la case « the lantern »)."""
     cases = [("le texte", plan.get("image_paroles", "")), ("l'ambiance", plan.get("ambiance", ""))]
     for e in plan.get("elements") or []:
         cases.append(("« %s »" % e.get("nom", ""), " ".join(str(e.get(k, "")) for k in video_h3.TABLEAU_CHAMPS)))
-    return [ou for ou, t in cases if video_h3.reste_du_francais(t)]
+    return [ou for ou, t in cases if video_h3.reste_du_francais(t, noms)]
 
 
 def _cle(nom: str) -> str:
@@ -583,7 +584,7 @@ def regles_texte(plans: list, continuite: dict, fiches: list, langues=None, lang
     rapport = []
     for k, plan in enumerate(plans, 1):
         r = {}
-        restes = en_francais(plan)
+        restes = en_francais(plan, [f["nom"] for f in fiches or [] if f.get("nom")])
         r[0] = resultat(not restes, ("Reste du français dans " + ", ".join(restes) + ".") if restes else "")
         presents = [e for e in plan.get("elements") or [] if present_au_debut(e)]
         if not plan.get("elements"):

@@ -9548,7 +9548,8 @@ def test_le_decoupage_redemande_un_nom_par_objet_puis_choisit_sans_502(h3, monke
     assert "one object is named" in d["redemande"] and "uniqueness word" in d["redemande"]
     assert d["noms_unifies"] == {"the only small silver capsule": "the capsule", "the open capsule": "the capsule"}
     assert [p["elements"][0]["nom"] for p in d["plans"]] == ["the capsule", "the capsule"]
-    assert "the only small silver capsule" in d["plans"][0]["image_paroles"]   # le texte n'est pas réécrit
+    # J2 (11/10) : le texte aussi dit le nom choisi
+    assert d["plans"][0]["image_paroles"] == "Wide shot. On the table, the capsule glows."
     assert "noms_restants" not in d
 
 
@@ -10075,3 +10076,181 @@ def test_deja_en_vue_une_seule_tournure_pour_le_tour_et_le_film(h3):
                          {"nom": "a cup", "debut": "in her hand", "mouvement": "is raised"}]}
     assert v.objets_deja_en_vue(plan, ["large lamp", "rope", "boat", "cup", "absent"]) == [
         ("large lamp", "the large lamp", True), ("cup", "a cup", False)]
+
+
+# --- SPEC J (dsh3-14, 11/10) : film 09cbb68bd5cd, ses vraies entrées (fixtures/film_09cb.json) --------------------
+FILM_09CB = json.loads((Path(__file__).parent / "fixtures" / "film_09cb.json").read_text(encoding="utf-8"))
+GARDIEN = "le vieux gardien de phare"
+
+
+def _fiches_09cb(v):
+    """Les 5 fiches du maître 95d1c09d, recréées dans le dossier du test (même nom, genre, étiquette)."""
+    ids = []
+    for f in FILM_09CB["fiches"]:
+        neuve = v.fiche_creer(f["nom"], f["nom"], f["genre"] or "personne")
+        v.fiche_poser_etiquette(neuve["id"], f["etiquette_h3"])
+        ids.append(neuve["id"])
+    return ids
+
+
+def _maitre_09cb(v, **autres):
+    """Le texte intégré que preparer fait du vrai maître (mode premiere, plan 1 de départ)."""
+    plan1 = FILM_09CB["plans"][0]
+    p = v.preparer(demande(mode="premiere", images=[PNG], image_paroles=FILM_09CB["maitre_texte_client"],
+                           description_premiere=FILM_09CB["maitre_description_depart"], fiches=_fiches_09cb(v),
+                           elements=plan1["elements"], **autres))
+    invite = p["resume_public"]["invite"]
+    return invite.split("integrated_multimodal_description: ", 1)[1].split("\n\noverall_soundscape", 1)[0]
+
+
+def test_j1_le_texte_envoye_du_maitre_avait_les_quatre_fautes():
+    """Le texte réellement envoyé (95d1c09d) : la fixture garde les fautes que les tests suivants ôtent."""
+    envoye = FILM_09CB["maitre_envoye"]
+    assert envoye.count("the the ") == 3 and envoye.count("lanternlantern") == 4
+    assert "the black the dark bronze" in envoye and "candle lantern room" in envoye
+
+
+def test_j1_un_nom_dans_un_autre_n_est_pas_recopie(h3):
+    """J1 a : « the only lantern » et « lantern » gardés tous deux faisaient « the only lanternlantern »."""
+    v = h3.video_h3
+    sujets = [("the only lantern", "French"), ("lantern", "French")]
+    assert v.attribuer_repliques("He holds the only lantern.", sujets, garder_noms=True,
+                                 objets={0: "objet", 1: "objet"}) == "He holds the only lantern."
+    assert v.attribuer_repliques("He holds the only lantern.", sujets, objets={0: "objet", 1: "objet"}
+                                 ).count("<Subject") == 1
+
+
+def test_j1_une_seule_passe_et_l_article_avale(h3):
+    """J1 b, c : l'étiquette posée n'est jamais relue ; « the » devant le nom n'est pas doublé."""
+    v = h3.video_h3
+    fiches = [{"id": "a", "nom": "the only lantern", "etiquette_h3": "the black lantern with a handle"},
+              {"id": "b", "nom": "lantern", "etiquette_h3": "the dark bronze candle lantern"},
+              {"id": "c", "nom": "spiral staircase", "etiquette_h3": "the wooden spiral staircase"}]
+    assert v.noms_en_etiquettes("holding the only lantern", fiches, {"a", "b"}) == \
+        "holding the black lantern with a handle shown in <Picture 1>"
+    assert v.noms_en_etiquettes("at the foot of the spiral staircase. The spiral staircase stands.", fiches) == \
+        "at the foot of the wooden spiral staircase. The wooden spiral staircase stands."
+    assert v.noms_en_etiquettes("Now a lantern hangs", fiches) == "Now the dark bronze candle lantern hangs"
+
+
+def test_j1_un_nom_pris_dans_un_lieu_ou_un_autre_element_reste(h3):
+    """J1 d : « the lantern room » (un lieu) ou « the lantern hook » (un autre élément) restent ; « the only
+    lantern », même objet que « lantern », prend l'étiquette."""
+    v = h3.video_h3
+    fiches = [{"id": "b", "nom": "lantern", "etiquette_h3": "the dark bronze candle lantern"}]
+    texte = "In the lantern room, the lantern hangs on the lantern hook."
+    assert v.noms_en_etiquettes(texte, fiches) == \
+        "In the dark bronze candle lantern room, the dark bronze candle lantern hangs on the dark bronze candle " \
+        "lantern hook."
+    assert v.noms_en_etiquettes(texte, fiches, proteges=["lantern-room", "the lantern hook", "the only lantern"]) \
+        == "In the lantern room, the dark bronze candle lantern hangs on the lantern hook."
+
+
+def test_j1_le_vrai_maitre_sans_the_the_ni_lanternlantern(h3):
+    """Les vraies entrées du maître : plus de « the the », de « lanternlantern », d'étiquette dans une étiquette.
+    Avec un lieu « lantern-room », « lantern room » reste ; sans lieu, le nom de la salle prend encore l'étiquette.
+    Les vrais lieux de ce film (montage : « lighthouse-staircase » ×2) ne nomment pas la salle : pas protégée."""
+    v = h3.video_h3
+    sans = _maitre_09cb(v)
+    for t in (sans, _maitre_09cb(v, lieux=["lighthouse-base", "lantern-room"])):
+        assert "the the " not in t.lower() and "lanternlantern" not in t and "the black the" not in t
+        assert "shown in <Picture 1> with a handle" not in t
+    assert "lantern room" in _maitre_09cb(v, lieux=["lighthouse-base", "lantern-room"])
+    assert "candle lantern room" in sans
+    assert "candle lantern room" in _maitre_09cb(v, lieux=FILM_09CB["lieux"])
+
+
+def test_j2_un_mot_d_unicite_ne_fait_pas_une_autre_cle(h3):
+    v = h3.video_h3
+    assert v.cle_objet("the only lantern") == v.cle_objet("the lantern") == v.cle_objet("lantern") == "lantern"
+    assert v.cle_objet("le vieux gardien de phare") == "vieux gardien de phare"   # l'article français, comme avant
+    assert v.cle_objet("the single red balloon") == "red balloon"
+
+
+def test_j2_deux_fiches_d_une_cle_la_plus_ancienne_sert_aucune_n_est_retiree(h3):
+    v = h3.video_h3
+    neuve = v.fiche_objet_clef("the only lantern")
+    vieille = v.fiche_objet_clef("lantern hanger")   # une autre clé, vieillie à la main ci-dessous
+    vieille.update(nom="lantern", cree_le="2026-10-10 12:44:00")
+    v._fiche_ecrire(vieille)
+    neuve["cree_le"] = "2026-10-11 07:37:07"
+    v._fiche_ecrire(neuve)
+    collisions = []
+    assert v.fiche_objet_clef("the lantern", collisions)["id"] == vieille["id"]
+    assert collisions == [{"cle": "lantern", "gardee": vieille["id"], "autres": [neuve["id"]]}]
+    assert v.fiche_lire(neuve["id"])["nom"] == "the only lantern"   # jamais retirée
+
+
+def test_j2_le_decoupage_du_film_a_une_lanterne_et_son_texte_le_dit(h3):
+    """Le découpage de 09cbb68b : elements « the lantern », texte « the only lantern » ; le chat des objets lit le
+    texte. Après J2 : le texte dit « the lantern », et une seule lanterne à mettre en fiche."""
+    v = h3.video_h3
+    plans = FILM_09CB["plans"]
+    assert all("the only lantern" in p["image_paroles"] for p in plans)
+    nouveaux, unifies, _restants = v.unifier_noms_d_objets(plans, [GARDIEN])
+    assert unifies == {}
+    for p in nouveaux:
+        assert "only lantern" not in p["image_paroles"] and "holding the lantern upright" in p["image_paroles"]
+        assert "the lantern room" in p["image_paroles"] or "lantern room" not in p["image_paroles"]
+    du_chat = [{"nom": "the only lantern", "plans": {0, 1}, "bouge": {0, 1}}]
+    lanternes = [n for n in v.objets_clefs(nouveaux, [GARDIEN], 3, du_chat) if "lantern" in n]
+    assert len(lanternes) == 1
+
+
+def test_j4_le_nom_d_une_fiche_n_est_pas_du_francais(sandbox):
+    """Règle 0 sur « the lantern » : « le vieux gardien de phare » ×3 dans sa case ; c'est le nom d'une fiche."""
+    r = sandbox.regles
+    plan = FILM_09CB["plans"][0]
+    assert r.en_francais(plan) == ["« the lantern »"]
+    assert r.en_francais(plan, [GARDIEN]) == []
+    faux = dict(plan, elements=plan["elements"] + [{"nom": "the book", "debut": "posée sur la table avec le livre",
+                                                     "mouvement": "none", "fin": "on the table"}])
+    assert r.en_francais(faux, [GARDIEN]) == ["« the book »"]
+    rapport = r.regles_texte([plan], {}, [{"id": "x", "nom": GARDIEN, "genre": "personne"}])
+    assert "Reste du français" not in json.dumps(rapport, ensure_ascii=False)
+
+
+def test_j5_la_gravite_des_trois_vrais_dessins(h3):
+    v = h3.video_h3
+    plan = FILM_09CB["plans"][0]
+    fautes = [f[0] for f in FILM_09CB["dessins_fautes"]]
+    assert [v.faute_de_depart_grave(f, plan) for f in fautes] == [True, True, False]
+    assert not v.faute_de_depart_grave("The big lamp is on the left instead of the right.", plan)   # immobile
+    assert v.faute_de_depart_grave("A second man stands by the window.", plan)
+
+
+def test_j5_le_dessin_garde_n_est_plus_le_premier_a_egalite(h3, monkeypatch):
+    """09cbb68b : trois dessins à une faute ; le premier gardé (gardien loin de l'escalier). Grave d'abord : le 3e
+    (main gauche) part ; « four lamps » passe aussi avant une main."""
+    v = h3.video_h3
+
+    async def depart(corps):
+        return {"id": v.depart_poser(PNG), "image": PNG}
+    monkeypatch.setattr(h3, "_depart_redemande", depart)
+
+    def juge_de(listes):
+        reponses = iter(json.dumps({"ok": False, "fautes": f}) for f in listes)
+
+        async def juge(consigne, quoi="", images=None, modele=""):
+            return next(reponses)
+        return juge
+    plan = FILM_09CB["plans"][0]
+    monkeypatch.setattr(h3, "_chat_du_studio", juge_de(FILM_09CB["dessins_fautes"]))
+    notes = []
+    asyncio.run(h3._depart_controle(plan, {"texte": "x", "plan": 1}, notes))
+    assert [x["garde"] for x in notes] == [False, False, True] and [x["graves"] for x in notes] == [1, 1, 0]
+    assert not any(x.get("depart_grave") for x in notes)
+    # tous graves : le moins grave, puis le moins fautif, et « depart_grave »
+    n1, n2, _n3 = FILM_09CB["dessins_fautes"]
+    monkeypatch.setattr(h3, "_chat_du_studio", juge_de([n1 + n2, n2, n1]))
+    notes = []
+    asyncio.run(h3._depart_controle(plan, {"texte": "x", "plan": 1}, notes))
+    assert [x["garde"] for x in notes] == [False, True, False] and notes[1]["depart_grave"] is True
+
+
+def test_j1_les_lieux_du_corps_sont_optionnels_et_verifies(h3):
+    assert h3._proteges_du_corps({}, FILM_09CB["plans"][:1]) == {
+        "lieux": [], "noms_du_film": [GARDIEN, "the lantern", "the spiral staircase", "the big lamp"]}
+    assert h3._proteges_du_corps({"lieux": ["a", "b"]}, [])["lieux"] == ["a", "b"]
+    with pytest.raises(ValueError):
+        h3._proteges_du_corps({"lieux": "lantern-room"}, [])

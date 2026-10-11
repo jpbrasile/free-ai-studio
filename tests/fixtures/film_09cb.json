@@ -1,0 +1,123 @@
+{
+ "source": "film automatique 09cbb68bd5cd (11/10), maître 95d1c09d ; fiches de config/h3-fiches",
+ "fiches": [
+  {
+   "id": "7b3cf6310b37",
+   "nom": "le vieux gardien de phare",
+   "genre": null,
+   "etiquette_h3": "the elderly man with white beard",
+   "cree_le": "2026-10-08 15:29:57",
+   "vues": null
+  },
+  {
+   "id": "ec36c449e763",
+   "nom": "the only lantern",
+   "genre": "objet",
+   "etiquette_h3": "the black lantern with a handle",
+   "cree_le": "2026-10-11 07:37:07",
+   "vues": true
+  },
+  {
+   "id": "4a845e2847c8",
+   "nom": "lantern",
+   "genre": "objet",
+   "etiquette_h3": "the dark bronze candle lantern",
+   "cree_le": "2026-10-10 12:44:00",
+   "vues": true
+  },
+  {
+   "id": "54b1dca3e794",
+   "nom": "spiral staircase",
+   "genre": "objet",
+   "etiquette_h3": "the wooden spiral staircase",
+   "cree_le": "2026-10-10 12:44:04",
+   "vues": true
+  },
+  {
+   "id": "64d95563519f",
+   "nom": "the big lamp",
+   "genre": "objet",
+   "etiquette_h3": "the grey adjustable floor lamp",
+   "cree_le": "2026-10-10 14:08:12",
+   "vues": true
+  }
+ ],
+ "maitre_texte_client": "The same people in every shot; each shot takes place where its own text says. [Shot 1] Medium shot as dusk begins to fall outside over the sea. The camera follows the moving subject in a tracking shot with small amplitude at slow speed. Spiral staircase stands on the left, spanning from foreground to background. The big lamp stands unlit on the right in the middle ground. Le vieux gardien de phare stands at the foot of spiral staircase on the left in the foreground, facing right in profile, holding the only lantern upright by its handle in his right hand, switched off. Then le vieux gardien de phare climbs spiral staircase, stepping upward step by step, and reaches the top of spiral staircase, ending at the top of spiral staircase on the left in the background, standing, facing right in profile, holding the only lantern upright by its handle in his right hand, switched off. From 00:02.583, without a cut: Medium shot in the lantern room as twilight dims into night over the sea through the windows. The camera pushes in with small amplitude at slow speed. The spiral staircase stands on the left, spanning from foreground to background. The big lamp stands unlit on the right in the middle ground. A wooden table sits at the center in the middle ground. Le vieux gardien de phare stands at the top of the spiral staircase on the left in the background, facing right in profile, holding the only lantern upright by its handle in his right hand, switched off. Then le vieux gardien de phare walks to the wooden table at the center in the middle ground, lowers his right hand, and places the only lantern upright on the wooden table, ending at the center in the middle ground, standing, facing the big lamp on the right, with both hands resting at his sides.",
+ "maitre_envoye": "[Shot 1] Live-action, cinematic. The shot begins from <Picture 1>, preserving its people, their appearance, the setting and the composition: Medium shot as dusk begins to fall outside over the sea. The elderly man with white beard shown in <Picture 1> : at the foot of the the wooden spiral staircase shown in <Picture 1> on the left in the foreground, facing right in profile, holding the black the dark bronze candle lantern shown in <Picture 1> with a handle shown in <Picture 1> upright by its handle in his right hand, switched off. The the dark bronze candle lantern : on the left in the foreground, held upright by its handle in the right hand of the elderly man with white beard, switched off. The the wooden spiral staircase : on the left, spanning from foreground to background. The grey adjustable floor lamp shown in <Picture 1> : on the right in the middle ground, unlit. The same people in every shot; each shot takes place where its own text says. Medium shot as dusk begins to fall outside over the sea. The camera follows the moving subject in a tracking shot with small amplitude at slow speed. The wooden spiral staircase stands on the left, spanning from foreground to background. The grey adjustable floor lamp stands unlit on the right in the middle ground. The elderly man with white beard stands at the foot of the wooden spiral staircase on the left in the foreground, facing right in profile, holding the only lanternlantern upright by its handle in his right hand, switched off. Then the elderly man with white beard climbs the wooden spiral staircase, stepping upward step by step, and reaches the top of the wooden spiral staircase, ending at the top of the wooden spiral staircase on the left in the background, standing, facing right in profile, holding the only lanternlantern upright by its handle in his right hand, switched off. From 00:02.583, without a cut: Medium shot in the the dark bronze candle lantern room as twilight dims into night over the sea through the windows. The camera pushes in with small amplitude at slow speed. The the wooden spiral staircase stands on the left, spanning from foreground to background. The grey adjustable floor lamp stands unlit on the right in the middle ground. A wooden table sits at the center in the middle ground. The elderly man with white beard stands at the top of the the wooden spiral staircase on the left in the background, facing right in profile, holding the only lanternlantern upright by its handle in his right hand, switched off. Then the elderly man with white beard walks to the wooden table at the center in the middle ground, lowers his right hand, and places the only lanternlantern upright on the wooden table, ending at the center in the middle ground, standing, facing the grey adjustable floor lamp on the right, with both hands resting at his sides. Nobody speaks: every person keeps their lips closed.",
+ "maitre_description_depart": "Photo réaliste, cadrage paysage 16:9, image nette, début de la scène : Medium shot as dusk begins to fall outside over the sea. le vieux gardien de phare : at the foot of the spiral staircase on the left in the foreground, facing right in profile, holding the only lantern upright by its handle in his right hand, switched off. the lantern : on the left in the foreground, held upright by its handle in the right hand of le vieux gardien de phare, switched off. the spiral staircase : on the left, spanning from foreground to background. the big lamp : on the right in the middle ground, unlit.",
+ "plans": [
+  {
+   "image_paroles": "Medium shot as dusk begins to fall outside over the sea. The spiral staircase stands on the left, spanning from foreground to background. The big lamp stands unlit on the right in the middle ground. Le vieux gardien de phare stands at the foot of the spiral staircase on the left in the foreground, facing right in profile, holding the only lantern upright by its handle in his right hand, switched off. Then le vieux gardien de phare climbs the spiral staircase, stepping upward step by step, and reaches the top of the spiral staircase, ending at the top of the spiral staircase on the left in the background, standing, facing right in profile, holding the only lantern upright by its handle in his right hand, switched off.",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "at the foot of the spiral staircase on the left in the foreground, facing right in profile, holding the only lantern upright by its handle in his right hand, switched off",
+     "mouvement": "climbs the spiral staircase from the foot of the spiral staircase to the top of the spiral staircase",
+     "fin": "at the top of the spiral staircase on the left in the background, standing, facing right in profile, holding the only lantern upright by its handle in his right hand, switched off"
+    },
+    {
+     "nom": "the lantern",
+     "debut": "on the left in the foreground, held upright by its handle in the right hand of le vieux gardien de phare, switched off",
+     "mouvement": "is carried up the spiral staircase by le vieux gardien de phare",
+     "fin": "at the top of the spiral staircase on the left in the background, held upright by its handle in the right hand of le vieux gardien de phare, switched off"
+    },
+    {
+     "nom": "the spiral staircase",
+     "debut": "on the left, spanning from foreground to background",
+     "mouvement": "none",
+     "fin": "on the left, spanning from foreground to background"
+    },
+    {
+     "nom": "the big lamp",
+     "debut": "on the right in the middle ground, unlit",
+     "mouvement": "none",
+     "fin": "on the right in the middle ground, unlit"
+    }
+   ]
+  },
+  {
+   "image_paroles": "Medium shot in the lantern room as twilight dims into night over the sea through the windows. The spiral staircase stands on the left, spanning from foreground to background. The big lamp stands unlit on the right in the middle ground. A wooden table sits at the center in the middle ground. Le vieux gardien de phare stands at the top of the spiral staircase on the left in the background, facing right in profile, holding the only lantern upright by its handle in his right hand, switched off. Then le vieux gardien de phare walks to the wooden table at the center in the middle ground, lowers his right hand, and places the only lantern upright on the wooden table, ending at the center in the middle ground, standing, facing the big lamp on the right, with both hands resting at his sides.",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "at the top of the spiral staircase on the left in the background, standing, facing right in profile, holding the only lantern upright by its handle in his right hand, switched off",
+     "mouvement": "walks to the wooden table at the center in the middle ground, lowers his right hand, and places the only lantern upright on the wooden table",
+     "fin": "at the center in the middle ground, standing, facing the big lamp on the right, with both hands resting at his sides"
+    },
+    {
+     "nom": "the lantern",
+     "debut": "at the top of the spiral staircase on the left in the background, held upright by its handle in the right hand of le vieux gardien de phare, switched off",
+     "mouvement": "is carried to the wooden table and placed upright on the wooden table",
+     "fin": "at the center in the middle ground, standing upright on the wooden table, switched off"
+    },
+    {
+     "nom": "the spiral staircase",
+     "debut": "on the left, spanning from foreground to background",
+     "mouvement": "none",
+     "fin": "on the left, spanning from foreground to background"
+    },
+    {
+     "nom": "the big lamp",
+     "debut": "on the right in the middle ground, unlit",
+     "mouvement": "none",
+     "fin": "on the right in the middle ground, unlit"
+    }
+   ]
+  }
+ ],
+ "lieux": [
+  "lighthouse-staircase",
+  "lighthouse-staircase"
+ ],
+ "dessins_fautes": [
+  [
+   "The image shows the old lighthouse keeper standing away from the spiral staircase, while the text specifies he should be standing at the foot of the spiral staircase."
+  ],
+  [
+   "The image shows four lamps on the right instead of a single big lamp."
+  ],
+  [
+   "The man is holding the lantern in his left hand, whereas the text specifies his right hand."
+  ]
+ ]
+}
