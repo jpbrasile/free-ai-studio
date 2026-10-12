@@ -3167,10 +3167,10 @@ def _refus(message: str, brut: str) -> ValueError:
     return ValueError(message)
 
 
-def _cases_masquees(payload: dict, noms) -> tuple:
-    """Les cases à traduire d'un clip, noms des fiches en marques, et la table des marques."""
+def _cases_masquees(payload: dict, noms, cles=CASES_TRADUITES) -> tuple:
+    """Les cases `cles` à traduire d'un clip, noms des fiches en marques, et la table des marques."""
     table = []
-    cases = {k: _masquer_noms(" ".join(str(payload.get(k) or "").split()), noms, table) for k in CASES_TRADUITES}
+    cases = {k: _masquer_noms(" ".join(str(payload.get(k) or "").split()), noms, table) for k in cles}
     return cases, table
 
 
@@ -3185,16 +3185,17 @@ def _nom_perdu(original: str, traduit: str, noms) -> str:
     return ""
 
 
-def consigne_traduction(payload: dict, noms=()) -> str:
-    """`noms` : les noms des fiches, remplacés par des marques ⟦Nk⟧ que lire_traduction remet (10/10)."""
-    cases, table = _cases_masquees(payload, noms)
+def consigne_traduction(payload: dict, noms=(), cles=CASES_TRADUITES) -> str:
+    """`noms` : les noms des fiches, remplacés par des marques ⟦Nk⟧ que lire_traduction remet (10/10). `cles` : les
+    cases traduites (W4 : aussi des cases du tableau)."""
+    cases, table = _cases_masquees(payload, noms, cles)
     return ("Translate the values of this JSON object into English, for a video-generation prompt. "
             "Text between quotation marks (« », “ ” or \" \") is spoken dialogue: copy it EXACTLY, "
             "untranslated, with its quotation marks. " + _consigne_marques(table) + "Empty values stay empty. "
             "Answer with the JSON object only, same keys, nothing else.\n" + json.dumps(cases, ensure_ascii=False))
 
 
-def lire_traduction(reponse: str, payload: dict, noms=()) -> dict:
+def lire_traduction(reponse: str, payload: dict, noms=(), cles=CASES_TRADUITES) -> dict:
     """Le JSON du modèle, contrôlé : mêmes cases, les répliques intactes, et les noms `noms` (fiches) gardés tels
     quels là où l'original les a (marques ⟦Nk⟧ remises, ou nom recopié tel quel). Chaque refus garde le texte brut
     au journal."""
@@ -3207,12 +3208,12 @@ def lire_traduction(reponse: str, payload: dict, noms=()) -> dict:
         d = json.loads(t[debut:fin + 1]) if debut >= 0 else None
     except ValueError:
         d = None
-    if not isinstance(d, dict) or not all(isinstance(d.get(k, ""), str) for k in CASES_TRADUITES):
+    if not isinstance(d, dict) or not all(isinstance(d.get(k, ""), str) for k in cles):
         raise _refus("La traduction en anglais n'a pas pu être lue.", brut)
-    table = _cases_masquees(payload, noms)[1]
+    table = _cases_masquees(payload, noms, cles)[1]
     rendu = {k: _remettre_noms(d.get(k, ""), table, "La traduction en anglais a abîmé le nom d'une fiche : rien "
-                                                      "n'est lancé.") for k in CASES_TRADUITES}
-    for k in CASES_TRADUITES:
+                                                      "n'est lancé.") for k in cles}
+    for k in cles:
         if repliques(rendu[k]) != repliques(payload.get(k, "")):
             raise _refus("La traduction en anglais a changé une réplique : rien n'est lancé.", brut)
         if str(payload.get(k) or "").strip() and not rendu[k].strip():
@@ -3292,6 +3293,108 @@ def reste_du_francais(texte: str, noms=()) -> bool:
             return True
         total += n
     return total >= 3
+
+
+# W4 (dsh3-14, 12/10, film 8348c1b1) : « la lanterne », « l'escalier en colimaçon » dans les plans anglais ; la règle 0
+# ne voyait que la case du gardien (« l' » et « en » ne sont pas des mots-outils comptés : le texte restait sous le
+# seuil). Un nom du tableau qui commence par un article français est traduit avant de tourner, dans tout le film.
+_NOM_FRANCAIS = re.compile(r"^\s*(?:l['’]\s*\w|(?:le|la|les|un|une|des|du)\s)", re.I)
+
+
+def noms_francais(plans: list, noms=()) -> list:
+    """Les noms du tableau `elements` du film, hors noms des fiches `noms` (gardés tels quels), qui commencent par un
+    article français, dans l'ordre et sans doublon."""
+    gardes = {n.casefold() for n in _noms_gardes(noms)}
+    tous = _noms_gardes(e.get("nom") for p in plans or () for e in p.get("elements") or () if isinstance(e, dict))
+    return [n for n in tous if n.casefold() not in gardes and _NOM_FRANCAIS.match(n)]
+
+
+def consigne_noms_anglais(francais: list) -> str:
+    return ("These names of things in the shots of a film are in French. Give each one in English, as a short noun "
+            "phrase with its article, the way an English script names it (\"la lanterne\": \"the lantern\"). Answer "
+            "with JSON only: {\"noms\": {\"<French name>\": \"<English name>\"}}.\n\nNames:\n"
+            + "\n".join("- " + n for n in francais))
+
+
+def lire_noms_anglais(reponse: str, francais: list, noms=(), autres=()) -> dict:
+    """{nom français : nom anglais}, un pour chaque nom de `francais` ; refus si un nom manque, reste en français,
+    dépasse huit mots, prend le nom d'une fiche (`noms`), d'un autre élément du film (`autres`, revue dsh3-14 :
+    deux objets fusionneraient) ou celui d'un autre nom traduit."""
+    brut = str(reponse or "")
+    debut, fin = brut.find("{"), brut.rfind("}")
+    try:
+        d = json.loads(brut[debut:fin + 1]) if debut >= 0 else None
+    except ValueError:
+        d = None
+    lus = d.get("noms") if isinstance(d, dict) else None
+    if not isinstance(lus, dict):
+        raise _refus("La traduction des noms en anglais n'a pas pu être lue : rien n'est tourné.", brut)
+    lus = {" ".join(str(c).split()).casefold(): " ".join(str(v or "").split()) for c, v in lus.items()}
+    pris = {n.casefold() for n in _noms_gardes(list(noms) + list(autres))}
+    table = {}
+    for n in francais:
+        anglais = lus.get(n.casefold(), "")
+        if (not anglais or _NOM_FRANCAIS.match(anglais) or reste_du_francais(anglais) or len(anglais.split()) > 8
+                or anglais.casefold() in pris):
+            raise _refus("La traduction en anglais du nom « %s » ne tient pas : rien n'est tourné." % n, brut)
+        pris.add(anglais.casefold())
+        table[n] = anglais
+    return table
+
+
+def _motif_nom_francais(nom: str) -> str:
+    """Un nom français du tableau dans un texte : mot entier, sans tenir compte de la casse ni de la forme de
+    l'apostrophe (« La lanterne » en milieu de phrase, « l’escalier » pour « l'escalier ») ; revue dsh3-14, 12/10."""
+    corps = "".join(r"['’]\s*" if c in "'’" else r"\s+" if c.isspace() else re.escape(c)
+                    for c in " ".join(str(nom or "").split()))
+    return r"(?i)(?<![\w⟦])" + corps + r"(?!\w)"
+
+
+def _nom_reste(texte: str, francais) -> str:
+    """Le premier nom de `francais` encore présent hors des répliques, casse et apostrophe confondues ("" sinon)."""
+    def plat(t):
+        return " ".join(re.sub(r"['’]\s*", "'", str(t or "")).split()).casefold()
+    t = plat(re.sub(r"<d>.*?</d>", " ", _PAROLES.sub(" ", str(texte or ""))))
+    return next((n for n in francais if re.search(r"(?<!\w)" + re.escape(plat(n)) + r"(?!\w)", t)), "")
+
+
+def plans_aux_noms(plans: list, table: dict, noms=()) -> list:
+    """Le film où chaque nom français de `table` devient son nom anglais : nom de l'élément, texte, ambiance et cases
+    du tableau, hors répliques (comme les noms des fiches, _masquer_noms), majuscule en tête de phrase. Les fiches
+    `noms` sont masquées d'abord (revue dsh3-14 : « la fille à la lanterne » devenait « la fille à the lantern »).
+    ValueError si un nom français reste hors des répliques."""
+    francais = sorted(table, key=len, reverse=True)
+
+    def rendre(texte):
+        marques = []
+        t = _masquer_noms(texte, noms, marques)
+        fiches = len(marques)
+        for n in francais:
+            paroles = [m.span() for m in _PAROLES.finditer(t)] + [m.span() for m in re.finditer(r"<d>.*?</d>", t)]
+
+            def marque(m, n=n, paroles=paroles):
+                if any(a <= m.start() < b for a, b in paroles):
+                    return m.group(0)
+                if n not in marques:
+                    marques.append(n)
+                return "⟦N%d⟧" % (marques.index(n) + 1)
+            t = re.sub(_motif_nom_francais(n), marque, t)
+        reste = _nom_reste(re.sub(r"⟦N\d+⟧", " ", t), francais)
+        if reste:
+            raise ValueError("Le nom « %s » reste en français : rien n'est tourné." % reste)
+        return _remettre_noms(t, marques[:fiches] + [table[n] for n in marques[fiches:]],
+                              "Un nom traduit n'a pas pu être remis : rien n'est tourné.")
+    cles = {n.casefold(): a for n, a in table.items()}
+    sortie = []
+    for p in plans:
+        q = dict(p, image_paroles=rendre(p.get("image_paroles")), ambiance=rendre(p.get("ambiance")))
+        if isinstance(p.get("elements"), list):
+            q["elements"] = [dict(e, **{c: rendre(e.get(c)) for c in TABLEAU_CHAMPS if c != "nom" and c in e},
+                                  **({"nom": cles.get(" ".join(str(e.get("nom") or "").split()).casefold(), e.get("nom"))}
+                                     if "nom" in e else {}))
+                             if isinstance(e, dict) else e for e in p["elements"]]
+        sortie.append(q)
+    return sortie
 
 
 # --- Le scénario, monté après coup (PLAN 18.9) --------------------------------------
@@ -4091,7 +4194,11 @@ AMBIANCE_CONSIGNE = (
     "the sounds in a few words, near, concrete and clearly audible: what makes each sound and where, like "
     "\"waves crash against the rocks below; the wind rattles the window glass, clearly audible\"; never soft, "
     "softly, faint, distant, far below or far away (H3 renders them as silence), never heavy, loud, loudly, roaring "
-    "or howling (too loud)")
+    "or howling (too loud), "
+    # W5 (dsh3-14, 12/10, skill h3-syntaxe §5 ; film 8348c1b1, plan 2 : « steady sound of footsteps ») : un fond dit
+    # « steadily … throughout » donne un sifflement sur tout le clip, quelle que soit la graine.
+    "never steady, steadily, continuous, continuously, constant or throughout (H3 renders them as a whistling tone "
+    "over the whole shot)")
 
 
 # 01/10, propriétaire : « raccord par défaut sauf si le scénario veut un coupé ».
@@ -4109,13 +4216,27 @@ ENCHAINEMENT_SUITE = (
 # FILM AUTO v2 (propriétaire, 12/10) : le film des plans tourne chaque plan seul, en un clip de 124 images ; une
 # suite y repart de la fin du clip d'avant et en hérite les défauts. Sur les 13 suites des films enregistrés au
 # 12/10, 7 changent de cadrage et 3 d'action ou de lieu (065bc9, 09cbb6, f077d8 : le pied de l'escalier, puis le palier).
+# W2 / W6 (dsh3-14, 12/10, film 8348c1b1) : « marche vers l'escalier » puis « le monte », classé « coupe » en plan moyen
+# après un plan moyen, au même lieu ; le plan 2 re-plaçait le gardien (« facing left ») et son départ, redessiné vers
+# cette pose, a sauté. L'action qui continue est une suite (relais par le latent, sans redessin) ; une coupe change
+# franchement de vue (skill h3-syntaxe §3 bis : une vue voisine se lit comme un raté).
 ENCHAINEMENT_PAR_PLAN = (
-    "\"coupe\" BY DEFAULT: each shot is filmed alone, as ONE action of about 5 seconds, from its own first "
-    "image. \"suite\" only when the very same action goes on in the same place with the same framing (the "
-    "character keeps climbing the same stairs, seen the same way); a new action, another place, a jump in time "
-    "or a new framing is a \"coupe\". Split a long action where it can stop: a climb ends at the foot of the "
-    "stairs, on a landing or at the top, and the next shot starts there, seen anew. The first shot is "
-    "\"coupe\". ")
+    "\"coupe\" BY DEFAULT: each shot is filmed alone, as ONE action of about 5 seconds. \"suite\" only when the "
+    "same character goes on, in the same place, with the action of the previous shot or its next step (walks to "
+    "the stairs, then climbs them): the shot starts from the last image of the previous shot, exactly as it is, so "
+    "its text gives only the action from there, never a starting place nor which way anyone faces (everyone is "
+    "already in the image and keeps that place; for a \"suite\", this replaces stating the positions); the text and "
+    "the \"ambiance\" of a \"suite\" never name a material or a place that the end of the previous shot does not "
+    "show (the video would cut to that place). A "
+    "\"coupe\" is for another place, a jump in time, a new scene, or a clearly different view of the same place, "
+    "at least two framing sizes apart (a wide shot to a close-up, a medium shot to a close-up or to a wide shot) or "
+    "another angle from the same side of the scene (the camera never crosses to the side behind it); never the same "
+    "framing size, or the next one, from almost the same place: it reads as a jump. Split a long action where it "
+    "can stop: a climb ends at the foot of the stairs, on a landing or at the top. The first shot is \"coupe\". "
+    # Revue dsh3-14, 12/10 (skill h3-syntaxe §5) : un geste qui fait du bruit devient un ton continu sur tout le clip.
+    "Each action is silent, or makes one brief single sound (a click, a knock); never a gesture whose sound lasts "
+    "(pouring, clinking glass or dishes, scraping metal, a working tool): the video would hum through the whole "
+    "shot. ")
 
 
 def borner_les_suites(plans):

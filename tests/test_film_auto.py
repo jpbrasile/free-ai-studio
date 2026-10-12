@@ -41,11 +41,15 @@ class FauxStudio:
         if chemin.startswith("/video-h3/fiches/"):
             return 200, {}
         if chemin == "/video-h3/scenario/decouper":
-            return 200, {"plans": [{"image_paroles": "Plan %d." % k, "enchainement": "suite" if k else "coupe"} for k in range(4)]}
+            return 200, dict({"plans": [{"image_paroles": "Plan %d." % k, "enchainement": "suite" if k else "coupe"}
+                                        for k in range(4)]}, **getattr(self, "decoupe_en_plus", {}))
         if chemin == "/video-h3/plan":   # FILM AUTO v2 : un plan, un travail seul
             suite = corps["plans"][corps["k"] - 1].get("enchainement") == "suite" and corps["k"] > 1
+            anglais = getattr(self, "plans_anglais", None) if corps["k"] == 1 else None   # W4
             return 200, {"job": self.job()["id"], "plan": corps["k"], "suite": suite,
-                         **({"depart": self.depart_plan} if getattr(self, "depart_plan", None) else {})}
+                         **({"depart": self.depart_plan} if getattr(self, "depart_plan", None) else {}),
+                         **({"plans_anglais": anglais, "anglais": {"noms": {"la lanterne": "the lantern"}}}
+                            if anglais else {})}
         if chemin == "/video-h3/maitre":
             if self.refus_regles and not corps.get("forcer"):
                 return 409, {"detail": "Règle 2 : la lumière change."}
@@ -1605,14 +1609,14 @@ def test_un_film_des_plans_tourne_chaque_plan_seul_dans_l_ordre_sans_maitre(fa, 
     # V2 : le découpage du film des plans met « coupe » par défaut
     assert {x.get("chemin") for _m, c, x in studio.appels if c == "/video-h3/scenario/decouper"} == {"plans"}
     plans = [x for _m, c, x in studio.appels if c == "/video-h3/plan"]
-    assert [p["k"] for p in plans] == [1, 2]
+    assert [p["k"] for p in plans] == [1, 2, 3]   # W1 : trois plans à l'essai
     assert {(p["ou"], p["definition"], p["longueur"], p["essai"]) for p in plans} == {("maison", "480p", 124, True)}
     assert "precedent" not in plans[0] and plans[1]["precedent"] == etat["clips"][0]["job"]
     # chaque clip jugé juste après avoir été tourné, avant que le suivant parte
     juges = [k for k, c in enumerate(routes) if c.endswith("/juger")]
     tournes = [k for k, c in enumerate(routes) if c == "/video-h3/plan"]
     assert tournes[0] < juges[0] < tournes[1] < juges[1]
-    assert [c["suite"] for c in etat["clips"]] == [False, True]
+    assert [c["suite"] for c in etat["clips"]] == [False, True, True]
     montage = next(x for _m, c, x in studio.appels if c == "/video-h3/montage")
     assert montage["clips"] == [c["job"] for c in etat["clips"]]
 
@@ -1644,18 +1648,18 @@ def test_un_plan_refuse_est_rejoue_seul_et_sa_suite_part_du_clip_garde(fa, tmp_p
     et ses corrections ; la suite k=2 n'est tournée qu'ensuite, depuis le clip rejoué (gardé : il est bon)."""
     fautif = {"verdict": "defaut", "defauts": [{"quoi": "deux fillettes", "cause": "image"},
                                               {"quoi": "geste manquant", "cause": "texte"}]}
-    studio = FauxStudio(verdicts_maitre=(), verdicts_clips=[fautif, "ok", "ok"])
+    studio = FauxStudio(verdicts_maitre=(), verdicts_clips=[fautif, "ok", "ok", "ok"])
     etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
     fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
     assert etat["statut"] == "fini", etat["erreur"]
     plans = [x for _m, c, x in studio.appels if c == "/video-h3/plan"]
-    assert [p["k"] for p in plans] == [1, 1, 2]
+    assert [p["k"] for p in plans] == [1, 1, 2, 3]   # W1 : le plan 3 suit
     assert "remarques" not in plans[0] and plans[1]["remarques"] == ["deux fillettes"]
     assert plans[1]["corrections"] == ["geste manquant"]
     rejoue = next(e for e in etat["journal"] if e["etape"] == "clip_rejoue")
     assert etat["clips"][0]["job"] == rejoue["job"] and etat["clips"][0]["verdict"] == "ok"
     assert plans[2]["precedent"] == rejoue["job"]
-    assert [t["objet"] for t in etat["tentatives_plans"]] == ["plan 1", "plan 1", "plan 2"]
+    assert [t["objet"] for t in etat["tentatives_plans"]] == ["plan 1", "plan 1", "plan 2", "plan 3"]
 
 
 def test_un_plan_repris_ne_compte_pas_les_essais_d_avant_l_arret(fa, tmp_path):
@@ -1664,7 +1668,7 @@ def test_un_plan_repris_ne_compte_pas_les_essais_d_avant_l_arret(fa, tmp_path):
     fenêtre de garde (2 essais) ne voit déjà que la série en cours après un rejeu ; ce test ne peut pas être rouge
     avant le correctif, il fixe le comportement."""
     fautif = {"verdict": "defaut", "defauts": [{"quoi": "geste manquant", "cause": "video"}]}
-    studio = FauxStudio(verdicts_maitre=(), verdicts_clips=[fautif, "ok", "ok"])
+    studio = FauxStudio(verdicts_maitre=(), verdicts_clips=[fautif, "ok", "ok", "ok"])
     etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
     entree = fa.provenance.empreinte({"film": etat["id"], "plan": 1, "precedent": None,
                                       "definition": etat["reglages"]["definition"], "route": []})
@@ -1673,6 +1677,117 @@ def test_un_plan_repris_ne_compte_pas_les_essais_d_avant_l_arret(fa, tmp_path):
     fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
     assert etat["statut"] == "fini", etat["erreur"]
     assert not [e for e in etat["journal"] if e["etape"] == "meme_refus"]
-    assert [p["k"] for _m, c, p in studio.appels if c == "/video-h3/plan"] == [1, 1, 2]
+    assert [p["k"] for _m, c, p in studio.appels if c == "/video-h3/plan"] == [1, 1, 2, 3]
     assert etat["clips"][0]["verdict"] == "ok"
-    assert len(etat["tentatives_plans"]) == 2 + 2 + 1   # l'historique d'avant l'arrêt reste
+    assert len(etat["tentatives_plans"]) == 2 + 2 + 2   # l'historique d'avant l'arrêt reste
+
+
+# --- SPEC W (dsh3-14, 12/10) ---
+
+def test_w1_l_essai_du_film_des_plans_tourne_trois_plans(fa):
+    """W1 : marcher / monter / allumer la lampe."""
+    assert fa.REGLAGES_PLANS_ESSAI["plans_max"] == 3
+    assert fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")["reglages"]["plans_max"] == 3
+
+
+DEDANS_8348 = '{"lieux": ["phare", "phare"], "dedans": {"phare": "inside the lighthouse tower"}}'
+TEXTES_8348 = ["Medium shot, at night under a starry sky: le vieux gardien de phare walks to the stairs.",
+               "Medium shot, at night under a starry sky: le vieux gardien de phare climbs the stairs."]
+
+
+def test_w3_les_lieux_d_interieur_se_lisent(fa):
+    assert fa.lire_dedans(DEDANS_8348, ["phare", "phare"]) == {"phare": "inside the lighthouse tower"}
+    assert fa.lire_dedans('{"lieux": ["phare"], "dedans": {"Phare": "Inside the lighthouse tower."}}',
+                          ["phare"]) == {"phare": "inside the lighthouse tower"}
+    for mauvais in ('{"dedans": {"quai": "inside the harbour"}}',            # pas un lieu du film
+                    '{"dedans": {"phare": "in the lighthouse"}}',            # ne dit pas « inside »
+                    '{"dedans": {"phare": "inside the tower of the old lighthouse by the sea at night"}}',
+                    '{"dedans": {"phare": "inside la tour du phare"}}', '{"lieux": ["phare"]}', "pas de json"):
+        assert fa.lire_dedans(mauvais, ["phare"]) == {}
+
+
+def test_w3_le_texte_de_chaque_plan_d_interieur_dit_le_lieu(fa):
+    """W3, plans de 8348 : « under a starry sky » devient le lieu ; sans ciel, le lieu suit le cadrage ; un texte qui
+    dit déjà « inside », ou un lieu dehors, ne change pas."""
+    plans = [{"image_paroles": t} for t in TEXTES_8348]
+    rendus, changes = fa.dire_le_dedans(plans, ["phare", "phare"], {"phare": "inside the lighthouse tower"})
+    assert changes == [1, 2]
+    assert [p["image_paroles"] for p in rendus] == [
+        "Medium shot, at night inside the lighthouse tower: le vieux gardien de phare walks to the stairs.",
+        "Medium shot, at night inside the lighthouse tower: le vieux gardien de phare climbs the stairs."]
+    sans_ciel = [{"image_paroles": "Close-up of the lamp. Oscar lights it."},
+                 {"image_paroles": "Wide shot, inside the lantern room: Oscar waits."},
+                 {"image_paroles": "Wide shot, at dawn on the quay: a boat comes in."}]
+    rendus, changes = fa.dire_le_dedans(sans_ciel, ["lanterne", "lanterne", "quai"],
+                                        {"lanterne": "inside the lantern room"})
+    assert changes == [1]
+    assert rendus[0]["image_paroles"] == "Close-up, inside the lantern room, of the lamp. Oscar lights it."
+    assert rendus[1:] == sans_ciel[1:]
+
+
+def test_w3_un_film_des_plans_dit_ses_lieux_d_interieur_dans_chaque_plan(fa, tmp_path):
+    """W3 : la passe des lieux du film des plans reçoit l'histoire et rend les lieux d'intérieur (un seul appel) ;
+    chaque plan part au Studio avec son lieu, et le journal le dit. Le film du maître ne le demande pas."""
+    vues = []
+
+    def chat_lieux(consigne):
+        if "label of its place" in consigne:
+            vues.append(consigne)
+            return '{"lieux": ["phare", "phare", "phare"], "dedans": {"phare": "inside the lighthouse tower"}}'
+        return chat(consigne)
+    studio = FauxStudio()
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    fa.Film(etat, tmp_path, studio, chat_lieux, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert len(vues) == 1 and "Oscar monte au phare." in vues[0] and "\"dedans\"" in vues[0]
+    plans = [x for _m, c, x in studio.appels if c == "/video-h3/plan"]
+    assert all(p["image_paroles"].startswith("Inside the lighthouse tower. ") for p in plans[-1]["plans"])
+    ligne = next(j for j in etat["journal"] if j["etape"] == "dedans")
+    assert ligne["lieux"] == {"phare": "inside the lighthouse tower"} and ligne["plans"] == [1, 2, 3]
+    vues.clear()
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="maitre")
+    fa.Film(etat, tmp_path, FauxStudio(), chat_lieux, dormir=lambda s: None).derouler()
+    assert "\"dedans\"" not in vues[0] and not [j for j in etat["journal"] if j["etape"] == "dedans"]
+
+
+def test_w4_le_film_garde_les_plans_que_le_studio_rend_en_anglais(fa, tmp_path):
+    """W4 : /video-h3/plan rend `plans_anglais` ; le film les garde, le plan suivant part avec eux, le journal le dit."""
+    studio = FauxStudio()
+    anglais = [{"image_paroles": "Plan %d in English." % k, "enchainement": "suite" if k else "coupe"} for k in range(3)]
+    studio.plans_anglais = anglais
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    plans = [x for _m, c, x in studio.appels if c == "/video-h3/plan"]
+    assert plans[1]["plans"] == anglais and etat["plans"] == anglais
+    ligne = next(j for j in etat["journal"] if j["etape"] == "plans_en_anglais")
+    assert ligne["plan"] == 1 and ligne["noms"] == {"la lanterne": "the lantern"}
+
+
+def test_w6_le_journal_du_film_dit_la_coupe_molle_et_la_pose_de_suite(fa, tmp_path):
+    studio = FauxStudio()
+    studio.decoupe_en_plus = {"coupe_molle": [{"plan": 2, "avant": "medium shot", "cadrage": "medium shot"}],
+                              "pose_de_suite": [{"plan": 3, "phrase": "Oscar stands at the foot, facing left"}]}
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    lignes = {j["etape"]: j for j in etat["journal"]}
+    assert lignes["coupe_molle"]["plans"] == studio.decoupe_en_plus["coupe_molle"]
+    assert lignes["pose_de_suite"]["plans"] == studio.decoupe_en_plus["pose_de_suite"]
+
+
+def test_w3_revue_un_plan_dehors_ou_deja_dedans_n_est_pas_prefixe(fa):
+    """Revue dsh3-14, 7 : un texte qui dit un dehors (outside, quay, on the rocks…) n'est pas touché ; « inside »
+    ne compte que s'il dit « inside the/a <lieu> » dans la première phrase (« inside his pocket » ne compte pas)."""
+    dedans = {"phare": "inside the lighthouse tower"}
+    dehors = [{"image_paroles": "Wide shot, at dusk on the rocks below the lighthouse: the keeper looks up."},
+              {"image_paroles": "Medium shot, outside the door at night: the keeper knocks."},
+              {"image_paroles": "Long shot of the quay at dawn: a boat comes in."},
+              {"image_paroles": "Medium shot, at night inside a small round room: the keeper waits."}]
+    rendus, changes = fa.dire_le_dedans(dehors, ["phare"] * 4, dedans)
+    assert changes == [] and rendus == dehors
+    poche = [{"image_paroles": "Close-up of his hand. The keeper puts the key inside his pocket."}]
+    rendus, changes = fa.dire_le_dedans(poche, ["phare"], dedans)
+    assert changes == [1]
+    assert rendus[0]["image_paroles"] == ("Close-up, inside the lighthouse tower, of his hand. The keeper puts the "
+                                          "key inside his pocket.")

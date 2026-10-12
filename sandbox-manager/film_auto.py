@@ -53,7 +53,10 @@ REGLAGES_ESSAI = {"plans_max": 2, "longueur_maitre": 124, "definition": "480p", 
 CHEMINS = ("plans", "maitre")
 LONGUEUR_PLAN = 124
 REGLAGES_PLANS = {"plans_max": PLANS_MAX, "definition": DEFINITION, "longueur_plan": LONGUEUR_PLAN}
-REGLAGES_PLANS_ESSAI = {"plans_max": 2, "definition": "480p", "longueur_plan": LONGUEUR_PLAN}
+# W1 (dsh3-14, 12/10) : trois plans à l'essai, marcher / monter / allumer la lampe. Journal du film 8348c1b1 (480p,
+# carte d'ici, sans rejeu) : plan 1 10,3 min après le découpage (dessins du départ compris), plan 2 7,6 min ; trois
+# plans ≈ 26 min, plus 7 à 10 min par rejeu.
+REGLAGES_PLANS_ESSAI = {"plans_max": 3, "definition": "480p", "longueur_plan": LONGUEUR_PLAN}
 # Le film en séquences (04/10, propriétaire : « un autre film de science-fiction avec Leila de 2 mn
 # (15 s par clip) »). L'histoire est coupée en séquences de 15 s ; le maître joue les N séquences
 # en 15 s (un plan chacune, en 768p), puis chaque séquence est dépliée en un clip de 15 s
@@ -233,6 +236,13 @@ CONSIGNE_LIEUX = (
     "shots in the same place (same room, street, garden...), even far apart in the film, a new label for a "
     "new place. Labels are short lowercase words (a-z, 0-9, -). Answer with JSON only: "
     "{\"lieux\": [\"...\", \"...\"]}, one per shot, in order.\n\nShots:\n%s")
+# W3 (dsh3-14, 12/10, film 8348c1b1) : « dans le phare », mais chaque plan disait « at night under a starry sky » et
+# l'escalier est sorti dehors. La même demande des lieux dit aussi, d'après l'histoire, quels lieux sont à l'intérieur.
+CONSIGNE_DEDANS = (
+    "\n\nThe story of the film:\n%s\n\nIn the same JSON object, under \"dedans\", give each label whose place is "
+    "INDOORS in the story (a room, a tower, a cellar, a cabin...) with a few English words that say it, starting "
+    "with \"inside\": {\"dedans\": {\"lighthouse\": \"inside the lighthouse tower\"}}. A place outdoors is not in "
+    "\"dedans\".")
 CONSIGNE_MUSIQUE = (
     "Here is a short film story. Write the style of an instrumental film score for it, in English, in at most "
     "25 words: genre, instruments, tempo, mood. No vocals. Answer with the style only.\n\nStory:\n%s")
@@ -334,6 +344,64 @@ def lire_lieux(reponse: str, nombre: int):
         return None
     lieux = [re.sub(r"[^a-z0-9-]+", "-", str(x).lower()).strip("-")[:40] for x in brutes]
     return lieux if all(lieux) else None
+
+
+def lire_dedans(reponse: str, lieux) -> dict:
+    """{étiquette : « inside … »} pour les lieux d'intérieur (W3), seulement des étiquettes de `lieux` ; une phrase
+    qui ne commence pas par « inside », trop longue ou avec un mot-outil français est laissée de côté ({} si rien ne
+    tient)."""
+    from video_h3 import _MOTS_FRANCAIS
+    t = str(reponse or "")
+    debut, fin = t.find("{"), t.rfind("}")
+    try:
+        d = json.loads(t[debut:fin + 1]) if debut >= 0 else None
+    except ValueError:
+        d = None
+    brutes = d.get("dedans") if isinstance(d, dict) else None
+    if not isinstance(brutes, dict) or not lieux:
+        return {}
+    dedans = {}
+    for cle, phrase in brutes.items():
+        cle = re.sub(r"[^a-z0-9-]+", "-", str(cle).lower()).strip("-")[:40]
+        phrase = " ".join(str(phrase or "").split()).rstrip(".,;:")
+        phrase = phrase[:1].lower() + phrase[1:]
+        if (cle in lieux and re.fullmatch(r"inside(?: [A-Za-z'-]+){1,7}", phrase)
+                and not _MOTS_FRANCAIS.search(phrase)):
+            dedans[cle] = phrase
+    return dedans
+
+
+# « at night under a starry sky » : le ciel d'un plan d'intérieur ; son lieu le remplace.
+_SOUS_LE_CIEL = re.compile(r",?\s*\b(?:under|beneath) (?:a|the) (?:[a-z-]+ ){0,3}sky\b", re.I)
+# Revue dsh3-14 : un lieu déjà dit dans la première phrase, dedans (« inside the tower », pas « inside his pocket »)
+# ou dehors (le plan n'est pas dans le lieu d'intérieur que la passe des lieux lui donne : on n'y touche pas).
+_DEJA_DEDANS = re.compile(r"\binside (?:the|a|an) \w", re.I)
+_DEHORS = re.compile(r"\b(?:outside|outdoors?|exterior|in the open air|on the (?:quay|pier|dock|jetty|rocks?|beach|"
+                     r"shore|cliffs?|deck)|quay(?:side)?|in the (?:garden|street|yard|courtyard))\b", re.I)
+
+
+def dire_le_dedans(plans: list, lieux, dedans: dict) -> tuple:
+    """(plans, numéros changés) : le texte de chaque plan d'un lieu d'intérieur dit ce lieu (W3) ; « under a starry
+    sky » y devient ce lieu, sinon le lieu suit le cadrage de la première phrase. Un texte dont la première phrase dit
+    déjà « inside the/a <lieu> », ou un dehors (_DEHORS), reste tel quel."""
+    from video_h3 import _VALEUR_DE_PLAN
+    sortie, changes = [], []
+    for k, p in enumerate(plans):
+        phrase = dedans.get(lieux[k]) if lieux and k < len(lieux) else None
+        texte = str(p.get("image_paroles") or "")
+        tete = re.split(r"[.!?\n]", texte)[0]
+        if not phrase or _DEJA_DEDANS.search(tete) or _DEHORS.search(tete):
+            sortie.append(p)
+            continue
+        nouveau, n = _SOUS_LE_CIEL.subn(" " + phrase, texte, count=1)
+        if not n:
+            m = _VALEUR_DE_PLAN.search(re.split(r"[.!?\n]", texte)[0])
+            reste = texte[m.end():] if m else ""
+            nouveau = (texte[:m.end()] + ", " + phrase + ("" if re.match(r"[,.:;!?]", reste) else ",") + reste) if m \
+                else phrase[:1].upper() + phrase[1:] + ". " + texte
+        sortie.append(dict(p, image_paroles=nouveau))
+        changes.append(k + 1)
+    return sortie, changes
 
 
 def lire_style(reponse: str) -> str:
@@ -453,8 +521,8 @@ class Film:
         redemande, gardé pour la ligne « decoupage » du journal (une séquence après l'autre)."""
         if isinstance(d, dict):
             vus = self.__dict__.setdefault("_noms_decoupages", [])
-            vus.append({c: d[c] for c in ("noms_unifies", "noms_restants", "redemande", "hauteur_absente")
-                        if d.get(c)})
+            vus.append({c: d[c] for c in ("noms_unifies", "noms_restants", "redemande", "hauteur_absente",
+                                          "coupe_molle", "pose_de_suite") if d.get(c)})
         return d
 
     def _ligne_noms(self) -> dict:
@@ -464,9 +532,13 @@ class Film:
         redemandes = [str(v["redemande"])[:500] for v in vus if v.get("redemande")]
         # G4 (10/10) : une montée ou une descente sans hauteur écrite, après la redemande ; dite, jamais bloquante
         hauteurs = [h for v in vus for h in v.get("hauteur_absente") or []]
+        # W2 / W6 (12/10) : une coupe sans changement franc, une suite qui re-pose son départ, après la redemande
+        molles = [m for v in vus for m in v.get("coupe_molle") or []]
+        poses = [x for v in vus for x in v.get("pose_de_suite") or []]
         return dict(**({"noms_unifies": unifies} if unifies else {}), **({"noms_restants": restants} if restants else {}),
                     **({"redemande": redemandes} if redemandes else {}),
-                    **({"hauteur_absente": hauteurs} if hauteurs else {}))
+                    **({"hauteur_absente": hauteurs} if hauteurs else {}),
+                    **({"coupe_molle": molles} if molles else {}), **({"pose_de_suite": poses} if poses else {}))
 
     def _decouper(self, texte: str, fiches: list) -> list:
         d = self._decoupage_studio(texte, fiches)
@@ -504,6 +576,10 @@ class Film:
         hauteurs = ligne.pop("hauteur_absente", None)
         if hauteurs:
             self.noter("hauteur_absente", elements=hauteurs)
+        for quoi in ("coupe_molle", "pose_de_suite"):
+            restes = ligne.pop(quoi, None)
+            if restes:
+                self.noter(quoi, plans=restes)
         self.noter("decoupage", plans=len(self.etat["plans"]), **ligne)
         self._lieux()
 
@@ -514,14 +590,23 @@ class Film:
         le film continue sans cette protection (ni 502 ni nouvel essai)."""
         plans = self.etat.get("plans") or []
         liste = "\n".join("%d. %s" % (k + 1, p.get("image_paroles") or "") for k, p in enumerate(plans))
-        lieux, erreur = None, ""
+        lieux, erreur, reponse = None, "", ""
+        # W3 : le film des plans demande aussi ses lieux d'intérieur, d'après l'histoire (même appel)
+        plans_seuls = self.chemin() == "plans"
+        consigne = CONSIGNE_LIEUX % liste + (CONSIGNE_DEDANS % self.etat.get("histoire", "") if plans_seuls else "")
         try:
-            lieux = lire_lieux(self.chat(CONSIGNE_LIEUX % liste), len(plans))
+            reponse = self.chat(consigne)
+            lieux = lire_lieux(reponse, len(plans))
         except Exception as exc:   # noqa: BLE001 -- le chat lève HTTPException (429, 502, 503)
             erreur = str(getattr(exc, "detail", exc))[:200]
         self.etat["lieux"] = lieux
         if not lieux:
             self.noter("lieux_absents", **({"erreur": erreur} if erreur else {}))
+        elif plans_seuls:
+            dedans = lire_dedans(reponse, lieux)
+            self.etat["plans"], changes = dire_le_dedans(plans, lieux, dedans)
+            if dedans:
+                self.noter("dedans", lieux=dedans, plans=changes)
 
     def _avec_lieux(self, corps: dict) -> dict:
         return dict(corps, lieux=self.etat["lieux"]) if self.etat.get("lieux") else corps
@@ -891,6 +976,9 @@ class Film:
     def _tourner_plan(self, k: int, precedent: Optional[str], remarques=(), corrections=()) -> dict:
         """POST /video-h3/plan, puis le juge du clip ; ce que le départ garde de fautes graves va au journal."""
         d = self.route("POST", "/video-h3/plan", self._corps_plan(k, precedent, remarques, corrections))
+        if d.get("plans_anglais"):   # W4 : des noms restés en français, traduits avant de tourner ; le film les garde
+            self.etat["plans"] = d["plans_anglais"]
+            self.noter("plans_en_anglais", plan=k + 1, **(d.get("anglais") or {}))
         depart = d.get("depart") or {}
         if depart.get("depart_grave"):   # J5 : aucun dessin sans faute grave, le moins grave est parti
             self.noter("depart_grave", plan=k + 1, job=d["job"], depart=depart)

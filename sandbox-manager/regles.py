@@ -449,6 +449,104 @@ def raison_hauteurs(fautes: list, anglais: bool = False) -> str:
         "plan %d : %s %s, début %s, fin %s" % (k, n, s, d or "?", fi or "?") for k, n, s, _f, d, fi in fautes)
 
 
+# W2 / W6 (dsh3-14, 12/10, film 8348c1b1, chemin « plans ») : le plan 2, une « coupe » en plan moyen après un plan
+# moyen, au même lieu (« at night under a starry sky »), re-plaçait le gardien (« at the foot … facing left ») ; son
+# départ redessiné vers cette pose a fait un petit saut de cadre. Une coupe franche change de deux tailles au moins
+# (dans cet ordre), d'angle, ou de lieu ; sinon l'action qui continue est une « suite ».
+TAILLES_DE_PLAN = (("extreme close-up",), ("close-up",), ("medium close-up",), ("medium shot",),
+                   ("medium long shot", "full shot"), ("long shot", "wide shot"), ("extreme wide shot",))
+_AUTRE_ANGLE = re.compile(r"\b(?:from (?:behind|above|below|the side|the other side|a low angle|a high angle)|"
+                          r"low[- ]angle|high[- ]angle|over[- ]the[- ]shoulder|bird'?s[- ]eye|top[- ]down|side view|"
+                          r"reverse angle|point of view|pov)\b", re.I)
+_MOTS_VIDES = {"a", "an", "the", "at", "in", "on", "of", "under", "with", "and", "by", "from", "its"}
+# Revue dsh3-14 : un saut de temps dit en tête est un autre moment, donc une coupe franche.
+_AUTRE_MOMENT = re.compile(r"\b(?:the (?:next|following) (?:morning|day|evening|night)|(?:that|this) (?:morning|"
+                           r"evening|night)|(?:moments?|minutes?|hours?|days?|years?) later|later|meanwhile|"
+                           r"(?:the )?next morning)\b", re.I)
+
+
+def _angles(phrase: str) -> set:
+    return {" ".join(m.group(0).lower().replace("-", " ").split()) for m in _AUTRE_ANGLE.finditer(phrase)}
+
+
+def _taille(texte: str):
+    valeur = video_h3.valeur_de_plan(texte)
+    return next((k for k, noms in enumerate(TAILLES_DE_PLAN) if valeur in noms), None)
+
+
+def _lieu_en_tete(texte: str) -> set:
+    """Les mots du lieu et de l'heure en tête du plan (« Medium shot, at night under a starry sky: … » : avant les
+    deux-points ; sans eux, la première phrase), sans le cadrage ni les mots vides."""
+    tete = re.split(r"[.!?\n]", video_h3._PAROLES.sub(" ", str(texte or "")))[0].split(":")[0]
+    tete = video_h3._VALEUR_DE_PLAN.sub(" ", tete)
+    return {m for m in video_h3._mots(tete) if m not in _MOTS_VIDES}
+
+
+def coupes_molles(plans: list) -> list:
+    """[(numéro du plan, cadrage d'avant, cadrage)] : une « coupe » k>1 qui ne change ni de deux tailles de plan
+    (TAILLES_DE_PLAN), ni d'angle (première phrase ; le même angle qu'au plan d'avant n'en est pas un autre), ni de
+    moment (_AUTRE_MOMENT), ni de lieu (mots de tête en commun à moitié ou plus)."""
+    fautes = []
+    for k in range(2, len(plans) + 1):
+        avant, plan = plans[k - 2], plans[k - 1]
+        if plan.get("enchainement") == "suite":
+            continue
+        texte, texte_avant = str(plan.get("image_paroles") or ""), str(avant.get("image_paroles") or "")
+        t, t_avant = _taille(texte), _taille(texte_avant)
+        if t is None or t_avant is None or abs(t - t_avant) >= 2:
+            continue
+        tete, tete_avant = re.split(r"[.!?\n]", texte)[0], re.split(r"[.!?\n]", texte_avant)[0]
+        if _angles(tete) - _angles(tete_avant) or _AUTRE_MOMENT.search(tete):
+            continue
+        lieu, lieu_avant = _lieu_en_tete(texte), _lieu_en_tete(texte_avant)
+        if lieu and lieu_avant and len(lieu & lieu_avant) * 2 < len(lieu | lieu_avant):
+            continue
+        fautes.append((k, video_h3.valeur_de_plan(texte_avant), video_h3.valeur_de_plan(texte)))
+    return fautes
+
+
+def raison_coupes_molles(fautes: list) -> str:
+    return " ".join(
+        "Shot %d is a \"coupe\" from a %s to a %s in the same place: a cut changes the framing clearly, by two sizes "
+        "at least (wide shot to close-up) or to another angle, or goes to another place or time; when the same "
+        "character goes on with the action in the same place, the shot is a \"suite\"." % (k, a, b)
+        for k, a, b in fautes)
+
+
+# Revue dsh3-14 : ni « is/are » (« the cup that is on the right »), ni « sits down / stands up », qui sont des actions.
+_POSE = re.compile(r"\b(?:stands?|standing|sits?|sitting|lies|lying|kneels?|kneeling|waits?|waiting)\b"
+                   r"(?!\s+(?:up|down)\b)", re.I)
+_PLACE_OU_FACE = re.compile(r"\bfacing\b|\b(?:fore|back|middle )ground\b|\b(?:on|at|to) the (?:left|right)\b|"
+                            r"\b(?:at|in) the cent(?:er|re)\b|\bat the (?:foot|bottom|base|top)\b", re.I)
+_ARRIVEE = re.compile(r"\b(?:stops?|stopping|ends?|until|then|reach(?:es|ing)?|arrives?|arriving)\b", re.I)
+
+
+def poses_de_suite(plans: list) -> list:
+    """[(numéro du plan, phrase)] : une « suite » dont le texte pose une place ou une orientation de départ (W6) ;
+    elle part de la dernière image du plan d'avant, où chacun est déjà (skill h3-syntaxe : « déjà dans l'image,
+    garde sa place »). Une phrase d'arrivée (« stops, standing and facing the camera ») n'est pas un départ, ni un
+    état dit après un « ; » (« climbs the stairs; at the top he stands facing the sea », revue dsh3-14) : seule la
+    première proposition de la phrase est lue."""
+    fautes = []
+    for k in range(2, len(plans) + 1):
+        if plans[k - 1].get("enchainement") != "suite":
+            continue
+        texte = video_h3._PAROLES.sub(" ", str(plans[k - 1].get("image_paroles") or ""))
+        for phrase in (p for p in re.split(r"[.!?\n]", texte) if p.strip()):
+            debut = phrase.split(";")[0]
+            if _POSE.search(debut) and _PLACE_OU_FACE.search(debut) and not _ARRIVEE.search(debut):
+                fautes.append((k, " ".join(phrase.split())))
+                break
+    return fautes
+
+
+def raison_poses_de_suite(fautes: list) -> str:
+    return " ".join(
+        "Shot %d is a \"suite\": it starts from the last image of shot %d, where everyone already is; its text gives "
+        "only the action from there, never a starting place or a facing (\"%s\")." % (k, k - 1, p[:120])
+        for k, p in fautes)
+
+
 def regle_deux_fois(plans: list, k: int) -> dict:
     """Règle 5 pour le plan k (compté de 1). Trois sources de doublon, lues dans le tableau :
     un élément présent au début que le texte (ou son mouvement) fait entrer ; pour une

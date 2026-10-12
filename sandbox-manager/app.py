@@ -6475,7 +6475,8 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
         raise HTTPException(400, str(exc)) from exc
     scenario = await _histoire_en_anglais(scenario, [f["nom"] for f in fiches])
     # FILM AUTO v2 (12/10) : le film des plans tourne chaque plan seul ; « coupe » par défaut entre ses plans.
-    consigne = video_h3.consigne_decoupage(scenario, fiches, par_plan=corps.get("chemin") == "plans")
+    par_plan = corps.get("chemin") == "plans"
+    consigne = video_h3.consigne_decoupage(scenario, fiches, par_plan=par_plan)
     reponse = await _chat_du_studio(consigne, "le découpage en plans")
     try:
         plans = video_h3.exiger_cadrages(video_h3.lire_decoupage(reponse, scenario))
@@ -6496,13 +6497,20 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     # G4 (dsh3-14, 10/10, film c2cff) : une montée qui finit au sol. Même redemande ; après elle, une hauteur à
     # contre-sens est un 502, une hauteur non écrite part au journal du film (hauteur_absente), jamais un 502.
     hauteurs = regles.hauteurs_a_revoir(plans)
+    # W2 / W6 (dsh3-14, 12/10, film 8348c1b1), film des plans seulement : une coupe sans changement franc (même
+    # taille ou presque, même angle, même lieu) et une suite qui re-pose son départ. Même redemande ; après elle, au
+    # journal du film (coupe_molle, pose_de_suite), jamais un 502.
+    molles = regles.coupes_molles(plans) if par_plan else []
+    poses = regles.poses_de_suite(plans) if par_plan else []
     redemande = ""
-    if sans_nom or sans_depart or refaits or noms_objets or hauteurs:
+    if sans_nom or sans_depart or refaits or noms_objets or hauteurs or molles or poses:
         raisons = " ".join(([video_h3.raison_sans_nom(sans_nom, fiches, anglais=True)] if sans_nom else [])
                            + ([video_h3.raison_objets_sans_depart(sans_depart, anglais=True)] if sans_depart else [])
                            + ([regles.raison_mouvements_refaits(refaits, anglais=True)] if refaits else [])
                            + ([video_h3.raison_noms_d_objets(noms_objets)] if noms_objets else [])
-                           + ([regles.raison_hauteurs(hauteurs, anglais=True)] if hauteurs else []))
+                           + ([regles.raison_hauteurs(hauteurs, anglais=True)] if hauteurs else [])
+                           + ([regles.raison_coupes_molles(molles)] if molles else [])
+                           + ([regles.raison_poses_de_suite(poses)] if poses else []))
         redemande = raisons
         reponse = await _chat_du_studio(consigne + "\n\nYour previous answer could not be used: " + raisons
                                         + " Try again.", "le découpage en plans")
@@ -6567,12 +6575,17 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     # G4 : une hauteur non écrite, lue sur les plans rendus (après la relecture) ; au journal du film seulement.
     hauteur_absente = [{"plan": k, "nom": n, "sens": s, "debut": d, "fin": fi}
                        for k, n, s, f, d, fi in regles.hauteurs_a_revoir(plans) if f == "absente"]
+    # W2 / W6 : ce qui reste après la redemande, lu sur les plans rendus ; au journal du film seulement.
+    coupe_molle = [{"plan": k, "avant": a, "cadrage": b} for k, a, b in regles.coupes_molles(plans)] if par_plan else []
+    pose_de_suite = [{"plan": k, "phrase": p} for k, p in regles.poses_de_suite(plans)] if par_plan else []
     return dict({"plans": plans, "continuite": continuite, "relecture": relecture, "histoire_anglais": scenario,
                  "marques": marques, "scissions": scissions}, **({"tenue_retiree": tenues} if tenues else {}),
                 **({"noms_unifies": unifies} if unifies else {}),
                 **({"noms_restants": restants} if restants else {}),
                 **({"redemande": redemande} if redemande else {}),
                 **({"hauteur_absente": hauteur_absente} if hauteur_absente else {}),
+                **({"coupe_molle": coupe_molle} if coupe_molle else {}),
+                **({"pose_de_suite": pose_de_suite} if pose_de_suite else {}),
                 **({"nom_retabli": retablis} if retablis else {}),
                 **({"objet_retabli": objets_retablis} if objets_retablis else {}),
                 **({"mouvement_retabli": mouvements_retablis} if mouvements_retablis else {}),
@@ -8279,6 +8292,13 @@ async def video_h3_plan(request: Request, authorization: Optional[str] = Header(
         if not chemin:
             raise HTTPException(404, "Le clip du plan d'avant n'est pas (ou plus) sur ce Studio.")
         video = chemin.read_bytes()
+    # W4 (dsh3-14, 12/10, film 8348c1b1) : la règle 0 sur le film avant de tourner, comme maitre_regles ; un nom
+    # resté en français est traduit dans tout le film (rendu dans `plans_anglais`, que le film garde).
+    try:
+        plans, anglais = await _plans_en_anglais(
+            plans, k, _noms_des_fiches([f for f in (corps.get("fiches") or [corps.get("fiche")]) if f]))
+    except ValueError as exc:
+        raise HTTPException(502, str(exc)) from exc
     try:
         objets = await _avec_objets_clefs(plans, corps)
     except ValueError as exc:
@@ -8339,7 +8359,57 @@ async def video_h3_plan(request: Request, authorization: Optional[str] = Header(
                 **({"corriges": notes["corriges"]} if notes["corriges"] else {}),
                 **({"developpes": notes["developpes"]} if notes["developpes"] else {}),
                 **({"deja_en_vue": notes["deja_vus"]} if notes["deja_vus"] else {}),
-                **({"collisions_fiches": objets["collisions"]} if objets.get("collisions") else {}))
+                **({"collisions_fiches": objets["collisions"]} if objets.get("collisions") else {}),
+                **({"plans_anglais": plans, "anglais": anglais} if anglais else {}))
+
+
+async def _plans_en_anglais(plans: list, k: int, noms: list) -> tuple:
+    """(plans, note) : W4, la règle 0 avant de tourner le plan k (compté de 0). Les noms du tableau restés en français
+    (video_h3.noms_francais) sont traduits par le chat, deux demandes au plus, puis remplacés par le code dans tout le
+    film ; ce qui reste de français dans le texte ou l'ambiance du plan k passe par la traduction des clips, noms des
+    fiches et du tableau gardés. `note` : {} si rien n'a changé. ValueError si du français reste."""
+    note = {}
+    francais = video_h3.noms_francais(plans, noms)
+    autres = [n for p in plans for n in video_h3.noms_des_elements(p) if n not in francais]
+    if francais:
+        consigne, pourquoi = video_h3.consigne_noms_anglais(francais), ""
+        for essai in (1, 2):
+            try:
+                table = video_h3.lire_noms_anglais(await _chat_du_studio(
+                    consigne + pourquoi, "la traduction des noms en anglais"), francais, noms, autres)
+                break
+            except ValueError as exc:
+                if essai == 2:
+                    raise
+                pourquoi = "\n\nYour previous answer could not be used (%s) Try again." % exc
+        plans = video_h3.plans_aux_noms(plans, table, noms)
+        note["noms"] = table
+    restes = regles.en_francais(plans[k], noms)
+    if restes:
+        # Revue dsh3-14 : les cases du tableau où reste du français sont traduites avec le texte et l'ambiance
+        # (sans elles, un reste dans le tableau seul donnait un 502 assuré après un appel au chat).
+        gardes = list(noms) + video_h3.noms_des_elements(plans[k])
+        payload = {c: plans[k].get(c, "") for c in ("image_paroles", "ambiance")}
+        elements = list(plans[k].get("elements") or [])
+        for i, e in enumerate(elements):
+            champs = [c for c in video_h3.TABLEAU_CHAMPS if c != "nom"] if isinstance(e, dict) else []
+            if champs and video_h3.reste_du_francais(" ".join(str(e.get(c, "")) for c in video_h3.TABLEAU_CHAMPS),
+                                                      noms):
+                payload.update({"e%d_%s" % (i, c): str(e.get(c) or "") for c in champs if e.get(c)})
+        cles = tuple(payload)
+        traduit = video_h3.lire_traduction(await _chat_du_studio(
+            video_h3.consigne_traduction(payload, gardes, cles)), payload, gardes, cles)
+        elements = [dict(e, **{c: traduit["e%d_%s" % (i, c)] for c in video_h3.TABLEAU_CHAMPS
+                               if "e%d_%s" % (i, c) in traduit}) if isinstance(e, dict) else e
+                    for i, e in enumerate(elements)]
+        plans = list(plans)
+        plans[k] = dict(plans[k], image_paroles=traduit["image_paroles"], ambiance=traduit["ambiance"],
+                        **({"elements": elements} if "elements" in plans[k] else {}))
+        note["cases"] = restes
+        restes = regles.en_francais(plans[k], noms)
+        if restes:
+            raise ValueError("Reste du français dans %s du plan %d : rien n'est tourné." % (", ".join(restes), k + 1))
+    return plans, note
 
 
 async def _corriger_plan(plans: list, k: int, fautes: list, noms=()) -> tuple:

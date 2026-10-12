@@ -10450,7 +10450,7 @@ def test_le_decoupage_du_film_des_plans_coupe_par_defaut_et_garde_les_hauteurs(h
     v = h3.video_h3
     plans = v.consigne_decoupage("Le phare.", par_plan=True)
     assert "\"coupe\" BY DEFAULT" in plans and "\"suite\" BY DEFAULT" not in plans
-    assert "ONE action of about 5 seconds" in plans and "same place with the same framing" in plans
+    assert "ONE action of about 5 seconds" in plans and "\"coupe\" is for another place" in plans   # W6
     assert "a climb starts at the foot of it and ends at the top of it" in plans   # G4
     assert "on a landing or at the top" in plans
     maitre = v.consigne_decoupage("Le phare.")
@@ -10783,3 +10783,357 @@ def test_v3_la_consigne_du_decoupage_dit_des_ambiances_proches_et_concretes(h3):
                 "never soft, softly, faint, distant, far below or far away",
                 "never heavy, loud, loudly, roaring or howling"):
         assert mot in v.AMBIANCE_CONSIGNE
+
+
+# --- SPEC W (dsh3-14, 12/10) : le film des plans après le film 8348c1b1 ---
+
+# Les deux plans du découpage du film 8348c1b1 (config/h3-films-auto/8348c1b115ba44e0bc0e954b6d09a28b.json), tels quels.
+GARDIEN_8348 = "le vieux gardien de phare"
+PLANS_8348 = [
+    {"image_paroles": "Medium shot, at night under a starry sky: le vieux gardien de phare stands in the foreground at "
+                      "the left, facing right, holding la lanterne in his right hand by its handle, upright; l'escalier "
+                      "en colimaçon is in the background at the right, starting from the floor. le vieux gardien de "
+                      "phare walks in and stops at the foot of l'escalier en colimaçon at the right.",
+     "ambiance": "sound of wind against the lighthouse wall", "enchainement": "coupe",
+     "elements": [
+         {"nom": "le vieux gardien de phare",
+          "debut": "medium shot, standing in the foreground at the left, facing right, holding la lanterne in his right "
+                   "hand by its handle, upright",
+          "mouvement": "walks in and stops at the foot of l'escalier en colimaçon at the right",
+          "fin": "standing at the foot of l'escalier en colimaçon at the right, facing right, holding la lanterne in "
+                 "his right hand by its handle, upright"},
+         {"nom": "l'escalier en colimaçon", "debut": "in the background at the right, starting from the floor",
+          "mouvement": "none", "fin": "in the background at the right, starting from the floor"},
+         {"nom": "la lanterne", "debut": "held in his right hand by its handle, upright", "mouvement": "none",
+          "fin": "held in his right hand by its handle, upright"}]},
+    {"image_paroles": "Medium shot, at night under a starry sky: le vieux gardien de phare stands at the foot of "
+                      "l'escalier en colimaçon at the right, facing left, holding la lanterne in his right hand by its "
+                      "handle, upright; l'escalier en colimaçon starts from the foot at the right and rises to the top "
+                      "in the center. le vieux gardien de phare climbs to the top of l'escalier en colimaçon in the "
+                      "center and stops, standing and facing the camera.",
+     "ambiance": "steady sound of footsteps on stone steps", "enchainement": "coupe",
+     "elements": [
+         {"nom": "le vieux gardien de phare",
+          "debut": "medium shot, standing at the foot of l'escalier en colimaçon at the right, facing left, holding la "
+                   "lanterne in his right hand by its handle, upright",
+          "mouvement": "climbs to the top of l'escalier en colimaçon in the center and stops, standing and facing the "
+                       "camera",
+          "fin": "standing at the top of l'escalier en colimaçon in the center, facing the camera, holding la lanterne "
+                 "in his right hand by its handle, upright"},
+         {"nom": "l'escalier en colimaçon",
+          "debut": "starting from the foot at the right and rising to the top in the center", "mouvement": "none",
+          "fin": "starting from the foot at the right and rising to the top in the center"},
+         {"nom": "la lanterne", "debut": "held in his right hand by its handle, upright", "mouvement": "none",
+          "fin": "held in his right hand by its handle, upright"}]}]
+# Le plan 2 de 8348 récrit en suite : l'action seule, à partir de la pose héritée.
+SUITE_8348 = dict(PLANS_8348[1], enchainement="suite", image_paroles=(
+    "Medium shot, at night under a starry sky: le vieux gardien de phare climbs l'escalier en colimaçon, holding la "
+    "lanterne, and stops at the top of it in the center, standing and facing the camera."))
+
+
+def test_w5_l_ambiance_interdit_steady_continuous_throughout(h3):
+    """W5 (skill h3-syntaxe §5) : « steadily … throughout » donne un sifflement sur tout le clip ; le plan 2 de 8348
+    disait « steady sound of footsteps ». La consigne des deux chemins le dit."""
+    v = h3.video_h3
+    assert "never steady, steadily, continuous, continuously, constant or throughout" in v.AMBIANCE_CONSIGNE
+    for par_plan in (True, False):
+        assert "\"ambiance\" (" + v.AMBIANCE_CONSIGNE + ")" in v.consigne_decoupage("Le phare.", par_plan=par_plan)
+
+
+def test_w2_w6_la_consigne_du_film_des_plans_veut_une_suite_pour_l_action_qui_continue(h3):
+    """W6 (a) : même personne, même lieu, l'action continue ⇒ suite, son texte sans place ni orientation de départ ;
+    W2 / W6 (b) : une coupe change de deux tailles ou d'angle, jamais la même taille (ou la voisine) au même endroit.
+    Le découpage du maître ne change pas."""
+    v = h3.video_h3
+    plans = v.consigne_decoupage("Le phare.", par_plan=True)
+    for mot in ("\"suite\" only when the same character goes on, in the same place, with the action of the previous "
+                "shot or its next step (walks to the stairs, then climbs them)",
+                "never a starting place nor which way anyone faces",
+                "at least two framing sizes apart (a wide shot to a close-up",
+                "never the same framing size, or the next one, from almost the same place"):
+        assert mot in plans
+    assert "never the same framing size" not in v.consigne_decoupage("Le phare.")
+
+
+def test_w2_w6_le_plan_2_de_8348_est_une_coupe_molle_et_une_coupe_franche_passe(h3):
+    """W6 : le plan 2 de 8348 (moyen → moyen, même lieu, il continue) est refusé tel qu'il est écrit ; contre-cas : un
+    gros plan, un plan large du palier dans un autre lieu, un autre angle, ou la même action en suite."""
+    regles = h3.regles
+    assert regles.coupes_molles(PLANS_8348) == [(2, "medium shot", "medium shot")]
+    gros = dict(PLANS_8348[1], image_paroles=PLANS_8348[1]["image_paroles"].replace("Medium shot", "Close-up", 1))
+    assert regles.coupes_molles([PLANS_8348[0], gros]) == []
+    palier = dict(PLANS_8348[1], image_paroles=(
+        "Wide shot, at night in the lantern room at the top of the tower: le vieux gardien de phare steps onto the "
+        "landing."))
+    assert regles.coupes_molles([PLANS_8348[0], palier]) == []
+    autre_lieu = dict(palier, image_paroles=palier["image_paroles"].replace("Wide shot", "Medium shot"))
+    assert regles.coupes_molles([PLANS_8348[0], autre_lieu]) == []
+    dos = dict(PLANS_8348[1], image_paroles=PLANS_8348[1]["image_paroles"].replace(
+        "Medium shot,", "Medium shot from behind,", 1))
+    assert regles.coupes_molles([PLANS_8348[0], dos]) == []
+    assert regles.coupes_molles([PLANS_8348[0], SUITE_8348]) == []
+
+
+def test_w6_une_suite_qui_re_pose_son_depart_est_vue(h3):
+    """W6 (c) : le plan 2 de 8348 passé en suite garde « stands at the foot … facing left » : vu ; la même suite qui ne
+    dit que l'action (arrivée « stops, standing and facing the camera » comprise) passe."""
+    regles = h3.regles
+    mauvaise = dict(PLANS_8348[1], enchainement="suite")
+    (k, phrase), = regles.poses_de_suite([PLANS_8348[0], mauvaise])
+    assert k == 2 and "stands at the foot of l'escalier en colimaçon at the right, facing left" in phrase
+    assert "never a starting place or a facing" in regles.raison_poses_de_suite([(k, phrase)])
+    assert regles.poses_de_suite([PLANS_8348[0], SUITE_8348]) == []
+    assert regles.poses_de_suite(PLANS_8348) == []   # une coupe pose son départ, c'est voulu
+
+
+def _decoupe_8348(h3, monkeypatch, reponses, vus, chemin="plans"):
+    _faux_chat(monkeypatch, h3, {"le découpage en plans": [json.dumps(r, ensure_ascii=False) for r in reponses],
+                                 "le contrôle de continuité": '{"etats": [], "problemes": []}'}, vus)
+    return client(h3).post("/video-h3/scenario/decouper", headers=CLE, json=dict(
+        {"scenario": "Un vieux gardien de phare monte l'escalier en colimaçon avec une lanterne."},
+        **({"chemin": chemin} if chemin else {})))
+
+
+def test_w6_le_decoupage_de_8348_est_redemande_une_fois_et_devient_une_suite(h3, monkeypatch, sans_traduction):
+    """W6 : la route redemande le découpage de 8348 avec la raison (coupe molle) ; la réponse en suite passe."""
+    vus = []
+    r = _decoupe_8348(h3, monkeypatch, [PLANS_8348, [PLANS_8348[0], SUITE_8348]], vus)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert [p["enchainement"] for p in d["plans"]] == ["coupe", "suite"]
+    assert "Shot 2 is a \"coupe\" from a medium shot to a medium shot in the same place" in d["redemande"]
+    decoupages = [x for quoi, x, *_r in vus if quoi == "le découpage en plans"]
+    assert len(decoupages) == 2 and "Your previous answer could not be used" in decoupages[1]
+    assert "coupe_molle" not in d and "pose_de_suite" not in d
+
+
+def test_w6_apres_la_redemande_ce_qui_reste_va_au_journal_jamais_un_502(h3, monkeypatch, sans_traduction):
+    """W6 : la même coupe molle rendue deux fois, puis une suite qui re-pose son départ : 200, dites."""
+    r = _decoupe_8348(h3, monkeypatch, [PLANS_8348, PLANS_8348], [])
+    assert r.status_code == 200, r.text
+    assert r.json()["coupe_molle"] == [{"plan": 2, "avant": "medium shot", "cadrage": "medium shot"}]
+    mauvaise = dict(PLANS_8348[1], enchainement="suite")
+    vus = []
+    r = _decoupe_8348(h3, monkeypatch, [[PLANS_8348[0], mauvaise]] * 2, vus)
+    assert r.status_code == 200, r.text
+    assert "never a starting place or a facing" in r.json()["redemande"]
+    assert r.json()["pose_de_suite"][0]["plan"] == 2
+
+
+def test_w6_le_film_du_maitre_n_est_ni_redemande_ni_note(h3, monkeypatch, sans_traduction):
+    """Le maître écrit les places dans chaque plan (ENCHAINEMENT_SUITE) : ni coupe molle ni pose de suite."""
+    vus = []
+    r = _decoupe_8348(h3, monkeypatch, [PLANS_8348], vus, chemin=None)
+    assert r.status_code == 200, r.text
+    assert "coupe_molle" not in r.json() and "redemande" not in r.json()
+    assert len([x for quoi, x, *_r in vus if quoi == "le découpage en plans"]) == 1
+
+
+NOMS_8348 = {"l'escalier en colimaçon": "the spiral staircase", "la lanterne": "the lantern"}
+
+
+def test_w4_les_noms_francais_de_8348_sont_vus_et_traduits_dans_tout_le_film(h3):
+    """W4 : la règle 0 ne voyait que la case du gardien ; les noms du tableau qui commencent par un article français
+    sont repérés (la fiche gardée), traduits et remplacés dans le texte, l'ambiance et le tableau des deux plans."""
+    v, regles = h3.video_h3, h3.regles
+    assert [regles.en_francais(p, [GARDIEN_8348]) for p in PLANS_8348] == [["« le vieux gardien de phare »"]] * 2
+    assert v.noms_francais(PLANS_8348, [GARDIEN_8348]) == ["l'escalier en colimaçon", "la lanterne"]
+    reponse = json.dumps({"noms": NOMS_8348}, ensure_ascii=False)
+    assert v.lire_noms_anglais(reponse, ["l'escalier en colimaçon", "la lanterne"], [GARDIEN_8348]) == NOMS_8348
+    plans = v.plans_aux_noms(PLANS_8348, NOMS_8348)
+    for p in plans:
+        assert regles.en_francais(p, [GARDIEN_8348]) == []
+        assert "la lanterne" not in json.dumps(p, ensure_ascii=False) and "colimaçon" not in json.dumps(p, ensure_ascii=False)
+        assert [e["nom"] for e in p["elements"]] == [GARDIEN_8348, "the spiral staircase", "the lantern"]
+        assert GARDIEN_8348 in p["image_paroles"]
+    assert "holding the lantern in his right hand" in plans[0]["image_paroles"]
+    assert "stops at the foot of the spiral staircase at the right." in plans[0]["image_paroles"]
+    assert v.noms_francais(plans, [GARDIEN_8348]) == []
+    assert PLANS_8348[0]["elements"][2]["nom"] == "la lanterne"   # l'original n'est pas touché
+
+
+def test_w4_une_traduction_des_noms_qui_ne_tient_pas_est_refusee(h3):
+    v = h3.video_h3
+    francais = ["l'escalier en colimaçon", "la lanterne"]
+    for mauvaise in ({"l'escalier en colimaçon": "the spiral staircase"},                       # un nom manque
+                     {"l'escalier en colimaçon": "the spiral staircase", "la lanterne": "la lanterne"},
+                     {"l'escalier en colimaçon": "the lantern", "la lanterne": "the lantern"},   # deux fois
+                     {"l'escalier en colimaçon": "the stairs", "la lanterne": GARDIEN_8348}):    # une fiche
+        with pytest.raises(ValueError):
+            v.lire_noms_anglais(json.dumps({"noms": mauvaise}, ensure_ascii=False), francais, [GARDIEN_8348])
+    with pytest.raises(ValueError):
+        v.lire_noms_anglais("pas de json", francais)
+
+
+NOMS_8348_SANS_FICHE = dict(NOMS_8348, **{GARDIEN_8348: "the old lighthouse keeper"})
+
+
+def test_w4_le_plan_traduit_ses_noms_avant_de_tourner_et_rend_le_film_en_anglais(h3, monkeypatch, tmp_path):
+    """W4 : /plan sur le plan 1 de 8348 (sans fiche ici : les trois noms sont à traduire) ; une réponse illisible
+    redemandée une fois, puis le dessin du départ et le travail partent du texte anglais ; `plans_anglais` rend tout le
+    film traduit."""
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path, {
+        "la traduction des noms en anglais": ["pas de json", json.dumps({"noms": NOMS_8348_SANS_FICHE})],
+        "le contrôle de l'image de départ": [json.dumps({"ok": True, "fautes": []})]})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json={
+        "plans": PLANS_8348, "k": 1, "ou": "modal", "definition": "480p", "longueur": 124, "developper": False})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["anglais"] == {"noms": NOMS_8348_SANS_FICHE}
+    assert len(d["plans_anglais"]) == 2
+    assert "holding the lantern" in d["plans_anglais"][1]["image_paroles"]
+    texte = json.dumps(d["plans_anglais"], ensure_ascii=False)
+    assert "la lanterne" not in texte and "colimaçon" not in texte
+    assert "la lanterne" not in json.dumps(dessins, ensure_ascii=False)
+    job = h3.read_job(d["job"])
+    # majuscule après les deux-points, comme un nom de fiche remis (_remettre_noms)
+    assert job["video"]["texte_client"].startswith("Medium shot, at night under a starry sky: The old lighthouse keeper")
+    _attendre(lances)
+
+
+def test_w4_des_noms_que_la_traduction_ne_rend_pas_n_arretent_rien_de_loue(h3, monkeypatch, tmp_path):
+    """W4 : deux réponses qui ne tiennent pas : 502 et rien n'est tourné ni dessiné."""
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path, {
+        "la traduction des noms en anglais": ["pas de json", "toujours pas"]})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json={
+        "plans": PLANS_8348, "k": 1, "ou": "modal", "definition": "480p", "longueur": 124, "developper": False})
+    assert r.status_code == 502 and "rien n'est tourné" in r.json()["detail"]
+    assert lances == [] and dessins == []
+
+
+def test_w4_un_film_deja_en_anglais_ne_demande_rien(h3, monkeypatch, tmp_path):
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path, {"le contrôle de l'image de départ": [
+        json.dumps({"ok": True, "fautes": []})]})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json={
+        "plans": PLANS_PHARE, "k": 1, "ou": "modal", "definition": "480p", "longueur": 124, "developper": False})
+    assert r.status_code == 200, r.text
+    assert "plans_anglais" not in r.json() and "anglais" not in r.json()
+    _attendre(lances)
+
+
+# --- Revue dsh3-14 de la spec W (12/10) ---
+
+FICHE_LANTERNE = "la fille à la lanterne"
+PLANS_FICHE_LANTERNE = [{
+    "image_paroles": "Medium shot, at night inside the lighthouse tower: la fille à la lanterne walks to the window, "
+                     "holding la lanterne in her right hand.",
+    "ambiance": "wind against the glass of the window", "enchainement": "coupe",
+    "elements": [{"nom": FICHE_LANTERNE, "debut": "standing at the left, holding la lanterne",
+                  "mouvement": "walks to the window", "fin": "standing at the window, holding la lanterne"},
+                 {"nom": "la lanterne", "debut": "held in her right hand", "mouvement": "none",
+                  "fin": "held in her right hand"}]}]
+
+
+def test_w4_revue_le_nom_d_une_fiche_n_est_jamais_traduit_en_partie(h3):
+    """Revue dsh3-14, 1 : la fiche « la fille à la lanterne » restait « la fille à the lantern » ; les fiches sont
+    masquées avant de remplacer les noms français du tableau."""
+    v = h3.video_h3
+    assert v.noms_francais(PLANS_FICHE_LANTERNE, [FICHE_LANTERNE]) == ["la lanterne"]
+    plan, = v.plans_aux_noms(PLANS_FICHE_LANTERNE, {"la lanterne": "the lantern"}, [FICHE_LANTERNE])
+    texte = json.dumps(plan, ensure_ascii=False)
+    assert "à the lantern" not in texte
+    assert "La fille à la lanterne walks to the window, holding the lantern in her right hand." in plan["image_paroles"]
+    assert plan["elements"][0]["nom"] == FICHE_LANTERNE and plan["elements"][1]["nom"] == "the lantern"
+    assert plan["elements"][0]["debut"] == "standing at the left, holding the lantern"
+
+
+def test_w4_revue_un_nom_en_majuscule_ou_a_l_apostrophe_courbe_est_traduit_aussi(h3):
+    """Revue dsh3-14, 2 : « La lanterne » en milieu de phrase et « l’escalier en colimaçon » (apostrophe courbe)
+    restaient en français sans rien dire. Ils sont remplacés ; un nom qui resterait est vu (casse et apostrophe
+    confondues), et plans_aux_noms le refuse."""
+    v = h3.video_h3
+    plan = dict(PLANS_8348[0], image_paroles=(
+        "Medium shot, at night inside the lighthouse tower: the keeper raises La lanterne and looks at l’escalier en "
+        "colimaçon; he says « la lanterne est lourde »."))
+    rendu, = v.plans_aux_noms([plan], NOMS_8348, [GARDIEN_8348])
+    assert rendu["image_paroles"] == (
+        "Medium shot, at night inside the lighthouse tower: the keeper raises the lantern and looks at the spiral "
+        "staircase; he says « la lanterne est lourde ».")   # la réplique reste telle quelle
+    assert v._nom_reste("He looks at L’Escalier  en colimaçon.", list(NOMS_8348)) == "l'escalier en colimaçon"
+    assert v._nom_reste("He says « la lanterne ».", list(NOMS_8348)) == ""
+
+
+def test_w4_revue_un_nom_anglais_deja_pris_par_un_element_est_refuse(h3):
+    """Revue dsh3-14, 4 : « la lanterne » rendue « the lamp » quand le film a déjà un élément « the lamp » : deux
+    objets fusionneraient."""
+    v = h3.video_h3
+    reponse = json.dumps({"noms": {"la lanterne": "the lamp"}})
+    assert v.lire_noms_anglais(reponse, ["la lanterne"], [GARDIEN_8348]) == {"la lanterne": "the lamp"}
+    with pytest.raises(ValueError):
+        v.lire_noms_anglais(reponse, ["la lanterne"], [GARDIEN_8348], ["the lamp"])
+
+
+def test_w4_revue_un_reste_dans_le_tableau_seul_est_traduit_avec_ses_cases(h3, monkeypatch):
+    """Revue dsh3-14, 3 : du français dans une case du tableau seulement (texte et ambiance déjà anglais) donnait un
+    502 assuré après un appel au chat ; ces cases partent avec la traduction, et le plan revient en anglais."""
+    plan = {"image_paroles": "Medium shot, at night inside the lighthouse tower: the keeper climbs the stairs.",
+            "ambiance": "footsteps on the stone steps", "enchainement": "coupe",
+            "elements": [{"nom": "the keeper", "debut": "debout au pied de l'escalier, la lanterne dans la main droite",
+                          "mouvement": "monte les marches une par une jusqu'en haut de la tour",
+                          "fin": "debout en haut de l'escalier, face à la caméra"},
+                         {"nom": "the stairs", "debut": "in the background", "mouvement": "none",
+                          "fin": "in the background"}]}
+    assert h3.regles.en_francais(plan) == ["« the keeper »"]
+    traduit = {"image_paroles": plan["image_paroles"], "ambiance": plan["ambiance"],
+               "e0_debut": "standing at the foot of the stairs, the lantern in his right hand",
+               "e0_mouvement": "climbs the steps one by one to the top of the tower",
+               "e0_fin": "standing at the top of the stairs, facing the camera"}
+    vus = []
+    _faux_chat(monkeypatch, h3, {"la traduction en anglais": json.dumps(traduit)}, vus)
+    plans, note = asyncio.run(h3._plans_en_anglais([plan], 0, []))
+    assert note == {"cases": ["« the keeper »"]}
+    assert "e0_debut" in vus[0][1] and "e1_debut" not in vus[0][1]   # seules les cases d'un élément signalé
+    assert plans[0]["elements"][0]["debut"] == traduit["e0_debut"]
+    assert plans[0]["elements"][1] == plan["elements"][1]
+    assert h3.regles.en_francais(plans[0]) == []
+
+
+def test_w6_revue_poses_de_suite_sans_fausse_alerte(h3):
+    """Revue dsh3-14, 5 : ni « is/are » (la tasse « that is on the right »), ni « sits down / stands up » (des
+    actions), ni un état dit après « ; » à la fin d'une action (une arrivée) ; un départ posé reste vu, même suivi
+    d'un « ; then »."""
+    regles = h3.regles
+
+    def suite(texte):
+        return [PLANS_8348[0], dict(PLANS_8348[1], enchainement="suite", image_paroles=texte)]
+    for texte in ("Medium shot: the keeper picks up the cup that is on the right.",
+                  "Medium shot: the keeper sits down on the left, facing the window.",
+                  "Medium shot: the keeper stands up at the foot of the stairs.",
+                  "Medium shot: the keeper climbs the stairs; at the top he stands facing the sea."):
+        assert regles.poses_de_suite(suite(texte)) == [], texte
+    (k, phrase), = regles.poses_de_suite(suite(
+        "Medium shot: the keeper stands at the foot of the stairs, facing left; then he climbs them."))
+    assert k == 2 and "facing left" in phrase
+
+
+def test_w2_revue_un_saut_de_temps_coupe_et_le_meme_angle_n_en_est_pas_un_autre(h3):
+    """Revue dsh3-14, 6 : « the next morning », « later »… en tête = autre moment, coupe franche ; « from behind »
+    deux fois de suite n'est pas un changement d'angle."""
+    regles = h3.regles
+    for moment in ("the next morning", "later", "that evening", "hours later"):
+        lendemain = dict(PLANS_8348[1], image_paroles=PLANS_8348[1]["image_paroles"].replace(
+            "Medium shot, at night", "Medium shot, %s, at night" % moment, 1))
+        assert regles.coupes_molles([PLANS_8348[0], lendemain]) == [], moment
+    dos = [dict(p, image_paroles=p["image_paroles"].replace("Medium shot,", "Medium shot from behind,", 1))
+           for p in PLANS_8348]
+    assert regles.coupes_molles(dos) == [(2, "medium shot", "medium shot")]
+    assert regles.coupes_molles([PLANS_8348[0], dos[1]]) == []
+
+
+def test_w_revue_la_consigne_des_plans_veut_un_geste_muet(h3):
+    """Revue dsh3-14 (skill h3-syntaxe §5) : un geste qui fait du bruit devient un ton continu sur tout le clip."""
+    v = h3.video_h3
+    plans = v.consigne_decoupage("Le phare.", par_plan=True)
+    assert "Each action is silent, or makes one brief single sound" in plans
+    assert "never a gesture whose sound lasts" in plans
+    assert "Each action is silent" not in v.consigne_decoupage("Le phare.")
+
+
+def test_w_banc_g_une_suite_ne_nomme_ni_matiere_ni_lieu_que_l_image_heritee_ne_montre_pas(h3):
+    """Banc G (dsh3-14, 12/10) : « stone … lighthouse tower » sur un escalier métallique en plein air ⇒ H3 coupe à
+    0,55 s vers une tour de pierre ; sans ces mots, pas de coupe. La consigne des plans le dit ; le maître non."""
+    v = h3.video_h3
+    mot = ("the text and the \"ambiance\" of a \"suite\" never name a material or a place that the end of the "
+           "previous shot does not show")
+    assert mot in v.consigne_decoupage("Le phare.", par_plan=True)
+    assert mot not in v.consigne_decoupage("Le phare.")
