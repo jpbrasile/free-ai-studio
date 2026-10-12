@@ -3969,16 +3969,17 @@ def video_page():
 # Le detail (graphe, scripts, page, garde de licence) est dans video_h3.py.
 
 def run_video_h3(jid: str, code: str, precedent: Optional[str] = None, retirer: int = 0,
-                 ou: str = "modal", groupe: bool = False):
+                 ou: str = "modal", groupe: bool = False, recoller: bool = True):
     """Un clip H3 chez Modal ; le temps de location est encaisse meme en echec.
 
     Avec `precedent` (prolonger), le plan rendu est recolle apres le clip
     precedent, son compris, et la video du travail devient la chaine entiere.
     `ou="maison"` : la file de la carte de cet ordinateur, gratuite.
     `groupe` : un groupe de clips d'un tour 360° enchaînés par le latent (tour360_chaine) :
-    le nœud Motion-Context toujours, et le délai d'un groupe."""
+    le nœud Motion-Context toujours, et le délai d'un groupe.
+    `recoller=False` (un plan tourné seul, /video-h3/plan) : `precedent` ne sert qu'à la provenance."""
     if ou == "maison":
-        return run_video_h3_maison(jid, code, precedent, retirer)
+        return run_video_h3_maison(jid, code, precedent, retirer, **({} if recoller else {"recoller": False}))
     debut = time.time()
     job = read_job(jid)
     job.update({"status": "running", "started_at": debut, "provider_effective": "modal"})
@@ -4008,7 +4009,7 @@ def run_video_h3(jid: str, code: str, precedent: Optional[str] = None, retirer: 
             phrase = video_h3.phrase_d_echec(job.get("stderr", ""))
             if phrase:
                 job["error"] = phrase
-        a_recoller = bool(precedent) and job.get("status") == "succeeded"
+        a_recoller = recoller and bool(precedent) and job.get("status") == "succeeded"
         if a_recoller:
             # Pas « réussi » avant le recollage : la page montrerait le plan seul.
             job.update({"status": "running", "etape": "recollage"})
@@ -4037,7 +4038,8 @@ def attendre_la_carte(jid: str) -> bool:
     return file_carte.attendre_son_tour(jid, annule, noter)
 
 
-def run_video_h3_maison(jid: str, code: str, precedent: Optional[str] = None, retirer: int = 0):
+def run_video_h3_maison(jid: str, code: str, precedent: Optional[str] = None, retirer: int = 0,
+                        recoller: bool = True):
     """Le meme plan sur la carte de cet ordinateur : il attend son tour et une
     carte libre (file_carte), puis part a la machine H3 d'ici. Rien a encaisser."""
     if not attendre_la_carte(jid):
@@ -4061,7 +4063,7 @@ def run_video_h3_maison(jid: str, code: str, precedent: Optional[str] = None, re
             if phrase:
                 job["error"] = phrase
         job["voisins_a_l_echec"] = gpu_local.voisins()
-    a_recoller = bool(precedent) and job.get("status") == "succeeded"
+    a_recoller = recoller and bool(precedent) and job.get("status") == "succeeded"
     if a_recoller:
         job.update({"status": "running", "etape": "recollage"})
     write_job(jid, job)
@@ -5758,10 +5760,24 @@ async def video_h3_raccord(request: Request, authorization: Optional[str] = Head
     if not all(chemins):
         raise HTTPException(404, "Clip inconnu.")
     try:
-        ecart = await asyncio.to_thread(montage.ecart_de_raccord, chemins[0].read_bytes(), chemins[1].read_bytes())
+        apres = chemins[1].read_bytes()
+        retirer = _retirer_au_montage(str(corps["apres"]), str(corps["avant"]))
+        if retirer:   # une suite tournée seule : sa première image neuve suit les images partagées
+            apres = await asyncio.to_thread(montage.extraire, apres, retirer, montage.images(chemins[1]))
+        ecart = await asyncio.to_thread(montage.ecart_de_raccord, chemins[0].read_bytes(), apres)
     except montage.MontageImpossible as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"ecart": ecart}
+
+
+def _retirer_au_montage(jid: str, avant: str) -> int:
+    """Les images du début d'un clip qui répètent la fin du clip `avant` : une suite tournée seule
+    (/video-h3/plan, `clip_seul`) commence par le raccord ou la dernière image de son précédent, que recoller_h3
+    retirait (video_h3.images_a_retirer) ; 0 pour tout autre clip, et pour une suite qui ne suit pas `avant`."""
+    v = (read_job(jid) or {}).get("video") or {}
+    if not v.get("clip_seul") or not avant or v.get("precedent") != avant:
+        return 0
+    return video_h3.images_a_retirer({"resume_public": v})
 
 
 @app.post("/video-h3/montage")
@@ -5801,6 +5817,14 @@ async def video_h3_montage(request: Request, authorization: Optional[str] = Head
         try:
             videos = [c.read_bytes() for c in chemins]
             for k, jid in enumerate(ordre):
+                retirer = _retirer_au_montage(jid, ordre[k - 1]) if k else 0
+                if retirer:
+                    # une suite tournée seule (/video-h3/plan) : ses images partagées avec la fin du clip d'avant
+                    # ôtées, comme recoller_h3 les ôtait ; le fond continu borne les clips sur ce fichier-là
+                    videos[k] = await asyncio.to_thread(montage.extraire, videos[k], retirer,
+                                                        montage.images(chemins[k]))
+                    chemins[k] = Path(dossier, "%s.mp4" % jid)
+                    chemins[k].write_bytes(videos[k])
                 if jid in coupes:
                     videos[k] = await asyncio.to_thread(montage.couper_debut, videos[k], float(coupes[jid]))
                     # le fond continu borne les clips sur leurs fichiers : les coupés, ici
@@ -6444,7 +6468,8 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     scenario = await _histoire_en_anglais(scenario, [f["nom"] for f in fiches])
-    consigne = video_h3.consigne_decoupage(scenario, fiches)
+    # FILM AUTO v2 (12/10) : le film des plans tourne chaque plan seul ; « coupe » par défaut entre ses plans.
+    consigne = video_h3.consigne_decoupage(scenario, fiches, par_plan=corps.get("chemin") == "plans")
     reponse = await _chat_du_studio(consigne, "le découpage en plans")
     try:
         plans = video_h3.exiger_cadrages(video_h3.lire_decoupage(reponse, scenario))
@@ -7998,6 +8023,7 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
         continus = []
         cles = video_h3.cles_du_maitre(plans, maitre["debuts_s"], coupes, maitre["longueur"], faibles, continus)
         travaux, retouches, departs, developpes, deja_vus = [], {}, {}, {}, {}
+        notes = {"corriges": corriges, "developpes": developpes, "departs": departs, "deja_vus": deja_vus}
         await _etiquettes_assurer(maitre["commun"].get("fiches") or [maitre["commun"].get("fiche")])
         for k, (a, b) in enumerate(cles):
             if k + 1 not in voulus:
@@ -8026,63 +8052,9 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
                     [str(r) for r in remarques.get(str(k + 1)) or [] if r and not video_h3.PAROLES_EN_TROP.match(str(r))]
                     + [d.get("quoi") for d in jugement.get("defauts") or [] if isinstance(d, dict)], jid=jid,
                     faux=faux)
-            # Le texte du plan développé d'après son image de départ (video_h3.CONSIGNE_DEVELOPPE, 05/10) ;
-            # `developper: false` le laisse tel que le maître l'a joué.
-            texte_deplie = plans[k]["image_paroles"]
-            if corrections.get(str(k + 1)):
-                texte_deplie, corriges[k + 1] = await _corriger_plan(plans, k, corrections[str(k + 1)],
-                                                                     _noms_des_fiches(fiches_film))
-            if corps.get("developper") is not False:
-                texte_deplie, developpes[k + 1] = await _developper_plan(dict(plans[k], image_paroles=texte_deplie),
-                                                                         images[0], fiches_film)
-            images = [base64.b64encode(i).decode() for i in images]
-            # L'image d'où part le clip, gardée dès le dépliage (propriétaire, 04/10 : « montre-moi les
-            # images retouchées » ; un clip en file ne l'écrivait nulle part avant de démarrer).
-            departs[k + 1] = video_h3.depart_poser(images[0])
-            payload = dict({x: y for x, y in maitre["commun"].items() if y},
-                           mode="premiere_derniere" if suite_apres else "premiere", images=images,
-                           image_paroles=texte_deplie.rstrip() + " " + video_h3.PERSONNE_D_AUTRE,
-                           ambiance=plans[k].get("ambiance", ""),
-                           camera=plans[k].get("camera"), definition=definition,
-                           longueur=plans[k].get("longueur") or video_h3.LONGUEUR_PAR_DEFAUT,
-                           # Le plan ne reçoit que les fiches qu'il nomme ; chacun garde son (Sx) du film (W2c).
-                           locuteurs_film=list(fiches_film),
-                           # J1 d : ses lieux et ses éléments, où un nom de fiche n'est pas étiqueté
-                           lieux=lieux, noms_du_film=video_h3.noms_des_elements(plans[k]))
-            # Les photos des fiches avec l'image de départ, quand elles tiennent (comme un plan « coupe »
-            # parti de son image, _scenario_prepare). Audit du 04/10 : en « premiere », H3 ne recevait que
-            # l'image du maître, jamais les fiches (demandes du propriétaire du 29/09 et du 03/10). Le
-            # maître reste en « premiere » (payload_maitre : ses coupes fondaient en Références) ; un plan
-            # déplié n'a pas de coupe. Une fin imposée (suite après) garde « premiere_derniere ».
-            # Seulement les fiches que le plan nomme (comme la retouche) : un plan sans personne n'en reçoit
-            # aucune (« Le jardin de verre », 03/10 : une photo envoyée a fait traverser le champ à Mila).
-            # Nommées dans le texte ou les éléments : le texte du maître est traduit (d151, video_h3.nomme_la_fiche).
-            # Ni celles d'un personnage resté faux dans l'image de départ (absent, doublé, autre dessin) :
-            # essais A, C, D, E du plan 6, 04/10, ses photos face à un autre dessin ont fait des doubles à
-            # chaque fois. Le clip le suit alors tel que l'image le montre.
-            mal = {n.casefold() for n in faux}
-            nommees = [f for f in fiches_film if video_h3.nomme_la_fiche(plans[k], video_h3.fiche_lire(f)["nom"])
-                       and video_h3.fiche_lire(f)["nom"].casefold() not in mal]
-            # Spec I (propriétaire, 10/10 : « doublon quand l'objet est déjà dans le latent, ou nommé en texte, ou en
-            # syntaxe H3 ») : un OBJET que l'image de départ montre déjà (son `debut` dans le cadre) part sans carte
-            # ni étiquette ; s'il ne bouge pas, le texte dit une fois, sans le renommer, que ce qui est déjà à
-            # l'image reste à sa place (video_h3.deja_en_vue). c2cff661, clip 2 (182b553f) : la grande lampe à
-            # l'image ET en <Subject 4>, H3 en a mis une seconde. Les personnages gardent leur carte (propriétaire) ;
-            # un objet qui entre pendant le plan (hors champ au début) aussi.
-            objets = [video_h3.fiche_lire(f)["nom"] for f in nommees if video_h3.fiche_lire(f).get("genre") == "objet"]
-            vus = video_h3.objets_deja_en_vue(plans[k], objets)
-            if vus:
-                sans_carte = {n.casefold() for n, _e, _i in vus}
-                nommees = [f for f in nommees if video_h3.fiche_lire(f)["nom"].casefold() not in sans_carte]
-                deja_vus[k + 1] = [e for _n, e, _i in vus]
-                if any(immobile for _n, _e, immobile in vus):
-                    payload["image_paroles"] = (texte_deplie.rstrip() + " " + video_h3.deja_en_vue() + ". "
-                                                + video_h3.PERSONNE_D_AUTRE)
-            if not suite_apres and nommees:
-                nb_photos, visages_seuls = video_h3.photos_avec_depart(nommees)
-                if 0 < nb_photos < video_h3.MODES["references"]["images_max"]:
-                    payload.update(mode="references", images=[], depart_reference=images[0],
-                                   visages_seuls=visages_seuls, fiches=nommees, fiche=None)
+            payload = await _payload_du_plan(plans, k, images, maitre["commun"], fiches_film, definition, lieux,
+                                             corrections.get(str(k + 1)), corps.get("developper") is not False,
+                                             suite_apres, faux, notes)
             plan = video_h3.preparer(payload)
             plan["resume_public"].update(texte_client=plans[k]["image_paroles"],
                                          deplie_de={"maitre": jid, "plan": k + 1, "images": list(bornes),
@@ -8116,6 +8088,245 @@ async def video_h3_maitre_deplier(jid: str, request: Request, authorization: Opt
                 **({"continus": continus} if continus else {}),
                 **({"deja_en_vue": deja_vus} if deja_vus else {}),
                 **({"cartes_manquantes": bloques} if bloques else {}))
+
+
+async def _payload_du_plan(plans: list, k: int, images: list, commun: dict, fiches_film: list, definition: str,
+                           lieux: list, corrections, developper: bool, suite_apres: bool, faux: list, notes: dict,
+                           noms_du_film=None) -> dict:
+    """Le payload d'UN plan parti de son image de départ (`images` en octets : la première, et la dernière quand le plan
+    suivant en repart), commun au dépliage du maître et au plan tourné seul (/video-h3/plan, V1, dsh3-14, 12/10) : le
+    texte corrigé (`corrections`) puis développé d'après l'image, l'image gardée, les fiches que le plan nomme, et un
+    objet déjà à l'image sans carte. `notes` reçoit, au numéro du plan, ce que la route rend : corriges, developpes,
+    departs, deja_vus."""
+    # Le texte du plan développé d'après son image de départ (video_h3.CONSIGNE_DEVELOPPE, 05/10) ;
+    # `developper: false` le laisse tel que le maître l'a joué.
+    texte_deplie = plans[k]["image_paroles"]
+    if corrections:
+        texte_deplie, notes["corriges"][k + 1] = await _corriger_plan(plans, k, corrections,
+                                                                      _noms_des_fiches(fiches_film))
+    if developper:
+        texte_deplie, notes["developpes"][k + 1] = await _developper_plan(dict(plans[k], image_paroles=texte_deplie),
+                                                                          images[0], fiches_film)
+    images = [base64.b64encode(i).decode() for i in images]
+    # L'image d'où part le clip, gardée dès le dépliage (propriétaire, 04/10 : « montre-moi les
+    # images retouchées » ; un clip en file ne l'écrivait nulle part avant de démarrer).
+    notes["departs"][k + 1] = video_h3.depart_poser(images[0])
+    payload = dict({x: y for x, y in commun.items() if y},
+                   mode="premiere_derniere" if suite_apres else "premiere", images=images,
+                   image_paroles=texte_deplie.rstrip() + " " + video_h3.PERSONNE_D_AUTRE,
+                   ambiance=plans[k].get("ambiance", ""),
+                   camera=plans[k].get("camera"), definition=definition,
+                   longueur=plans[k].get("longueur") or video_h3.LONGUEUR_PAR_DEFAUT,
+                   # Le plan ne reçoit que les fiches qu'il nomme ; chacun garde son (Sx) du film (W2c).
+                   locuteurs_film=list(fiches_film),
+                   # J1 d : ses lieux et ses éléments, où un nom de fiche n'est pas étiqueté
+                   lieux=lieux, noms_du_film=(video_h3.noms_des_elements(plans[k]) if noms_du_film is None
+                                              else list(noms_du_film)))
+    # Les photos des fiches avec l'image de départ, quand elles tiennent (comme un plan « coupe »
+    # parti de son image, _scenario_prepare). Audit du 04/10 : en « premiere », H3 ne recevait que
+    # l'image du maître, jamais les fiches (demandes du propriétaire du 29/09 et du 03/10). Le
+    # maître reste en « premiere » (payload_maitre : ses coupes fondaient en Références) ; un plan
+    # déplié n'a pas de coupe. Une fin imposée (suite après) garde « premiere_derniere ».
+    # Seulement les fiches que le plan nomme (comme la retouche) : un plan sans personne n'en reçoit
+    # aucune (« Le jardin de verre », 03/10 : une photo envoyée a fait traverser le champ à Mila).
+    # Nommées dans le texte ou les éléments : le texte du maître est traduit (d151, video_h3.nomme_la_fiche).
+    # Ni celles d'un personnage resté faux dans l'image de départ (absent, doublé, autre dessin) :
+    # essais A, C, D, E du plan 6, 04/10, ses photos face à un autre dessin ont fait des doubles à
+    # chaque fois. Le clip le suit alors tel que l'image le montre.
+    mal = {n.casefold() for n in faux}
+    nommees = [f for f in fiches_film if video_h3.nomme_la_fiche(plans[k], video_h3.fiche_lire(f)["nom"])
+               and video_h3.fiche_lire(f)["nom"].casefold() not in mal]
+    # Spec I (propriétaire, 10/10 : « doublon quand l'objet est déjà dans le latent, ou nommé en texte, ou en
+    # syntaxe H3 ») : un OBJET que l'image de départ montre déjà (son `debut` dans le cadre) part sans carte
+    # ni étiquette ; s'il ne bouge pas, le texte dit une fois, sans le renommer, que ce qui est déjà à
+    # l'image reste à sa place (video_h3.deja_en_vue). c2cff661, clip 2 (182b553f) : la grande lampe à
+    # l'image ET en <Subject 4>, H3 en a mis une seconde. Les personnages gardent leur carte (propriétaire) ;
+    # un objet qui entre pendant le plan (hors champ au début) aussi.
+    objets = [video_h3.fiche_lire(f)["nom"] for f in nommees if video_h3.fiche_lire(f).get("genre") == "objet"]
+    vus = video_h3.objets_deja_en_vue(plans[k], objets)
+    if vus:
+        sans_carte = {n.casefold() for n, _e, _i in vus}
+        nommees = [f for f in nommees if video_h3.fiche_lire(f)["nom"].casefold() not in sans_carte]
+        notes["deja_vus"][k + 1] = [e for _n, e, _i in vus]
+        if any(immobile for _n, _e, immobile in vus):
+            payload["image_paroles"] = (texte_deplie.rstrip() + " " + video_h3.deja_en_vue() + ". "
+                                        + video_h3.PERSONNE_D_AUTRE)
+    if not suite_apres and nommees:
+        nb_photos, visages_seuls = video_h3.photos_avec_depart(nommees)
+        if 0 < nb_photos < video_h3.MODES["references"]["images_max"]:
+            payload.update(mode="references", images=[], depart_reference=images[0],
+                           visages_seuls=visages_seuls, fiches=nommees, fiche=None)
+    return payload
+
+
+# --- Un plan du film tourné seul (V1, « FILM AUTO v2 », dsh3-14, 12/10) ---------------
+# Le propriétaire, 12/10 : le maître sort du film automatique ; un clip par plan, comme Director-Studio (idées
+# seulement). Le scénario (/scenario/tourner) recolle chaque plan à la chaîne d'avant (recoller_h3) : son travail
+# est le film entier, ni jugeable seul ni montable. Ici, un travail = un plan, jamais recollé.
+def _note_du_depart(note: dict, plan: dict, dessins: int) -> dict:
+    """{fautes, graves, depart_grave, dessins} : l'image de départ gardée et ce que le juge y voit encore, rangé dans
+    le travail du clip (K1 b la lira). `juge_muet` : le juge n'a pas répondu, l'image est partie sans avis."""
+    fautes = list(note.get("fautes") or [])
+    graves = note.get("graves")
+    if graves is None:
+        graves = sum(video_h3.faute_de_depart_grave(f, plan) for f in fautes)
+    return dict({"fautes": fautes, "graves": graves, "depart_grave": bool(note.get("depart_grave") or graves),
+                 "dessins": dessins}, **({"juge_muet": True} if note.get("fautes") is None else {}))
+
+
+async def _depart_du_premier_plan(plans: list, k: int, fiches: list, a_eviter: list) -> tuple:
+    """(image, note) : l'image de départ d'une coupe sans plan tourné avant elle, dessinée et jugée
+    par _depart_controle (J5 : les fautes graves d'abord) ; les remarques d'un essai passé sont à éviter dès le
+    premier dessin."""
+    plan = dict(plans[k], a_eviter_depart=a_eviter)
+    dessins = []
+    d = await _depart_controle(plan, {"texte": video_h3.texte_depart(plan), "fiches": fiches, "decor": None,
+                                      "meubles": None, "lieu": None, "coupe": False,
+                                      "elements": plan.get("elements") or [],
+                                      "plans": [p["image_paroles"] for p in plans], "plan": k + 1,
+                                      "a_eviter": a_eviter}, dessins)
+    garde = next((x for x in dessins if x["garde"]), dessins[-1])
+    return video_h3.depart_lire(d["id"]), _note_du_depart(garde, plan, len(dessins))
+
+
+async def _depart_apres_coupe(plans: list, k: int, fiches: list, fin: bytes, a_eviter: list) -> tuple:
+    """(image, note) : l'image de départ d'une coupe après un plan tourné, comme _depart_de_coupe (la
+    dernière image du plan d'avant tient le lieu et l'instant ; le juge du raccord compare), sans scénario : jamais
+    d'arrêt, le dessin le moins fautif part (graves d'abord, J5) et sa note le dit."""
+    plan = plans[k]
+    corps = {"texte": video_h3.texte_depart(plan), "fiches": fiches,
+             "decor": video_h3.depart_poser(base64.b64encode(fin).decode()), "lieu": None, "coupe": True,
+             "elements": plan.get("elements") or [], "plans": [p["image_paroles"] for p in plans], "plan": k + 1,
+             "a_eviter": a_eviter}
+    meilleur, n = None, 0
+    for n in range(1, video_h3.RACCORD_ESSAIS + 1):
+        d = await _depart_redemande(dict(corps))
+        image = video_h3.depart_lire(d["id"])
+        fautes, erreur = await _fautes_de_raccord(fin, image, d.get("texte") or corps["texte"])
+        note = {"fautes": None if erreur else fautes,
+                "graves": sum(video_h3.faute_de_depart_grave(f, plan) for f in fautes)}
+        if meilleur is None or (note["graves"], len(fautes)) < (meilleur[1]["graves"], len(meilleur[1]["fautes"] or [])):
+            meilleur = (image, note)
+        if not fautes:
+            break
+        corps["a_eviter"] = (list(a_eviter) + fautes)[:video_h3.A_EVITER_MAX]
+    image, note = meilleur
+    return image, _note_du_depart(note, plan, n)
+
+
+def _liste_par_plan(valeur, quoi: str) -> list:
+    if valeur is None:
+        return []
+    if not isinstance(valeur, list) or not all(isinstance(x, str) for x in valeur):
+        raise ValueError("%s illisibles : une liste de fautes." % quoi)
+    return [x for x in valeur if x.strip()]
+
+
+@app.post("/video-h3/plan")
+async def video_h3_plan(request: Request, authorization: Optional[str] = Header(default=None)):
+    """{plans, k, ou, fiches|fiche, definition?, longueur?, lieux?, noms_du_film?, precedent?, remarques?,
+    corrections?, essai?, developper?} : le plan k (1…) du film tourné SEUL, un travail jamais recollé.
+    - une coupe sans `precedent` : son image dessinée et jugée (_depart_du_premier_plan) ;
+    - une coupe après un plan tourné (`precedent`) : depuis sa dernière image (_depart_apres_coupe) ;
+    - une suite : preparer_prolonger depuis le raccord de `precedent`, comme le scénario ; la fiche du clip cite
+      sa source, et le montage retire les images partagées (_retirer_au_montage).
+    `remarques` (fautes d'image d'un essai passé) : à éviter au dessin du départ ; `corrections` : le texte du plan
+    réécrit (_corriger_plan). Ni fiche de décor ni image Google du décor. `ou` est exigé : pas de Modal par défaut."""
+    _h3_ou_404()
+    auth(authorization)
+    _garde_licence_h3()
+    corps = await request.json()
+    if not str(corps.get("ou") or "").strip():
+        raise HTTPException(400, "Dites où tourner le plan (« ou » : maison ou modal) : rien n'est choisi par défaut.")
+    ou = _ou_h3(corps)
+    try:
+        plans = video_h3.verifier_plans(corps.get("plans"))
+        k = int(corps.get("k") or 0) - 1
+        if not 0 <= k < len(plans):
+            raise ValueError("Numéro de plan hors du film (de 1 à %d)." % len(plans))
+        if corps.get("longueur") is not None:
+            plans[k] = dict(plans[k], longueur=video_h3.lire_longueur_plan(corps["longueur"]))
+        definition = str(corps.get("definition") or video_h3.DEFINITION_PAR_DEFAUT)
+        if definition not in video_h3.DEFINITIONS:
+            raise ValueError("Définition non proposée.")
+        remarques = [r for r in _liste_par_plan(corps.get("remarques"), "Remarques")
+                     if not video_h3.PAROLES_EN_TROP.match(r)]   # une parole entendue n'est pas une faute d'image
+        corrections = _liste_par_plan(corps.get("corrections"), "Corrections")
+        lieux = _proteges_du_corps(corps, [])["lieux"]
+        noms_du_film = corps.get("noms_du_film")
+        if noms_du_film is not None and (not isinstance(noms_du_film, list)
+                                         or not all(isinstance(x, str) for x in noms_du_film)):
+            raise ValueError("noms_du_film illisibles : une liste de noms.")
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    precedent = str(corps.get("precedent") or "")
+    suite = plans[k]["enchainement"] == "suite"
+    avant = video = None
+    if not k and precedent:   # revue dsh3-14 : le plan 1 ne part d'aucun clip ; un `precedent` y serait un oubli
+        raise HTTPException(400, "Le plan 1 ne part d'aucun clip : retirez « precedent ».")
+    if k:
+        if not re.fullmatch(r"[0-9a-f]{32}", precedent):
+            raise HTTPException(400, "Le plan %d part du clip du plan %d : donnez-le (« precedent »)." % (k + 1, k))
+        avant = read_job(precedent)
+        chemin = _video_h3_octets(precedent) if avant and avant.get("status") == "succeeded" else None
+        if not chemin:
+            raise HTTPException(404, "Le clip du plan d'avant n'est pas (ou plus) sur ce Studio.")
+        video = chemin.read_bytes()
+    try:
+        objets = await _avec_objets_clefs(plans, corps)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    bloques = [b for b in objets.get("bloques") or [] if b.get("plan") == k + 1]
+    if bloques:
+        return _refus_sans_carte(bloques)
+    _h3_peut(ou)
+    _QWEN_OU.set(ou)
+    fiches_film = [f for f in (corps.get("fiches") or [corps.get("fiche")]) if f]
+    commun = dict({c: corps.get(c) for c in ("langue", "langues")}, definition=definition,
+                  **({"fiches": fiches_film} if len(fiches_film) > 1 else {"fiche": (fiches_film or [None])[0]}))
+    notes = {"corriges": {}, "developpes": {}, "departs": {}, "deja_vus": {}}
+    depart, retirer = None, 0
+    try:
+        await _etiquettes_assurer(fiches_film)
+        if suite:
+            derniere, fin = await asyncio.to_thread(_derniere_et_raccord, video)
+            payload = await _payload_du_plan(plans, k, [base64.b64decode(derniere)], commun, fiches_film, definition,
+                                             lieux, corrections, corps.get("developper") is not False, False, [],
+                                             notes, noms_du_film)
+            # la suite part de la fin du clip d'avant, pas d'une image : preparer_prolonger choisit le mode
+            for c in ("mode", "images", "depart_reference", "visages_seuls"):
+                payload.pop(c, None)
+            plan = video_h3.preparer_prolonger(payload, avant, derniere, fin_b64=fin)
+            retirer = video_h3.images_a_retirer(plan)
+        else:
+            if k:
+                fin_avant = await asyncio.to_thread(montage.derniere_image, video)
+                image, depart = await _depart_apres_coupe(plans, k, fiches_film, fin_avant, remarques)
+            else:
+                image, depart = await _depart_du_premier_plan(plans, k, fiches_film, remarques)
+            image = await asyncio.to_thread(montage.recadrer_image, image, *video_h3.DEFINITIONS[definition])
+            payload = await _payload_du_plan(plans, k, [image], commun, fiches_film, definition, lieux, corrections,
+                                             corps.get("developper") is not False, False, [], notes, noms_du_film)
+            plan = video_h3.preparer(payload)
+    except montage.MontageImpossible as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    plan["resume_public"].update(
+        texte_client=plans[k]["image_paroles"], clip_seul=True, essai=corps.get("essai") is True,
+        plan_du_film={"plan": k + 1, "precedent": precedent or None, "depart": notes["departs"].get(k + 1),
+                      "retirer": retirer},
+        **({"depart_controle": depart} if depart else {}))
+    # Une suite cite sa source (provenance_suite) sans s'y recoller : le clip reste seul.
+    jid, args = _travail_h3(plan, precedent if suite else None, retirer, ou)
+    threading.Thread(target=run_video_h3, args=args, kwargs={"recoller": False}, daemon=True).start()
+    return dict({"job": jid, "plan": k + 1, "suite": suite, "retirer": retirer,
+                 "depart_image": notes["departs"].get(k + 1)},
+                **({"depart": depart} if depart else {}),
+                **({"corriges": notes["corriges"]} if notes["corriges"] else {}),
+                **({"developpes": notes["developpes"]} if notes["developpes"] else {}),
+                **({"deja_en_vue": notes["deja_vus"]} if notes["deja_vus"] else {}),
+                **({"collisions_fiches": objets["collisions"]} if objets.get("collisions") else {}))
 
 
 async def _corriger_plan(plans: list, k: int, fautes: list, noms=()) -> tuple:
@@ -8353,10 +8564,12 @@ def _film_auto_lancer(etat: dict) -> dict:
 
 @app.post("/video-h3/film/auto")
 async def video_h3_film_auto(request: Request, authorization: Optional[str] = Header(default=None)):
-    """{histoire, titre?, essai?, duree_s?} : le film se fait seul, du texte au film 4K avec musique.
-    `essai` : l'essai à blanc, deux plans courts en 480p (film_auto.REGLAGES_ESSAI), sans 4K ni musique.
+    """{histoire, titre?, essai?, duree_s?, chemin?} : le film se fait seul, du texte au film 4K avec musique.
+    `chemin` « plans » (défaut d'un film neuf, FILM AUTO v2) : un clip par plan, tourné seul ; « maitre » : le clip
+    maître déplié. `essai` : l'essai à blanc, deux plans courts en 480p, sans 4K ni musique.
     {depuis: film, etape, routage?} : un nouveau film repris de cette étape d'un film fait (film_auto.reprendre_de).
-    `duree_s` au-delà de 15 : le film en séquences de 15 s, une par clip (120 s au plus)."""
+    `duree_s` au-delà de 15 : le film en séquences de 15 s, une par clip (120 s au plus), par le maître ; sans
+    `chemin`, un tel film prend le maître, comme avant le 12/10."""
     _h3_ou_404()
     auth(authorization)
     _garde_licence_h3()
@@ -8368,8 +8581,19 @@ async def video_h3_film_auto(request: Request, authorization: Optional[str] = He
             etat = film_auto.reprendre_de(source, str(corps.get("etape") or ""),
                                           routage=corps["routage"] is True if "routage" in corps else None)
         else:
+            # FILM AUTO v2 (propriétaire, 12/10) : un film neuf tourne un clip par plan ; `chemin: "maitre"` garde le
+            # clip maître (et ses séquences, `duree_s`). Revue dsh3-14 : un appel d'avant, sans `chemin` et de plus
+            # de 15 s, reste un film en séquences (le chemin « plans » le refuserait).
+            chemin = corps.get("chemin")
+            if not chemin:
+                try:
+                    longue = float(corps.get("duree_s") or 0) > film_auto.SEQUENCE_S
+                except (TypeError, ValueError):
+                    longue = False   # nouvel_etat dit pourquoi la durée est illisible
+                chemin = "maitre" if longue else "plans"
             etat = film_auto.nouvel_etat(corps.get("histoire"), corps.get("titre") or "", corps.get("essai") is True,
-                                         corps.get("duree_s") or 0, routage=corps.get("routage") is True)
+                                         corps.get("duree_s") or 0, routage=corps.get("routage") is True,
+                                         chemin=str(chemin))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return _film_auto_lancer(etat)
@@ -8405,7 +8629,7 @@ async def video_h3_film_auto_reprendre(fid: str, request: Request,
         etapes = list(film_auto.Film(etat, DOSSIER_FILMS_AUTO, _film_auto_appel, _film_auto_chat).etapes())
         if depuis not in etapes:
             raise HTTPException(400, "Étape inconnue : %s." % ", ".join(etapes))
-        etat["faites"] = [e for e in etat.get("faites", []) if etapes.index(e) < etapes.index(depuis)]
+        film_auto.refaire_depuis(etat, etapes, depuis)
     etat.update(statut="en cours", erreur="")
     return _film_auto_lancer(etat)
 
@@ -8430,6 +8654,12 @@ async def video_h3_film_auto_clip(fid: str, request: Request, authorization: Opt
               if j.get("etape") in ("clip", "clip_rejoue") and j.get("plan") == plan}
     if job not in essais:
         raise HTTPException(400, "Ce clip n'est pas un essai du plan %d de ce film." % plan)
+    # Revue dsh3-14 : dans le film des plans, une suite est tournée depuis le clip gardé du plan d'avant ; changer
+    # cette prise la laisserait partir d'une image que le film ne montre plus.
+    if (etat.get("chemin") == "plans" and plan < len(clips) and clips[plan].get("suite")
+            and job != clips[plan - 1].get("job")):
+        raise HTTPException(409, "Le plan %d part de l'autre prise du plan %d : reprenez le film depuis « plans »."
+                            % (plan + 1, plan))
     clips[plan - 1].update(job=job, verdict=essais[job].get("verdict"), defauts=essais[job].get("defauts") or [],
                            choisi=True)
     film_auto.Film(etat, DOSSIER_FILMS_AUTO, _film_auto_appel, _film_auto_chat).ecrire()
@@ -9426,18 +9656,23 @@ def _fins_vues(film, fins: list, repris: list) -> dict:
     return {i + 1: v for i, v in zip(garder, images)}
 
 
+async def _fautes_de_raccord(fin: bytes, image: bytes, description: str) -> tuple:
+    """(fautes, erreur) : le juge compare la dernière image du plan d'avant et l'image de départ de la coupe ; une
+    réponse illisible ou un chat en panne rend ([], la raison)."""
+    try:
+        return video_h3.lire_raccord(await _chat_du_studio(
+            video_h3.consigne_raccord(description), "le contrôle du raccord",
+            images=[_data_url(fin), _data_url(image)], modele=video_h3.MODELE_JUGE)), ""
+    except (ValueError, HTTPException) as exc:
+        return [], str(getattr(exc, "detail", exc))
+
+
 def _controle_raccord(sid: str, i: int, fin: bytes, image: bytes, description: str) -> list:
     """Le raccord d'une coupe (03/10, « Le jardin de verre », plan 2 : le pot haut et cylindrique
     revenu en coupe basse, devant un autre canapé) : le juge compare la dernière image du plan
     d'avant et l'image de départ refaite. Rend les fautes ; [] si tout va, si la réponse est
     illisible (une aide, notée) ou avec « tourner quand même »."""
-    try:
-        fautes = video_h3.lire_raccord(asyncio.run(_chat_du_studio(
-            video_h3.consigne_raccord(description), "le contrôle du raccord",
-            images=[_data_url(fin), _data_url(image)], modele=video_h3.MODELE_JUGE)))
-        erreur = ""
-    except (ValueError, HTTPException) as exc:
-        fautes, erreur = [], str(getattr(exc, "detail", exc))
+    fautes, erreur = asyncio.run(_fautes_de_raccord(fin, image, description))
     sc = video_h3.scenario_lire(sid)
     video_h3.scenario_noter(sid, raccords=(sc.get("raccords") or []) + [
         {"plan": i + 1, "fautes": fautes, "erreur": erreur}])

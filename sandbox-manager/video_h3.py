@@ -3985,7 +3985,8 @@ def raison_objets_sans_depart(fautes: list, anglais: bool = False) -> str:
          else "plan %d : objet tendu sans personne qui le tend : %s") % (k, n) for k, n, f in fautes)
 
 
-def consigne_decoupage(scenario: str, fiches=()) -> str:
+def consigne_decoupage(scenario: str, fiches=(), par_plan: bool = False) -> str:
+    # `par_plan` : le film des plans (FILM AUTO v2), coupe par défaut (ENCHAINEMENT_PAR_PLAN).
     # Une action et une réplique courte par plan : l'essai du 27/09 (clip 2) a
     # montré qu'un plan chargé rend un son incompréhensible.
     return ("Split this short film script into at most %d shots of about 5 seconds each. "
@@ -4071,20 +4072,35 @@ def consigne_decoupage(scenario: str, fiches=()) -> str:
             "For each shot give \"elements\" (the table), "
             "\"image_paroles\" (what we see, "
             "then the line if any), \"ambiance\" (the sounds, a few words) and \"enchainement\": "
-            # 01/10, propriétaire : « raccord par défaut sauf si le scénario veut un coupé ».
-            # « Leila et un martien » : six « coupe » (une par mouvement de caméra), aucun raccord.
-            "\"suite\" BY DEFAULT: the shot continues the previous one without a cut, and the Studio joins "
-            "them smoothly, from the framing the previous shot ends on; a camera movement is not a reason "
-            "for a cut. \"coupe\" only when the script wants a cut: another place, a jump in time, a new "
-            # 02/10, propriétaire : la coupe sert aux changements de point de vue
-            # significatifs ; sinon, le bout de vidéo d'avant (plans 3 → 4 recadrés).
-            "scene, or a clearly different viewpoint (from a wide shot to a close-up, another angle from "
-            "the same side: the camera never crosses to the side behind it, 180-degree rule). The first shot is "
-            "\"coupe\"; never more than %d shots in a row without a \"coupe\" (put it where the story "
-            "allows a cut best). Answer with the JSON array only.\n\n%s%s"
-            % (SCENARIO_PLANS_MAX, REGLE_NOM_UNIQUE, CADRAGE + PHYSIQUE + TABLEAU, MARQUES, PLANS_MAX,
+            "%sAnswer with the JSON array only.\n\n%s%s"
+            % (SCENARIO_PLANS_MAX, REGLE_NOM_UNIQUE, CADRAGE + PHYSIQUE + TABLEAU, MARQUES,
+               ENCHAINEMENT_PAR_PLAN if par_plan else ENCHAINEMENT_SUITE % PLANS_MAX,
                distribution(fiches),
                scenario))
+
+
+# 01/10, propriétaire : « raccord par défaut sauf si le scénario veut un coupé ».
+# « Leila et un martien » : six « coupe » (une par mouvement de caméra), aucun raccord.
+# 02/10, propriétaire : la coupe sert aux changements de point de vue significatifs ; sinon, le bout de vidéo
+# d'avant (plans 3 → 4 recadrés).
+ENCHAINEMENT_SUITE = (
+    "\"suite\" BY DEFAULT: the shot continues the previous one without a cut, and the Studio joins "
+    "them smoothly, from the framing the previous shot ends on; a camera movement is not a reason "
+    "for a cut. \"coupe\" only when the script wants a cut: another place, a jump in time, a new "
+    "scene, or a clearly different viewpoint (from a wide shot to a close-up, another angle from "
+    "the same side: the camera never crosses to the side behind it, 180-degree rule). The first shot is "
+    "\"coupe\"; never more than %d shots in a row without a \"coupe\" (put it where the story "
+    "allows a cut best). ")
+# FILM AUTO v2 (propriétaire, 12/10) : le film des plans tourne chaque plan seul, en un clip de 124 images ; une
+# suite y repart de la fin du clip d'avant et en hérite les défauts. Sur les 13 suites des films enregistrés au
+# 12/10, 7 changent de cadrage et 3 d'action ou de lieu (065bc9, 09cbb6, f077d8 : le pied de l'escalier, puis le palier).
+ENCHAINEMENT_PAR_PLAN = (
+    "\"coupe\" BY DEFAULT: each shot is filmed alone, as ONE action of about 5 seconds, from its own first "
+    "image. \"suite\" only when the very same action goes on in the same place with the same framing (the "
+    "character keeps climbing the same stairs, seen the same way); a new action, another place, a jump in time "
+    "or a new framing is a \"coupe\". Split a long action where it can stop: a climb ends at the foot of the "
+    "stairs, on a landing or at the top, and the next shot starts there, seen anew. The first shot is "
+    "\"coupe\". ")
 
 
 def borner_les_suites(plans):

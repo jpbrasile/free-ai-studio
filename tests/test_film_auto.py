@@ -42,6 +42,10 @@ class FauxStudio:
             return 200, {}
         if chemin == "/video-h3/scenario/decouper":
             return 200, {"plans": [{"image_paroles": "Plan %d." % k, "enchainement": "suite" if k else "coupe"} for k in range(4)]}
+        if chemin == "/video-h3/plan":   # FILM AUTO v2 : un plan, un travail seul
+            suite = corps["plans"][corps["k"] - 1].get("enchainement") == "suite" and corps["k"] > 1
+            return 200, {"job": self.job()["id"], "plan": corps["k"], "suite": suite,
+                         **({"depart": self.depart_plan} if getattr(self, "depart_plan", None) else {})}
         if chemin == "/video-h3/maitre":
             if self.refus_regles and not corps.get("forcer"):
                 return 409, {"detail": "Règle 2 : la lumière change."}
@@ -1583,3 +1587,92 @@ def test_w4_garde_un_film_repris_n_herite_pas_des_refus_de_sa_source(fa, tmp_pat
     fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
     assert etat["statut"] == "fini", etat["erreur"]
     assert [c for m, c, _x in studio.appels].count("/video-h3/maitre") == 2
+
+
+# --- FILM AUTO v2 (12/10) : le chemin « plans », un clip par plan, sans maître ---
+
+def test_un_film_des_plans_tourne_chaque_plan_seul_dans_l_ordre_sans_maitre(fa, tmp_path):
+    """V1 : personnages → découpage → plans (k = 1, 2 par /video-h3/plan, chacun jugé) → montage ; ni maître, ni
+    dépliage ; la suite part du clip gardé du plan d'avant ; à l'essai, ni musique ni 4K."""
+    studio = FauxStudio()
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert etat["faites"] == ["personnages", "decoupage", "plans", "montage"]
+    routes = [c for _m, c, _x in studio.appels]
+    assert not {"/video-h3/maitre", "/chanson/creer", "/video-h3/finaliser"} & set(routes)
+    assert not any(c.endswith("/deplier") for c in routes)
+    # V2 : le découpage du film des plans met « coupe » par défaut
+    assert {x.get("chemin") for _m, c, x in studio.appels if c == "/video-h3/scenario/decouper"} == {"plans"}
+    plans = [x for _m, c, x in studio.appels if c == "/video-h3/plan"]
+    assert [p["k"] for p in plans] == [1, 2]
+    assert {(p["ou"], p["definition"], p["longueur"], p["essai"]) for p in plans} == {("maison", "480p", 124, True)}
+    assert "precedent" not in plans[0] and plans[1]["precedent"] == etat["clips"][0]["job"]
+    # chaque clip jugé juste après avoir été tourné, avant que le suivant parte
+    juges = [k for k, c in enumerate(routes) if c.endswith("/juger")]
+    tournes = [k for k, c in enumerate(routes) if c == "/video-h3/plan"]
+    assert tournes[0] < juges[0] < tournes[1] < juges[1]
+    assert [c["suite"] for c in etat["clips"]] == [False, True]
+    montage = next(x for _m, c, x in studio.appels if c == "/video-h3/montage")
+    assert montage["clips"] == [c["job"] for c in etat["clips"]]
+
+
+def test_un_etat_d_avant_le_12_10_reste_un_film_du_maitre(fa, tmp_path):
+    """Un état sans `chemin` est un film du maître ; « plans » n'est une étape de reprise que d'un film des plans."""
+    ancien = fa.nouvel_etat("Oscar monte au phare.", essai=True)
+    ancien.pop("chemin", None)
+    film = fa.Film(ancien, tmp_path, FauxStudio(), chat, dormir=lambda s: None)
+    assert film.chemin() == "maitre" and "plans" not in film.etapes() and "maitre" in film.etapes()
+    ancien.update(statut="fini", faites=list(film.etapes()), plans=[{"image_paroles": "Plan 0."}])
+    with pytest.raises(ValueError):
+        fa.reprendre_de(ancien, "plans")
+    neuf = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    neuf.update(statut="fini", faites=list(fa.Film(neuf, tmp_path, FauxStudio(), chat).etapes()),
+                plans=[{"image_paroles": "Plan 0."}], clips=[{"job": "a" * 32}])
+    repris = fa.reprendre_de(neuf, "plans")
+    assert repris["chemin"] == "plans" and "clips" not in repris and "plans" not in repris["faites"]
+    with pytest.raises(ValueError):
+        fa.reprendre_de(neuf, "maitre")
+    with pytest.raises(ValueError):
+        fa.nouvel_etat("Oscar monte au phare.", chemin="autre")
+    with pytest.raises(ValueError):
+        fa.nouvel_etat("Oscar monte au phare.", chemin="plans", duree_s=60)
+
+
+def test_un_plan_refuse_est_rejoue_seul_et_sa_suite_part_du_clip_garde(fa, tmp_path):
+    """V1 : le plan 1 fautif (une faute d'image, une de texte) est rejoué par /video-h3/plan k=1 avec ses remarques
+    et ses corrections ; la suite k=2 n'est tournée qu'ensuite, depuis le clip rejoué (gardé : il est bon)."""
+    fautif = {"verdict": "defaut", "defauts": [{"quoi": "deux fillettes", "cause": "image"},
+                                              {"quoi": "geste manquant", "cause": "texte"}]}
+    studio = FauxStudio(verdicts_maitre=(), verdicts_clips=[fautif, "ok", "ok"])
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    plans = [x for _m, c, x in studio.appels if c == "/video-h3/plan"]
+    assert [p["k"] for p in plans] == [1, 1, 2]
+    assert "remarques" not in plans[0] and plans[1]["remarques"] == ["deux fillettes"]
+    assert plans[1]["corrections"] == ["geste manquant"]
+    rejoue = next(e for e in etat["journal"] if e["etape"] == "clip_rejoue")
+    assert etat["clips"][0]["job"] == rejoue["job"] and etat["clips"][0]["verdict"] == "ok"
+    assert plans[2]["precedent"] == rejoue["job"]
+    assert [t["objet"] for t in etat["tentatives_plans"]] == ["plan 1", "plan 1", "plan 2"]
+
+
+def test_un_plan_repris_ne_compte_pas_les_essais_d_avant_l_arret(fa, tmp_path):
+    """Revue dsh3-14, 5 : un film arrêté pendant les rejeux du plan 1 a gardé ses essais ; repris, seule la nouvelle
+    série compte pour « meme_refus » (sans_progres.garde sur tent[debut:]) et l'historique reste. Garde-fou : la
+    fenêtre de garde (2 essais) ne voit déjà que la série en cours après un rejeu ; ce test ne peut pas être rouge
+    avant le correctif, il fixe le comportement."""
+    fautif = {"verdict": "defaut", "defauts": [{"quoi": "geste manquant", "cause": "video"}]}
+    studio = FauxStudio(verdicts_maitre=(), verdicts_clips=[fautif, "ok", "ok"])
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    entree = fa.provenance.empreinte({"film": etat["id"], "plan": 1, "precedent": None,
+                                      "definition": etat["reglages"]["definition"], "route": []})
+    etat["tentatives_plans"] = [{"objet": "plan 1", "verdict": "defaut", "defauts": ["geste manquant"],
+                                 "entree": entree} for _ in range(2)]
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert not [e for e in etat["journal"] if e["etape"] == "meme_refus"]
+    assert [p["k"] for _m, c, p in studio.appels if c == "/video-h3/plan"] == [1, 1, 2]
+    assert etat["clips"][0]["verdict"] == "ok"
+    assert len(etat["tentatives_plans"]) == 2 + 2 + 1   # l'historique d'avant l'arrêt reste

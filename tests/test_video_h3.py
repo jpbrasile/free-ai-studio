@@ -2667,8 +2667,10 @@ def test_le_depliage_d_un_maitre_traduit_trouve_la_fiche_dans_ses_elements(h3, m
         monkeypatch.setattr(h3, "_photos_des_fiches", trouve)
         with pytest.raises(LookupError, match=fid):
             asyncio.run(h3._retoucher_depart(b"x", dict(MAITRE_D151["commun"], fiche=fid), plan, ""))
-    # Les photos des fiches au dépliage suivent la même lecture que la retouche.
-    assert "video_h3.nomme_la_fiche(plans[k]" in inspect.getsource(h3.video_h3_maitre_deplier)
+    # Les photos des fiches au dépliage suivent la même lecture que la retouche (dans la fonction commune au dépliage
+    # et au plan tourné seul, V1, 12/10).
+    assert "_payload_du_plan(" in inspect.getsource(h3.video_h3_maitre_deplier)
+    assert "video_h3.nomme_la_fiche(plans[k]" in inspect.getsource(h3._payload_du_plan)
 
 
 def test_le_relecteur_d_avant_tournage_voit_les_images_de_depart(h3, monkeypatch):
@@ -10254,3 +10256,322 @@ def test_j1_les_lieux_du_corps_sont_optionnels_et_verifies(h3):
     assert h3._proteges_du_corps({"lieux": ["a", "b"]}, [])["lieux"] == ["a", "b"]
     with pytest.raises(ValueError):
         h3._proteges_du_corps({"lieux": "lantern-room"}, [])
+
+
+# --- V1, FILM AUTO v2 (dsh3-14, 12/10) : un plan du film tourné seul, /video-h3/plan ---------------------------
+# Le phare, découpé comme V2 le veut : pied de l'escalier + il monte / coupe / palier de la lanterne, puis une suite.
+PLANS_PHARE = [
+    {"image_paroles": "Wide shot. Oscar stands at the foot of the spiral staircase, then climbs it.",
+     "enchainement": "coupe"},
+    {"image_paroles": "Medium shot. Oscar reaches the landing of the lantern room.", "enchainement": "coupe"},
+    {"image_paroles": "Medium shot. Oscar lifts the lantern and looks at the sea.", "enchainement": "suite"}]
+
+
+def _plan_seul_pret(h3, monkeypatch, tmp_path, chats=None):
+    """Le Studio prêt pour /video-h3/plan, sans carte ni chat réels : rend (lances, dessins). `chats` :
+    {quoi : [réponses du juge, dans l'ordre]}."""
+    v = h3.video_h3
+    _autoriser(h3)
+    v.poids_noter(True)
+    monkeypatch.setattr(h3, "modal_configured", lambda: True)
+    monkeypatch.setattr(h3, "_avec_objets_clefs", lambda plans, corps: asyncio.sleep(0, {}))
+    monkeypatch.setattr(h3, "_etiquettes_assurer", lambda ids: asyncio.sleep(0))
+    monkeypatch.setattr(h3.montage, "recadrer_image", lambda image, l, h: base64.b64decode(PNG))
+    monkeypatch.setattr(h3.montage, "derniere_image", lambda video: base64.b64decode(PNG))
+    lances, dessins, reponses = [], [], {k: list(x) for k, x in (chats or {}).items()}
+    monkeypatch.setattr(h3, "run_video_h3", lambda *a, **k: lances.append((a, k)))
+
+    async def dessin(corps):
+        dessins.append(json.loads(json.dumps(corps)))
+        return {"id": v.depart_poser(PNG), "texte": "dessin %d" % len(dessins)}
+    monkeypatch.setattr(h3, "_depart_redemande", dessin)
+
+    async def chat(consigne, quoi="", images=None, modele=None):
+        return reponses[quoi].pop(0)
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    fichiers = {}
+    for jid in ("a" * 32, "b" * 32):
+        _clip_reussi(h3, jid)
+        fichiers[jid] = tmp_path / (jid[0] + ".mp4")
+        fichiers[jid].write_bytes(b"CLIP")
+    monkeypatch.setattr(h3, "_video_h3_octets", lambda jid: fichiers.get(jid))
+    return lances, dessins
+
+
+def _attendre(lances, n=1):
+    for _ in range(50):
+        if len(lances) >= n:
+            return
+        time.sleep(0.05)
+
+
+def _non(*fautes):
+    return json.dumps({"ok": False, "fautes": list(fautes)})
+
+
+def test_le_plan_1_tourne_seul_part_d_un_dessin_juge_et_garde_ses_fautes(h3, monkeypatch, tmp_path):
+    """V1 : une coupe sans plan avant elle passe par _depart_controle AVEC ses dessins (J5 : grave, mineur, grave ⇒ le
+    2e) ; les remarques d'un essai passé sont à éviter dès le premier dessin ; la note du départ est rangée dans le
+    travail du clip ; le travail n'est jamais recollé."""
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path, {"le contrôle de l'image de départ": [
+        _non("Two lanterns instead of one."), _non("Oscar holds the rail with the left hand."),
+        _non("An extra lamp on the floor.")]})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json={
+        "plans": PLANS_PHARE, "k": 1, "ou": "modal", "definition": "480p", "longueur": 124, "developper": False,
+        "remarques": ["A second lamp on the table."]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    attendu = {"fautes": ["Oscar holds the rail with the left hand."], "graves": 0, "depart_grave": False,
+               "dessins": 3}
+    assert d["depart"] == attendu and d["suite"] is False and d["retirer"] == 0
+    assert dessins[0]["a_eviter"] == ["A second lamp on the table."] and dessins[0]["coupe"] is False
+    assert dessins[1]["a_eviter"] == ["A second lamp on the table.", "Two lanterns instead of one."]
+    job = h3.read_job(d["job"])
+    assert job["video"]["depart_controle"] == attendu and job["video"]["clip_seul"] is True
+    assert job["video"]["plan_du_film"]["plan"] == 1 and job["video"]["plan_du_film"]["precedent"] is None
+    assert "provenance_suite" not in job
+    _attendre(lances)
+    (args, kwargs), = lances
+    assert args[0] == d["job"] and args[2] is None and kwargs == {"recoller": False}
+
+
+def test_une_coupe_apres_un_plan_tourne_part_de_sa_derniere_image_sans_arreter(h3, monkeypatch, tmp_path):
+    """V1 : une coupe k>1 part de la dernière image du clip d'avant (décor de la coupe), jugée au raccord ; deux dessins
+    fautifs n'arrêtent rien (le scénario s'arrêtait) : le moins grave part et sa note le dit."""
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path, {"le contrôle du raccord": [
+        _non("An extra lantern on the floor."), _non("The door is on the other side.")]})
+    corps = {"plans": PLANS_PHARE, "k": 2, "ou": "modal", "developper": False}
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=corps)
+    assert r.status_code == 400 and "precedent" in r.json()["detail"]
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=dict(corps, precedent="a" * 32))
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["depart"] == {"fautes": ["The door is on the other side."], "graves": 0, "depart_grave": False,
+                           "dessins": 2}
+    assert [x["coupe"] for x in dessins] == [True, True] and dessins[0]["decor"]
+    assert dessins[1]["a_eviter"] == ["An extra lantern on the floor."]
+    job = h3.read_job(d["job"])
+    assert job["video"]["plan_du_film"]["precedent"] == "a" * 32 and "provenance_suite" not in job
+    _attendre(lances)
+    assert lances[0][0][2] is None and lances[0][1] == {"recoller": False}
+
+
+def test_une_suite_tournee_seule_cite_sa_source_sans_s_y_recoller(h3, monkeypatch, tmp_path):
+    """V1 : une suite part du raccord du clip d'avant (preparer_prolonger), sans dessin ; la fiche du travail cite sa
+    source (provenance_suite) mais le clip reste seul (recoller=False), et dit combien d'images le montage retire."""
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path)
+    monkeypatch.setattr(h3, "_derniere_et_raccord", lambda video, *a: (PNG, base64.b64encode(b"RACCORD").decode()))
+    r = client(h3).post("/video-h3/plan", headers=CLE, json={"plans": PLANS_PHARE, "k": 3, "ou": "modal",
+                                                              "precedent": "b" * 32, "developper": False})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["suite"] is True and "depart" not in d and dessins == []
+    job = h3.read_job(d["job"])
+    assert job["video"]["mode"] == "prolonger" and job["video"]["precedent"] == "b" * 32
+    assert d["retirer"] == h3.video_h3.images_a_retirer({"resume_public": job["video"]}) > 0
+    assert "provenance_suite" in job and job["video"]["clip_seul"] is True
+    _attendre(lances)
+    (args, kwargs), = lances
+    assert args[2] == "b" * 32 and args[3] == d["retirer"] and kwargs == {"recoller": False}
+
+
+def test_le_plan_seul_exige_ou_et_refuse_un_objet_sans_carte(h3, monkeypatch, tmp_path):
+    """V1 : pas de Modal par défaut (le scénario y allait sans `ou`) ; un objet requis sans carte : 409, comme /maitre."""
+    lances, _d = _plan_seul_pret(h3, monkeypatch, tmp_path)
+    avant = set(h3.JOBS.glob("*"))
+    r = client(h3).post("/video-h3/plan", headers=CLE, json={"plans": PLANS_PHARE, "k": 1})
+    assert r.status_code == 400 and "ou" in r.json()["detail"]
+    assert client(h3).post("/video-h3/plan", headers=CLE,
+                           json={"plans": PLANS_PHARE, "k": 1, "ou": "ici"}).status_code == 400
+    assert client(h3).post("/video-h3/plan", headers=CLE,
+                           json={"plans": PLANS_PHARE, "k": 4, "ou": "modal"}).status_code == 400
+    monkeypatch.setattr(h3, "_avec_objets_clefs", lambda plans, corps: asyncio.sleep(0, {"bloques": [
+        {"plan": 1, "element": "the lantern", "raison": "pas de place pour sa carte"}]}))
+    r = client(h3).post("/video-h3/plan", headers=CLE, json={"plans": PLANS_PHARE, "k": 1, "ou": "modal"})
+    assert r.status_code == 409, r.text
+    assert set(h3.JOBS.glob("*")) == avant and lances == []
+
+
+def test_un_film_neuf_prend_le_chemin_des_plans(h3, monkeypatch):
+    """V1 : la route du film automatique donne « plans » aux films neufs ; « maitre » reste possible."""
+    lances = []
+    monkeypatch.setattr(h3, "_film_auto_lancer", lambda etat: lances.append(etat) or etat)
+    _autoriser(h3)
+    c = client(h3)
+    assert c.post("/video-h3/film/auto", headers=CLE, json={"histoire": "Oscar monte au phare."}).status_code == 200
+    assert c.post("/video-h3/film/auto", headers=CLE,
+                  json={"histoire": "Oscar monte au phare.", "chemin": "maitre"}).status_code == 200
+    assert [e.get("chemin") for e in lances] == ["plans", None]
+    assert c.post("/video-h3/film/auto", headers=CLE,
+                  json={"histoire": "Oscar monte au phare.", "chemin": "autre"}).status_code == 400
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg absent")
+def test_le_montage_retire_les_images_qu_une_suite_seule_partage_avec_son_precedent(h3, monkeypatch, tmp_path):
+    """V1 : une suite tournée seule commence par les RACCORD_IMAGES dernières images du clip d'avant ; recoller_h3 les
+    retirait. Mesuré : un film de 98 images coupé en A = [0, 48) et B = [26, 98) se remonte en 98 images, pas 120,
+    et l'écart au raccord est celui d'un pas d'image, pas celui d'un saut de 22 images."""
+    m, v = h3.montage, h3.video_h3
+    source = tmp_path / "x.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=24",
+                    "-f", "lavfi", "-i", "sine=frequency=440", "-frames:v", "98", "-t", str(98 / 24),
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(source)], check=True)
+    assert m.images(source) == 98
+    x = source.read_bytes()
+    fichiers = {"a" * 32: tmp_path / "a.mp4", "b" * 32: tmp_path / "b.mp4"}
+    fichiers["a" * 32].write_bytes(m.extraire(x, 0, 48))
+    fichiers["b" * 32].write_bytes(m.extraire(x, 48 - v.RACCORD_IMAGES, 98))
+    _clip_reussi(h3, "a" * 32)
+    _clip_reussi(h3, "b" * 32, mode="prolonger", voie="raccord", precedent="a" * 32, clip_seul=True)
+    monkeypatch.setattr(h3, "_video_h3_octets", lambda jid: fichiers.get(jid))
+    c = client(h3)
+    r = c.post("/video-h3/montage", headers=CLE, json={"clips": ["a" * 32, "b" * 32]})
+    assert r.status_code == 200, r.text
+    film = tmp_path / "film.mp4"
+    film.write_bytes(c.get(c.get("/video/jobs/" + r.json()["id"], headers=CLE).json()["video_url"]).content)
+    assert m.images(film) == 98
+    avec = c.post("/video-h3/raccord", headers=CLE, json={"avant": "a" * 32, "apres": "b" * 32}).json()["ecart"]
+    sans = m.ecart_de_raccord(fichiers["a" * 32].read_bytes(), fichiers["b" * 32].read_bytes())
+    # La référence est la coupe nette au même endroit (47 → 48) : sur la mire, ce pas-là est plus grand qu'ailleurs
+    # (mesuré 12/10 : route 2,59, coupe nette 2,64, pas 46 → 47 0,79, sans retrait 6,84).
+    net = m.ecart_de_raccord(fichiers["a" * 32].read_bytes(), m.extraire(x, 48, 98))
+    assert abs(avec - net) <= 0.5 and net + 2 < sans, (avec, net, sans)
+    # Un clip qui n'est pas une suite seule (ni `clip_seul`, ni ce précédent) : rien n'est retiré.
+    assert h3._retirer_au_montage("a" * 32, "b" * 32) == 0
+    _clip_reussi(h3, "b" * 32, mode="prolonger", voie="raccord", precedent="a" * 32)
+    assert h3._retirer_au_montage("b" * 32, "a" * 32) == 0
+
+
+# --- FILM AUTO v2, V2 (12/10) : le découpage du film des plans, « coupe » par défaut ---
+
+def test_le_decoupage_du_film_des_plans_coupe_par_defaut_et_garde_les_hauteurs(h3):
+    """V2 : une action par clip de 124 images, « suite » seulement pour la même action, même lieu, même cadrage ;
+    les hauteurs de G4 restent ; le découpage du maître ne change pas."""
+    v = h3.video_h3
+    plans = v.consigne_decoupage("Le phare.", par_plan=True)
+    assert "\"coupe\" BY DEFAULT" in plans and "\"suite\" BY DEFAULT" not in plans
+    assert "ONE action of about 5 seconds" in plans and "same place with the same framing" in plans
+    assert "a climb starts at the foot of it and ends at the top of it" in plans   # G4
+    assert "on a landing or at the top" in plans
+    maitre = v.consigne_decoupage("Le phare.")
+    assert "\"suite\" BY DEFAULT" in maitre and "\"coupe\" BY DEFAULT" not in maitre
+    assert "never more than %d shots in a row" % v.PLANS_MAX in maitre
+    assert maitre == v.consigne_decoupage("Le phare.", par_plan=False)
+
+
+def test_le_phare_decoupe_pour_le_film_des_plans_demande_la_coupe_au_palier(h3, monkeypatch):
+    """V2, Le phare : « au pied de l'escalier, il monte » / coupe / « le palier de la salle de la lanterne ».
+    La route donne au chat la consigne des plans quand le corps dit `chemin` « plans », et seulement alors.
+    Le découpage réel du chat n'est pas vérifié ici (chat simulé) : à rejouer sur le Studio reconstruit."""
+    async def en_anglais(histoire, noms=()):
+        return histoire
+    monkeypatch.setattr(h3, "_histoire_en_anglais", en_anglais)
+    decoupe = json.dumps([
+        {"image_paroles": "Medium shot. At night, Oscar stands at the foot of the spiral staircase on the left, facing "
+                          "right, and climbs the steps until he stops on the landing at the top.",
+         "ambiance": "wind", "enchainement": "coupe"},
+        {"image_paroles": "Wide shot. At night, in the lantern room, Oscar stands on the landing at the top of the "
+                          "spiral staircase on the left, facing right.", "ambiance": "wind", "enchainement": "coupe"}],
+        ensure_ascii=False)
+    vus = []
+    _faux_chat(monkeypatch, h3, {"le découpage en plans": decoupe,
+                                 "le contrôle de continuité": '{"etats": [], "problemes": []}'}, vus)
+    histoire = ("Oscar, au pied de l'escalier du phare, monte les marches. "
+                "Dans la salle de la lanterne, il arrive sur le palier.")
+    c = client(h3)
+    d = c.post("/video-h3/scenario/decouper", headers=CLE, json={"scenario": histoire, "chemin": "plans"})
+    assert d.status_code == 200, d.text
+    assert [p["enchainement"] for p in d.json()["plans"]] == ["coupe", "coupe"]
+    consigne = next(x for quoi, x, *_r in vus if quoi == "le découpage en plans")
+    assert "\"coupe\" BY DEFAULT" in consigne and "au pied de l'escalier" in consigne
+    vus.clear()
+    assert c.post("/video-h3/scenario/decouper", headers=CLE, json={"scenario": histoire}).status_code == 200
+    assert "\"suite\" BY DEFAULT" in next(x for quoi, x, *_r in vus if quoi == "le découpage en plans")
+
+
+# --- FILM AUTO v2, revue dsh3-14 (12/10) ---
+
+def _film_des_plans_fait(h3, monkeypatch, tmp_path, fid="e" * 32):
+    monkeypatch.setattr(h3, "DOSSIER_FILMS_AUTO", tmp_path / "films")
+    monkeypatch.setattr(h3, "_FILMS_AUTO_FILS", {})
+    lances = []
+    monkeypatch.setattr(h3, "_film_auto_lancer", lambda etat: lances.append(json.loads(json.dumps(etat))) or etat)
+    fa = h3.film_auto
+    etat = fa.nouvel_etat("Oscar monte au phare.", chemin="plans")
+    etat.update(id=fid, statut="fini", faites=list(fa.Film.ETAPES_PLANS), plans=[{"image_paroles": "Plan 1."},
+                {"image_paroles": "Plan 2.", "enchainement": "suite"}],
+                clips=[{"job": "a" * 32, "verdict": "defaut", "defauts": ["double"], "suite": False},
+                       {"job": "c" * 32, "verdict": "ok", "defauts": [], "suite": True}],
+                tentatives_plans=[{"objet": "plan 1", "verdict": "defaut"}], film_monte={"job": "d" * 32},
+                journal=[{"etape": "clip", "plan": 1, "job": "a" * 32, "verdict": "defaut", "defauts": ["double"]},
+                         {"etape": "clip_rejoue", "plan": 1, "job": "b" * 32, "verdict": "defaut",
+                          "defauts": ["autre"]},
+                         {"etape": "clip", "plan": 2, "job": "c" * 32, "verdict": "ok", "defauts": []}])
+    (tmp_path / "films").mkdir(exist_ok=True)
+    (tmp_path / "films" / (fid + ".json")).write_text(json.dumps(etat), encoding="utf-8")
+    return lances
+
+
+def test_un_film_des_plans_repris_depuis_plans_retourne_ses_plans(h3, monkeypatch, tmp_path):
+    """Revue 1 : repris depuis « plans », le film des plans oublie ses clips (Film.plans repart de len(clips)) ;
+    depuis « montage », il les garde. Le film du maître garde ses clips dépliés (test du « Robot perdu »)."""
+    lances = _film_des_plans_fait(h3, monkeypatch, tmp_path)
+    c = client(h3)
+    r = c.post("/video-h3/film/auto/%s/reprendre" % ("e" * 32), headers=CLE, json={"depuis": "plans"})
+    assert r.status_code == 200, r.text
+    assert lances[-1]["faites"] == ["personnages", "decoupage", "musique_lancee"]
+    assert "clips" not in lances[-1] and "tentatives_plans" not in lances[-1] and "film_monte" not in lances[-1]
+    assert lances[-1]["plans"]   # le découpage, fait avant, reste
+    lances = _film_des_plans_fait(h3, monkeypatch, tmp_path)
+    assert c.post("/video-h3/film/auto/%s/reprendre" % ("e" * 32), headers=CLE,
+                  json={"depuis": "montage"}).status_code == 200
+    assert len(lances[-1]["clips"]) == 2 and "film_monte" not in lances[-1]
+
+
+def test_changer_la_prise_d_un_plan_suivi_d_une_suite_est_refuse(h3, monkeypatch, tmp_path):
+    """Revue 2 : le plan 2, une suite, part du clip gardé du plan 1 ; prendre l'autre prise du plan 1 → 409, rien
+    ne change. Le dernier plan, lui, change de prise."""
+    _film_des_plans_fait(h3, monkeypatch, tmp_path)
+    c = client(h3)
+    r = c.post("/video-h3/film/auto/%s/clip" % ("e" * 32), headers=CLE, json={"plan": 1, "job": "b" * 32})
+    assert r.status_code == 409 and "depuis « plans »" in r.json()["detail"]
+    etat = json.loads((tmp_path / "films" / ("e" * 32 + ".json")).read_text(encoding="utf-8"))
+    assert etat["clips"][0]["job"] == "a" * 32
+    # la même prise (rien ne change pour la suite) passe
+    assert c.post("/video-h3/film/auto/%s/clip" % ("e" * 32), headers=CLE,
+                  json={"plan": 1, "job": "a" * 32}).status_code == 200
+    assert c.post("/video-h3/film/auto/%s/clip" % ("e" * 32), headers=CLE,
+                  json={"plan": 2, "job": "c" * 32}).status_code == 200
+
+
+def test_un_appel_d_avant_de_plus_de_15_s_reste_un_film_en_sequences(h3, monkeypatch):
+    """Revue 3 : sans `chemin`, `duree_s` au-delà de 15 garde le maître (pas de 400) ; 15 s ou moins prend les plans ;
+    `chemin` « plans » donné avec 60 s est refusé en le disant."""
+    lances = []
+    monkeypatch.setattr(h3, "_film_auto_lancer", lambda etat: lances.append(etat) or etat)
+    _autoriser(h3)
+    c = client(h3)
+    assert c.post("/video-h3/film/auto", headers=CLE,
+                  json={"histoire": "Oscar monte au phare.", "duree_s": 60}).status_code == 200
+    assert lances[-1].get("chemin") is None and lances[-1]["reglages"]["sequences"] == 4
+    assert c.post("/video-h3/film/auto", headers=CLE,
+                  json={"histoire": "Oscar monte au phare.", "duree_s": 15}).status_code == 200
+    assert lances[-1]["chemin"] == "plans"
+    r = c.post("/video-h3/film/auto", headers=CLE,
+               json={"histoire": "Oscar monte au phare.", "duree_s": 60, "chemin": "plans"})
+    assert r.status_code == 400 and "maitre" in r.json()["detail"]
+
+
+def test_le_plan_seul_lit_ses_videos_hors_de_la_boucle_et_refuse_un_precedent_au_plan_1(h3, monkeypatch, tmp_path):
+    """Revue 4 et 6 : ffmpeg (dernière image, raccord, recadrage) par asyncio.to_thread, comme /deplier ; le plan 1
+    ne part d'aucun clip : un `precedent` y est refusé, rien n'est lancé."""
+    import inspect
+    source = inspect.getsource(h3.video_h3_plan)
+    for appel in ("asyncio.to_thread(_derniere_et_raccord", "asyncio.to_thread(montage.derniere_image",
+                  "asyncio.to_thread(montage.recadrer_image"):
+        assert appel in source, appel
+    assert "_texte" not in source
+    lances, _dessins = _plan_seul_pret(h3, monkeypatch, tmp_path)
+    r = client(h3).post("/video-h3/plan", headers=CLE, json={"plans": PLANS_PHARE, "k": 1, "ou": "maison",
+                                                             "fiche": None, "precedent": "a" * 32})
+    assert r.status_code == 400 and "precedent" in r.json()["detail"] and not lances
