@@ -2875,7 +2875,7 @@ def tenues_par_plan(par_plan: dict, nombre: int) -> list:
 def sujets_des_fiches(nombres: list, tenues=(), ecrites=None, objets=(), voix=None,
                       presents=None, depart=None, parleurs=None, suite=False, au_depart=None,
                       planches=(), vues=(), legere=False, lieu=None, nb_plans=1, etiquettes=None,
-                      son_lieu=None, son_lieu_suite=False) -> str:
+                      son_lieu=None, son_lieu_suite=False, relais=False) -> str:
     """Les personnages, désignés par leurs images seulement : `nombres` dit
     combien d'images a chaque fiche, dans l'ordre des <Subject N>. La
     description d'une fiche ne sert qu'à fabriquer ses images : mise dans
@@ -2898,7 +2898,9 @@ def sujets_des_fiches(nombres: list, tenues=(), ecrites=None, objets=(), voix=No
     qui la distingue (ref-en.txt, 2.1 : « the fluffy white Samoyed in <Picture 2>… with thick white
     fur… ») au lieu de « the person » : Pixel, un robot, était « the person in <Picture 3> » (05/10).
     `son_lieu` : le numéro de <Audio N> de la piste son du lieu (05/10) ; recopiée sur une coupe
-    (« partially_copy »), simple référence sur une suite (guide de MiniMax : continuation)."""
+    (« partially_copy »), simple référence sur une suite (guide de MiniMax : continuation).
+    `relais` : le plan prolonge le précédent par son latent (voie « latent », V3) : « [video continuation] » sans
+    <Video 1>, le latent n'étant pas une vidéo citée."""
     definitions, garde, premiere, voix_dites, garde_sons = [], [], 1, [], []
     presents = set(range(len(nombres))) if presents is None else set(presents)
     for k, nombre in enumerate(nombres):
@@ -3021,7 +3023,7 @@ def sujets_des_fiches(nombres: list, tenues=(), ecrites=None, objets=(), voix=No
                       f"<Audio {son_lieu}>: partially_copy - its ambience layer is copied as the background of "
                       "the target video; no words.")
     # ref-en.txt, 3 : un préfixe de types entre crochets, puis les étiquettes déjà définies.
-    types = (["video continuation"] if suite else []) + ["reference generation"] \
+    types = (["video continuation"] if suite or relais else []) + ["reference generation"] \
         + (["keyframe completion"] if depart else []) + (["audio reference"] if voix_dites or son_lieu else [])
     if legere:   # 02/10 : les voix et le raccord sont déjà dits plus haut ; une ligne pour tous les sons
         resume = f"[{' + '.join(types)}] " + (f"{nb_plans} shots joined by cuts." if nb_plans > 1 else "One single shot.")
@@ -3037,7 +3039,8 @@ def sujets_des_fiches(nombres: list, tenues=(), ecrites=None, objets=(), voix=No
               + (f"has {nb_plans} shots joined by cuts" if nb_plans > 1 else "is a single shot")
               + (" with " + _liste_anglaise(vus) if vus else "")
               + (f", beginning from <Picture {depart}>" if depart else "")
-              + (", continuing <Video 1> without a cut" if suite else "") + "."
+              + (", continuing <Video 1> without a cut" if suite else "")
+              + (", continuing the previous shot without a cut" if relais else "") + "."
               + (" It uses " + _liste_anglaise(voix_dites) + "." if voix_dites else ""))
     if son_lieu:
         garde_sons.append(garde_lieu)
@@ -4071,12 +4074,24 @@ def consigne_decoupage(scenario: str, fiches=(), par_plan: bool = False) -> str:
             "between « »; never invent dialogue. %s"
             "For each shot give \"elements\" (the table), "
             "\"image_paroles\" (what we see, "
-            "then the line if any), \"ambiance\" (the sounds, a few words) and \"enchainement\": "
+            "then the line if any), \"ambiance\" (%s) and \"enchainement\": "
             "%sAnswer with the JSON array only.\n\n%s%s"
-            % (SCENARIO_PLANS_MAX, REGLE_NOM_UNIQUE, CADRAGE + PHYSIQUE + TABLEAU, MARQUES,
+            % (SCENARIO_PLANS_MAX, REGLE_NOM_UNIQUE, CADRAGE + PHYSIQUE + TABLEAU, MARQUES, AMBIANCE_CONSIGNE,
                ENCHAINEMENT_PAR_PLAN if par_plan else ENCHAINEMENT_SUITE % PLANS_MAX,
                distribution(fiches),
                scenario))
+
+
+# Bancs du 12/10 (relais V3, 448x256, même graine) : « Waves break softly far below; the wind brushes the window. »
+# est sorti MUET (RMS au plancher, -43 dB), avec ou sans latent ; « Heavy waves crash loudly… a strong wind howls… »
+# sonore (-25 dB) mais « un peu trop fort » (propriétaire) ; le moyen, proche et concret sans mot d'intensité
+# (banc F), a fait -43 à -46 dB entre les mots, 5 à 7 dB au-dessus du plancher. Propriétaire : « un cran plus
+# fort », d'où « clearly audible ». Le niveau de CETTE formulation n'est pas mesuré : il le sera sur le film de preuve.
+AMBIANCE_CONSIGNE = (
+    "the sounds in a few words, near, concrete and clearly audible: what makes each sound and where, like "
+    "\"waves crash against the rocks below; the wind rattles the window glass, clearly audible\"; never soft, "
+    "softly, faint, distant, far below or far away (H3 renders them as silence), never heavy, loud, loudly, roaring "
+    "or howling (too loud)")
 
 
 # 01/10, propriétaire : « raccord par défaut sauf si le scénario veut un coupé ».
@@ -5501,6 +5516,81 @@ def garder_latent(demande: dict, jid: str) -> dict:
     return demande
 
 
+# --- Le relais d'une « suite » de film par le latent (V3, 12/10) --------------------------------------------------
+# Propriétaire, 12/10 : un clip par plan ; un enchaînement sans coupe passe par le relais validé dans les tours
+# (tour360_chaine.demande_groupe), chez Modal ET sur la carte d'ici. Le clip précédent garde son latent en artefact
+# (tour360_chaine.LATENT_FICHIER) ; le suivant le reçoit en `latent_avant` (écrit sur la machine par le script du
+# tour, à LATENT_RELAIS), puis LoadLatent → MotionContext → Trim, en 141 images, sans épingle à l'image 0.
+# Voix (FRICTIONS:137 : le latent porte la voix du plan) : c'est voulu. Banc F du 12/10, le gardien redit une
+# nouvelle réplique après la sienne, par le latent, audio_context 24 ou 0, avec ou sans sa voix en référence, deux
+# graines : « 4 clips avec voix identiques » (propriétaire, à l'oreille). Donc une suite qui parle part aussi du
+# latent, audio_context 24 toujours, sans référence de voix ; seule une suite avec plus d'une personne en vue garde
+# la voie « raccord » (payload_relais).
+VOIE_LATENT = "latent"
+LATENT_RELAIS = "h3_context_avant/groupe.safetensors"   # = tour360_chaine.LATENT_AVANT (test)
+NOEUDS_RELAIS = ("MiniMaxH3MotionContextLoadLatent", "MiniMaxH3MotionContext", "MiniMaxH3MotionContextTrim")
+NOEUD_GARDE_LATENT = "MiniMaxH3MotionContextSaveLatent"
+# Skill h3-syntaxe : un personnage déjà dans le cadre au début d'un clip enchaîné par le latent n'est ni nommé, ni
+# étiqueté, ni en références (nommé, H3 en met un second) ; ce que le latent porte reste à sa place, sans étiquette.
+PERSONNE_EN_VUE = "the person already in view"
+
+
+def garder_latent_relais(demande: dict) -> dict:
+    """Le clip garde son latent pour la suite qui le relaiera (artefact du script de tour360_chaine). Facultatif :
+    un latent non écrit laisse le clip réussi, la suite part alors par le raccord."""
+    demande["graphe"]["41"] = _n(NOEUD_GARDE_LATENT, {"latent": ["14", 0], "filename_prefix": "h3_context/clip",
+                                                       "clip_index": 1})
+    demande["classes"] = list(demande["classes"]) + [c for c in (NOEUD_GARDE_LATENT,) if c not in demande["classes"]]
+    demande.update(garder_latent=True, latent_facultatif=True)
+    return demande
+
+
+def brancher_latent(g: dict, audio_contexte: int = CONTEXTE_SON) -> dict:
+    """Le latent du plan précédent en tête du plan (tour360_chaine.demande_groupe, clip de suite) : 22 images de
+    contexte, `audio_contexte` de son (24 par défaut ; 0 : banc de la fuite de voix), retirées par Trim."""
+    g["40"] = _n("MiniMaxH3MotionContextLoadLatent", {"latent_path": LATENT_RELAIS, "clip_index": 1})
+    g["31"] = _n("MiniMaxH3MotionContext", {
+        "conditioning": g["13"]["inputs"]["conditioning"], "vae": ["4", 0], "latent": ["10", 1],
+        "context_length": CONTEXTE_IMAGES, "audio_context_length": int(audio_contexte),
+        "context_latent": ["40", 0]})
+    g["13"]["inputs"]["conditioning"] = ["31", 0]
+    g["32"] = _n("MiniMaxH3MotionContextTrim", {"images": ["15", 0], "audio": ["16", 0],
+                                                 "trim_frames": ["31", 1], "fps": float(IMAGES_PAR_SECONDE)})
+    g["17"]["inputs"].update({"images": ["32", 0], "audio": ["32", 1]})
+    return g
+
+
+def payload_relais(payload: dict) -> Optional[dict]:
+    """Le payload d'une suite par le latent (règles de suite du skill h3-syntaxe) : les fiches de ce qui est en vue
+    au début (tableau des éléments) partent des références ; la personne en vue devient PERSONNE_EN_VUE dans le texte ;
+    le reste en vue « keeps its place » (deja_en_vue), dit après l'action. Une personne en vue qui parle garde la
+    voix que le latent porte (banc F, 12/10) : ni étiquette ni référence de voix. None (voie « raccord ») : plus
+    d'une personne en vue (le texte ne saurait plus laquelle agit ni laquelle parle)."""
+    ids = payload.get("fiches") or ([payload["fiche"]] if payload.get("fiche") else [])
+    elements = [e for e in payload.get("elements") or () if isinstance(e, dict) and e.get("nom")]
+    en_vue = {_norme_replique(str(e["nom"])) for e in elements if _visible_au_debut(e)}
+    gardees, personnes = [], []
+    for fid in ids:
+        fiche = fiche_lire(fid)
+        if _norme_replique(fiche["nom"]) not in en_vue:
+            gardees.append(fid)
+        elif not fiche_est_objet(fiche):
+            personnes.append(fiche["nom"])
+    texte = str(payload.get("image_paroles") or "")
+    if len(personnes) > 1:
+        return None
+    for nom in personnes:
+        texte = re.sub(motif_fiche(nom), PERSONNE_EN_VUE, texte)
+        texte = re.sub(r"(^|[.!?]\s+)" + PERSONNE_EN_VUE, lambda m: m.group(1) + PERSONNE_EN_VUE[:1].upper()
+                       + PERSONNE_EN_VUE[1:], texte)
+    immobiles = [e for e in elements if _visible_au_debut(e)
+                 and str(e.get("mouvement") or "").strip().lower().rstrip(".") in _IMMOBILE]
+    if immobiles:
+        texte = texte.rstrip() + " Everything else %s keeps its place." % DEJA_EN_VUE
+    return dict(payload, image_paroles=texte.strip(), fiches=gardees, fiche=None, relais_latent=True,
+                suite_latent=True)
+
+
 # --- La demande ------------------------------------------------------------------
 
 def _image(b64: str, quoi: str) -> str:
@@ -5742,7 +5832,8 @@ def preparer(payload: dict, graine_hasard=None) -> dict:
                                    nb_plans=len(_MULTIPLAN.findall(texte)) or 1,
                                    etiquettes={k: f["etiquette_h3"] for k, f in enumerate(fiches)
                                                if f.get("etiquette_h3")}, son_lieu=son_lieu,
-                                   son_lieu_suite=bool(payload.get("suite_latent")))
+                                   son_lieu_suite=bool(payload.get("suite_latent")),
+                                   relais=payload.get("relais_latent") is True)
                  # En mode Références, le style est dit AVANT [Shot 1], en une phrase (ref-en.txt, 5.2 :
                  # « Established in one or two English sentences before [Shot 1] » ; après [Shot 1],
                  # c'est la règle des autres modes, appliquée ici par erreur le 04/10). Un texte en
@@ -5842,9 +5933,13 @@ def preparer(payload: dict, graine_hasard=None) -> dict:
     }
 
 
-def voie_prolonger(precedent: dict) -> str:
-    """« troncon » si l'option est mise ET que le clip a gardé son latent ; sinon « image »."""
+def voie_prolonger(precedent: dict, latent: bool = False) -> str:
+    """« latent » (V3) si le clip a gardé son latent en artefact (`latent`), qu'il parle ou non (banc F, 12/10) ;
+    sinon « troncon » si l'option est mise ET que le clip a gardé son latent chez Modal ; sinon « image »
+    (que la page change en « raccord » avec la fin du clip)."""
     v = precedent.get("video") or {}
+    if latent:
+        return VOIE_LATENT
     return "troncon" if motion_context_actif() and v.get("latent_vers") else "image"
 
 
@@ -5859,11 +5954,13 @@ def controler_suite(payload: dict) -> dict:
 
 
 def preparer_prolonger(payload: dict, precedent: dict, derniere_b64: Optional[str] = None,
-                       graine_hasard=None, fin_b64: Optional[str] = None) -> dict:
+                       graine_hasard=None, fin_b64: Optional[str] = None, latent_b64: Optional[str] = None) -> dict:
     """Le plan qui suit un clip H3 réussi. Mêmes contrôles que `preparer` ;
     la page envoie les trois cases de la suite, la durée et la graine. `fin_b64` :
     les RACCORD_IMAGES dernières images du précédent, son compris (mp4), épinglées
-    au début d'une suite en « Références » (voie « raccord »)."""
+    au début d'une suite en « Références » (voie « raccord »). `latent_b64` : le latent gardé par le précédent
+    (artefact tour360_chaine.LATENT_FICHIER) ; voie « latent » si payload_relais accepte le plan, CONTEXTE_SON
+    images de son reprises (la voix du plan d'avant comprise, banc F du 12/10)."""
     v = precedent.get("video") or {}
     if not str(v.get("moteur", "")).startswith("MiniMax H3"):
         raise ValueError("Seul un clip H3 se prolonge ici.")
@@ -5873,10 +5970,24 @@ def preparer_prolonger(payload: dict, precedent: dict, derniere_b64: Optional[st
     if plans >= PLANS_MAX:
         raise ValueError(f"Cette chaîne a déjà {PLANS_MAX} plans : au-delà, l'image se dégrade. "
                          "Repartez d'une image.")
-    voie = voie_prolonger(precedent)
+    voie = voie_prolonger(precedent, bool(latent_b64))
     base = dict(payload, coupe_s=0, image_paroles=texte_de_suite(payload.get("image_paroles", ""),
                                                                  payload.get("elements")))
-    if voie == "troncon":
+    relais = payload_relais(base) if voie == VOIE_LATENT else None
+    if voie == VOIE_LATENT and relais is None:
+        voie = "image"
+    if voie == VOIE_LATENT:
+        relais["longueur"] = longueur_avec_raccord(relais.get("longueur") or LONGUEUR_PAR_DEFAUT)
+        nb, visages_seuls = photos_avec_depart(relais["fiches"]) if relais["fiches"] else (0, False)
+        if 0 < nb < MODES["references"]["images_max"]:
+            plan = preparer(dict(relais, mode="references", images=[], visages_seuls=visages_seuls), graine_hasard)
+        else:
+            plan = preparer(dict(relais, mode="texte", images=[], fiches=None, langues=None), graine_hasard)
+        d = plan["demande"]
+        brancher_latent(d["graphe"])
+        d["classes"] = list(d["classes"]) + [c for c in NOEUDS_RELAIS if c not in d["classes"]]
+        d["latent_avant"] = latent_b64
+    elif voie == "troncon":
         if not fin_b64:
             raise ValueError("La fin du clip précédent est illisible.")
         # Les fiches restent dans le clip enchaîné (propriétaire, 05/10 : « tu n'as pas conservé les
@@ -5925,7 +6036,7 @@ def preparer_prolonger(payload: dict, precedent: dict, derniere_b64: Optional[st
     plan["resume_public"].update({
         "mode": "prolonger",
         "mode_titre": "Prolonger " + {"troncon": "par tronçon", "raccord": "par les %d dernières images"
-                                      % RACCORD_IMAGES}.get(voie, "par la dernière image"),
+                                      % RACCORD_IMAGES, VOIE_LATENT: "par le latent"}.get(voie, "par la dernière image"),
         "voie": voie, "precedent": str(precedent.get("id", "")), "plans": plans + 1,
     })
     return plan

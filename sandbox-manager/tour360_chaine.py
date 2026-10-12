@@ -346,10 +346,14 @@ else:
     shutil.copyfile(clips[-1], OUT / "video.mp4")
 if D.get("garder_latent"):
     _l = sorted(Path("/tmp/sortie/h3_context").glob("clip_*.safetensors"))
-    if not _l:
+    if _l:
+        shutil.copyfile(_l[-1], OUT / LATENT_FICHIER)
+    elif D.get("latent_facultatif"):
+        # un plan de film (video_h3.garder_latent_relais) : réussi quand même, sa suite partira par le raccord
+        print("LATENT_NON_GARDE", file=sys.stderr)
+    else:
         echouer(9, "LATENT_NON_GARDE", "Le latent du dernier clip n'a pas été écrit : le groupe suivant ne peut pas "
-                "le prolonger.")
-    shutil.copyfile(_l[-1], OUT / LATENT_FICHIER)'''
+                "le prolonger.")'''
 
 # Le latent du groupe précédent, dans le dossier de sortie de ComfyUI (le nœud de chargement n'en lit pas d'autre),
 # après qu'il a été vidé.
@@ -363,6 +367,12 @@ LATENT_AVANT = "h3_context_avant/groupe.safetensors"
 _ANCRE_VUES = '(COMFY / "input").mkdir(exist_ok=True)\n'
 _ANCRE_FIN = 'else:\n    shutil.copyfile(clips[-1], OUT / "video.mp4")'
 _ANCRE_SORTIE = 'shutil.rmtree("/tmp/sortie", ignore_errors=True)\n'
+
+
+def relaye(script: str) -> bool:
+    """Le script vient de construire_script (il écrit ou rend un latent) : la machine louée a besoin du nœud
+    Motion-Context (app.run_video_h3, plan de film relayé par le latent, V3)."""
+    return ("LATENT_FICHIER, LATENT_AVANT = %r, %r\n" % (LATENT_FICHIER, LATENT_AVANT)) in script
 
 
 def construire_script(demande: dict) -> str:

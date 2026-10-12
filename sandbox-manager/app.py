@@ -3976,7 +3976,8 @@ def run_video_h3(jid: str, code: str, precedent: Optional[str] = None, retirer: 
     precedent, son compris, et la video du travail devient la chaine entiere.
     `ou="maison"` : la file de la carte de cet ordinateur, gratuite.
     `groupe` : un groupe de clips d'un tour 360° enchaînés par le latent (tour360_chaine) :
-    le nœud Motion-Context toujours, et le délai d'un groupe.
+    le nœud Motion-Context toujours, et le délai d'un groupe. Un plan de film relayé par le latent (V3, son script
+    vient de tour360_chaine : tour360_chaine.relaye) : le nœud Motion-Context toujours, le délai d'un clip.
     `recoller=False` (un plan tourné seul, /video-h3/plan) : `precedent` ne sert qu'à la provenance."""
     if ou == "maison":
         return run_video_h3_maison(jid, code, precedent, retirer, **({} if recoller else {"recoller": False}))
@@ -3992,7 +3993,8 @@ def run_video_h3(jid: str, code: str, precedent: Optional[str] = None, retirer: 
             memory_mb=video_h3.MEMOIRE_MB,
             coeurs=video_h3.COEURS,
             apt=video_h3.APT,
-            commandes=(video_h3.COMMANDES + video_h3.COMMANDES_MC) if groupe else video_h3.commandes(),
+            commandes=(video_h3.COMMANDES + video_h3.COMMANDES_MC) if groupe or tour360_chaine.relaye(code)
+            else video_h3.commandes(),
             volume=video_h3.VOLUME,
             point_de_montage=video_h3.POINT_DE_MONTAGE,
             # Compte juste en dessous, sur l'usage « video » : pas deux fois.
@@ -4556,7 +4558,10 @@ def _travail_h3(plan: dict, precedent: Optional[str] = None, retirer: int = 0, o
     Le scenario tourne s'en sert pour attendre chaque plan avant le suivant."""
     _h3_peut(ou, plan["demande"])
     jid = uuid.uuid4().hex
-    demande = plan["demande"] if ou == "maison" else video_h3.garder_latent(plan["demande"], jid)
+    # V3 (12/10) : un plan relayé par le latent (le reçoit, `latent_avant`, ou le garde, `garder_latent`) part par
+    # le script du tour, qui écrit l'un et rend l'autre en artefact, chez Modal comme ici ; pas de latent_vers
+    relais = bool(plan["demande"].get("latent_avant") or plan["demande"].get("garder_latent"))
+    demande = plan["demande"] if ou == "maison" or relais else video_h3.garder_latent(plan["demande"], jid)
     if ou == "maison":
         # Le délai de ComfyUI dans le script : celui de la carte d'ici, pas celui de Modal.
         demande = dict(demande, delai_s=max(60, video_h3.MAISON_DUREE_MAX_S - 120))
@@ -4590,7 +4595,8 @@ def _travail_h3(plan: dict, precedent: Optional[str] = None, retirer: int = 0, o
         fiche.update(machine="comfy", attente_carte=True, provider_effective="maison",
                      attente_motif="En file pour la carte de cet ordinateur.")
     write_job(jid, fiche)
-    return jid, (jid, video_h3.construire_script(demande), precedent, retirer, ou)
+    code = (tour360_chaine.construire_script if relais else video_h3.construire_script)(demande)
+    return jid, (jid, code, precedent, retirer, ou)
 
 
 @app.post("/video-h3/prolonger")
@@ -8228,8 +8234,9 @@ async def video_h3_plan(request: Request, authorization: Optional[str] = Header(
     corrections?, essai?, developper?} : le plan k (1…) du film tourné SEUL, un travail jamais recollé.
     - une coupe sans `precedent` : son image dessinée et jugée (_depart_du_premier_plan) ;
     - une coupe après un plan tourné (`precedent`) : depuis sa dernière image (_depart_apres_coupe) ;
-    - une suite : preparer_prolonger depuis le raccord de `precedent`, comme le scénario ; la fiche du clip cite
-      sa source, et le montage retire les images partagées (_retirer_au_montage).
+    - une suite : preparer_prolonger depuis le latent que `precedent` a gardé (V3), sinon depuis son raccord, comme
+      le scénario ; la fiche du clip cite sa source, et le montage retire les images partagées (_retirer_au_montage) ;
+    - un plan suivi d'une suite garde son latent (video_h3.garder_latent_relais).
     `remarques` (fautes d'image d'un essai passé) : à éviter au dessin du départ ; `corrections` : le texte du plan
     réécrit (_corriger_plan). Ni fiche de décor ni image Google du décor. `ou` est exigé : pas de Modal par défaut."""
     _h3_ou_404()
@@ -8296,7 +8303,11 @@ async def video_h3_plan(request: Request, authorization: Optional[str] = Header(
             # la suite part de la fin du clip d'avant, pas d'une image : preparer_prolonger choisit le mode
             for c in ("mode", "images", "depart_reference", "visages_seuls"):
                 payload.pop(c, None)
-            plan = video_h3.preparer_prolonger(payload, avant, derniere, fin_b64=fin)
+            # V3 : par le latent que le plan d'avant a gardé (voie « latent »), sinon par le raccord comme avant
+            latent = _latent_garde(precedent)
+            plan = video_h3.preparer_prolonger(
+                payload, avant, derniere, fin_b64=fin,
+                latent_b64=base64.b64encode(latent.read_bytes()).decode() if latent else None)
             retirer = video_h3.images_a_retirer(plan)
         else:
             if k:
@@ -8312,6 +8323,8 @@ async def video_h3_plan(request: Request, authorization: Optional[str] = Header(
         raise HTTPException(400, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+    if k + 1 < len(plans) and plans[k + 1]["enchainement"] == "suite":   # V3 : la suite partira de ce latent
+        video_h3.garder_latent_relais(plan["demande"])
     plan["resume_public"].update(
         texte_client=plans[k]["image_paroles"], clip_seul=True, essai=corps.get("essai") is True,
         plan_du_film={"plan": k + 1, "precedent": precedent or None, "depart": notes["departs"].get(k + 1),
@@ -9883,6 +9896,13 @@ def _depart_de_coupe(sid: str, i: int, precedent: str, payload: dict) -> bool:
     return note["garde"] == note["depart"]
 
 
+def _relayer_ensuite(a_tourner: list, i: int) -> bool:
+    """V3 (12/10) : le plan i garde son latent si le plan suivant est une « suite » tournée (pas reprise), qu'il
+    parle ou non (banc F : le latent porte la même voix d'un clip à l'autre)."""
+    suivant = a_tourner[i + 1] if i + 1 < len(a_tourner) else None
+    return bool(suivant and suivant.get("enchainement") == "suite" and "reprise" not in suivant)
+
+
 def run_scenario_h3(sid: str, a_tourner: list):
     """Chaque plan attend le précédent ; chacun est recollé au film déjà tourné.
     Un plan repris est découpé dans l'ancien film, sans rien louer."""
@@ -9952,10 +9972,15 @@ def run_scenario_h3(sid: str, a_tourner: list):
                 payload = p["payload"] if not essai else dict(p["payload"], graine=None)
                 try:
                     if p["enchainement"] == "suite":
-                        plan = video_h3.preparer_prolonger(payload, read_job(precedent), derniere, fin_b64=fin)
+                        latent = _latent_garde(precedent)
+                        plan = video_h3.preparer_prolonger(
+                            payload, read_job(precedent), derniere, fin_b64=fin,
+                            latent_b64=base64.b64encode(latent.read_bytes()).decode() if latent else None)
                         retirer = video_h3.images_a_retirer(plan)
                     else:
                         plan, retirer = video_h3.preparer(payload), 0
+                    if _relayer_ensuite(a_tourner, i):
+                        video_h3.garder_latent_relais(plan["demande"])
                     # `plans` dit ici le rang dans le film ; `chaine`, les plans depuis la
                     # dernière coupe, que la limite de PLANS_MAX compte (01/10 : plan 6
                     # refusé, « déjà 4 plans », juste après la coupe du plan 5).

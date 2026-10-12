@@ -10575,3 +10575,211 @@ def test_le_plan_seul_lit_ses_videos_hors_de_la_boucle_et_refuse_un_precedent_au
     r = client(h3).post("/video-h3/plan", headers=CLE, json={"plans": PLANS_PHARE, "k": 1, "ou": "maison",
                                                              "fiche": None, "precedent": "a" * 32})
     assert r.status_code == 400 and "precedent" in r.json()["detail"] and not lances
+
+# --- V3 : le relais d'une « suite » de film par le latent (propriétaire, 12/10 : FILM AUTO v2) ----------------------
+
+LATENT_V3 = b"latent du plan precedent, safetensors"
+LATENT_V3_B64 = base64.b64encode(LATENT_V3).decode()
+
+
+def _suite_v3(h3, monkeypatch, invite="The keeper climbs the spiral staircase.", **payload):
+    v = h3.video_h3
+    monkeypatch.delenv("H3_MOTION_CONTEXT", raising=False)
+    avant = _clip_reussi(h3, invite=invite, plans=1)
+    return v.preparer_prolonger(demande(**payload), avant, PNG, fin_b64=FIN, latent_b64=LATENT_V3_B64)
+
+
+def test_v3_une_suite_sans_replique_part_du_latent(h3, monkeypatch):
+    """tour360_chaine.demande_groupe, clip de suite : LoadLatent → MotionContext (22 images, 24 de son) → Trim, en
+    141 images, sans épingle à l'image 0 ; le latent part en `latent_avant`, le script du tour l'écrit."""
+    v = h3.video_h3
+    plan = _suite_v3(h3, monkeypatch, image_paroles="The keeper reaches the landing.")
+    d, g = plan["demande"], plan["demande"]["graphe"]
+    assert plan["resume_public"]["voie"] == v.VOIE_LATENT and v.images_a_retirer(plan) == 0
+    assert g["40"] == {"class_type": "MiniMaxH3MotionContextLoadLatent",
+                       "inputs": {"latent_path": h3.tour360_chaine.LATENT_AVANT, "clip_index": 1}}
+    mc = g["31"]["inputs"]
+    assert g["31"]["class_type"] == "MiniMaxH3MotionContext" and mc["context_latent"] == ["40", 0]
+    assert (mc["context_length"], mc["audio_context_length"]) == ("22", 24) and mc["latent"] == ["10", 1]
+    assert mc["conditioning"] == ["10", 0] and g["13"]["inputs"]["conditioning"] == ["31", 0]
+    assert g["32"]["inputs"]["trim_frames"] == ["31", 1]
+    assert g["17"]["inputs"]["images"] == ["32", 0] and g["17"]["inputs"]["audio"] == ["32", 1]
+    assert not [n for n in g.values() if n["class_type"] == "MiniMaxH3AddGuide"]   # aucune épingle
+    assert "first_frame" not in g["10"]["inputs"] and d["images"] == {} and "videos" not in d
+    assert d["longueur"] == 141 and d["latent_avant"] == LATENT_V3_B64
+    assert set(v.NOEUDS_RELAIS) <= set(d["classes"])
+    script = h3.tour360_chaine.construire_script(d)
+    assert "Path(\"/tmp/sortie\", LATENT_AVANT).write_bytes" in script
+    # 24 de son toujours (banc F, 12/10) : le tournage n'a plus de réglage ; 0 reste au banc de la fuite de voix
+    import inspect
+    assert "audio_contexte" not in inspect.signature(v.preparer_prolonger).parameters
+    assert v.brancher_latent(json.loads(json.dumps(v.preparer(demande())["demande"]["graphe"])), 0)[
+        "31"]["inputs"]["audio_context_length"] == 0
+
+
+def test_v3_le_plan_d_avant_garde_son_latent_ici_et_chez_modal(h3, monkeypatch):
+    """SaveLatent sur la sortie de l'échantillonneur, artefact contexte_latent.safetensors par _ASSEMBLER (le script
+    du tour) ; pas latent_vers (Modal seul). Un latent non écrit ne fait pas échouer un plan de film."""
+    v = h3.video_h3
+    d = v.preparer(demande())["demande"]
+    v.garder_latent_relais(d)
+    assert d["graphe"]["41"] == {"class_type": "MiniMaxH3MotionContextSaveLatent",
+                                 "inputs": {"latent": ["14", 0], "filename_prefix": "h3_context/clip",
+                                            "clip_index": 1}}
+    assert d["garder_latent"] is True and d["latent_facultatif"] is True and "latent_vers" not in d
+    assert "MiniMaxH3MotionContextSaveLatent" in d["classes"]
+    assert v.LATENT_RELAIS == h3.tour360_chaine.LATENT_AVANT
+    script = h3.tour360_chaine.construire_script(d)
+    assert "OUT / LATENT_FICHIER" in script and 'elif D.get("latent_facultatif")' in script
+    monkeypatch.setattr(h3, "_h3_peut", lambda *a, **k: None)
+    for ou in ("maison", "modal"):
+        jid, args = h3._travail_h3({"demande": json.loads(json.dumps(d)),
+                                    "resume_public": {"invite": "x", "mode": "texte"}}, ou=ou)
+        assert len(args) == 5 and h3.tour360_chaine.relaye(args[1]) and "OUT / LATENT_FICHIER" in args[1]
+        assert "latent_vers" not in h3.read_job(jid)["video"]
+    assert not h3.tour360_chaine.relaye(h3.video_h3.construire_script(h3.video_h3.preparer(demande())["demande"]))
+
+
+def test_v3_une_suite_qui_parle_part_aussi_du_latent(h3, monkeypatch):
+    """Banc F (12/10, propriétaire à l'oreille : « 4 clips avec voix identiques ») : le latent porte la voix d'un clip
+    à l'autre ; après un plan qui parle, et quand la suite parle, voie latent, 24 de son, aucune référence de voix.
+    Sans latent gardé, la voie d'avant (raccord ou dernière image)."""
+    v = h3.video_h3
+    parle = _suite_v3(h3, monkeypatch, invite="The keeper (S1) says, <d>[English] Light it.</d>",
+                      image_paroles="The keeper turns and says « It is lit. »")
+    d = parle["demande"]
+    assert parle["resume_public"]["voie"] == v.VOIE_LATENT and d["latent_avant"] == LATENT_V3_B64
+    assert d["graphe"]["31"]["inputs"]["audio_context_length"] == v.CONTEXTE_SON == 24
+    assert not d.get("sons") and "<Audio" not in parle["resume_public"]["invite"]
+    monkeypatch.delenv("H3_MOTION_CONTEXT", raising=False)
+    sans_latent = v.preparer_prolonger(demande(), _clip_reussi(h3, invite="He climbs.", plans=1), PNG, fin_b64=FIN)
+    assert sans_latent["resume_public"]["voie"] != v.VOIE_LATENT
+    # le plan d'avant garde son latent si la suite le prendra, qu'il parle ou non
+    muet = {"enchainement": "coupe", "payload": {"image_paroles": "He climbs."}}
+    bavard = {"enchainement": "coupe", "payload": {"image_paroles": "He says « Oui. »"}}
+    suite = {"enchainement": "suite", "payload": {"image_paroles": "He stops."}}
+    coupe = {"enchainement": "coupe", "payload": {"image_paroles": "He stops."}}
+    assert h3._relayer_ensuite([muet, suite], 0) and h3._relayer_ensuite([bavard, suite], 0)
+    assert not h3._relayer_ensuite([muet, coupe], 0) and not h3._relayer_ensuite([muet, suite], 1)
+    assert not h3._relayer_ensuite([muet, dict(suite, reprise={"film": "f", "de": 0, "a": 5})], 0)
+
+
+def test_v3_ce_qui_est_en_vue_n_a_ni_nom_ni_reference(h3, monkeypatch):
+    """Skill h3-syntaxe : un personnage déjà dans le cadre au début n'est ni nommé, ni étiqueté, ni en références ;
+    ce qui ne bouge pas « keeps its place », dit après l'action. Qui entre garde ses photos, « [video continuation] »
+    sans <Video 1>."""
+    v = h3.video_h3
+    lea = v.fiche_creer("Léa", "x")["id"]
+    v.fiche_poser_image(lea, "face", PNG)
+    max_ = v.fiche_creer("Max", "x")["id"]
+    v.fiche_poser_image(max_, "face", PNG)
+    lea_en_vue = {"nom": "Léa", "debut": "on the left", "mouvement": "walks to the lamp"}
+    lampe = {"nom": "the lamp", "debut": "on the right", "mouvement": "none"}
+    seule = _suite_v3(h3, monkeypatch, mode="references", fiches=[lea], elements=[lea_en_vue, lampe],
+                      image_paroles="Léa walks to the lamp.")
+    invite = seule["resume_public"]["invite"]
+    assert seule["resume_public"]["voie"] == v.VOIE_LATENT and seule["demande"]["images"] == {}
+    assert "The person already in view walks to the lamp." in invite and "Léa" not in invite
+    assert "<Subject" not in invite and invite.index("walks") < invite.index("Everything else already in view")
+    entre = _suite_v3(h3, monkeypatch, mode="references", fiches=[lea, max_],
+                      elements=[lea_en_vue, lampe, {"nom": "Max", "debut": "off-frame", "mouvement": "enters"}],
+                      image_paroles="Léa walks to the lamp. Max enters from the right.")
+    invite = entre["resume_public"]["invite"]
+    assert entre["resume_public"]["voie"] == v.VOIE_LATENT and list(entre["demande"]["images"]) == ["ref_0.png"]
+    assert "[video continuation + reference generation]" in invite and "<Video 1>" not in invite
+    assert "continuing the previous shot without a cut" in invite and "<Subject 1>" in invite
+    # deux personnes en vue : raccord (le texte ne saurait plus laquelle agit ni laquelle parle)
+    deux = _suite_v3(h3, monkeypatch, mode="references", fiches=[lea, max_],
+                     elements=[lea_en_vue, {"nom": "Max", "debut": "on the right", "mouvement": "waves"}],
+                     image_paroles="Léa walks. Max waves.")
+    assert deux["resume_public"]["voie"] != v.VOIE_LATENT
+    # une personne en vue qui parle : latent, sans nom, ni étiquette, ni sa voix en <Audio 1> (le latent la porte)
+    v.fiche_poser_voix(lea, WAV, 4.0, "exemple", "French")
+    dit = _suite_v3(h3, monkeypatch, mode="references", fiches=[lea], elements=[lea_en_vue], langues={lea: "French"},
+                    image_paroles="Léa says « Oui. »")
+    invite = dit["resume_public"]["invite"]
+    assert dit["resume_public"]["voie"] == v.VOIE_LATENT and dit["demande"]["images"] == {}
+    assert not dit["demande"].get("sons") and "<Audio" not in invite and "<Subject" not in invite
+    assert "Léa" not in invite and "Oui." in invite
+
+
+def test_v3_provenance_latent_avant_contre_latent_sortie(h3, monkeypatch, tmp_path):
+    """W3 : l'empreinte de `latent_avant` (au départ de la suite) se compare à `latent_sortie` de la fiche du plan
+    d'avant, par verifier_suite avec precedent ; un autre latent est une faute."""
+    pv = h3.provenance
+    d = _suite_v3(h3, monkeypatch, image_paroles="The keeper reaches the landing.")["demande"]
+    empreintes = h3._empreintes_demande(d)
+    assert empreintes["latent_avant"] == pv.empreinte_octets(LATENT_V3)
+    source, cible = tmp_path / "source.mp4", tmp_path / "cible.mp4"
+    source.write_bytes(b"PLAN 1")
+    pv.ecrire_fiche(source, dict(pv.fiche_provenance({}, "plan 1", {}, {"longueur": 124},
+                                                     latent_sortie=pv.empreinte_octets(LATENT_V3)), cree_le=1.0))
+    cible.write_bytes(b"PLAN 2")
+    pv.ecrire_fiche(cible, dict(pv.fiche_provenance(d["graphe"], "plan 2", {}, {"longueur": 141},
+                                                    empreintes=empreintes), cree_le=2.0))
+    assert pv.verifier_suite(source, cible) == []
+    pv.ecrire_fiche(source, dict(pv.fiche_provenance({}, "plan 1", {}, {"longueur": 124},
+                                                     latent_sortie=pv.empreinte_octets(b"autre")), cree_le=1.0))
+    assert "la cible ne part pas du latent de cette source" in pv.verifier_suite(source, cible)
+
+
+def test_v3_une_demande_qui_porte_un_latent_part_par_le_script_qui_l_ecrit(h3, monkeypatch):
+    """Rouge de comportement (API d'avant seulement) : un plan de film dont la demande porte `latent_avant` part par
+    le script du tour, qui écrit ce latent là où LoadLatent le lit ; sinon il part sans, et le nœud échoue."""
+    monkeypatch.setattr(h3, "_h3_peut", lambda *a, **k: None)
+    d = h3.video_h3.preparer(demande())["demande"]
+    d["latent_avant"] = base64.b64encode(b"latent").decode()
+    for ou in ("maison", "modal"):
+        _jid, args = h3._travail_h3({"demande": json.loads(json.dumps(d)),
+                                     "resume_public": {"invite": "x", "mode": "texte"}}, ou=ou)
+        assert 'write_bytes(base64.b64decode(D["latent_avant"]))' in args[1]
+
+
+def test_v3_le_plan_tourne_seul_relaie_sa_suite_par_le_latent(h3, monkeypatch, tmp_path):
+    """V3 sur /video-h3/plan (chemin des plans) : le plan 2 du phare, suivi d'une suite, garde son latent ; le plan 3,
+    la suite, part du latent gardé par son précédent (rien à retirer au montage) ; sans latent gardé, le raccord."""
+    v = h3.video_h3
+    lances, _dessins = _plan_seul_pret(h3, monkeypatch, tmp_path, {"le contrôle du raccord": [
+        json.dumps({"ok": True, "fautes": []})]})
+    monkeypatch.setattr(h3, "_derniere_et_raccord", lambda video, *a: (PNG, base64.b64encode(b"RACCORD").decode()))
+    garde = tmp_path / h3.tour360_chaine.LATENT_FICHIER
+    garde.write_bytes(LATENT_V3)
+    monkeypatch.setattr(h3, "_latent_garde", lambda jid: garde if jid == "b" * 32 else None)
+    demandes, travail = [], h3._travail_h3
+    monkeypatch.setattr(h3, "_travail_h3", lambda plan, *a, **k: demandes.append(plan["demande"]) or travail(
+        plan, *a, **k))
+    c = client(h3)
+    r = c.post("/video-h3/plan", headers=CLE, json={"plans": PLANS_PHARE, "k": 2, "ou": "modal",
+                                                     "precedent": "a" * 32, "developper": False})
+    assert r.status_code == 200, r.text
+    assert demandes[-1].get("garder_latent") is True and "latent_avant" not in demandes[-1]
+    assert demandes[-1]["graphe"]["41"]["class_type"] == v.NOEUD_GARDE_LATENT
+    r = c.post("/video-h3/plan", headers=CLE, json={"plans": PLANS_PHARE, "k": 3, "ou": "modal",
+                                                     "precedent": "b" * 32, "developper": False})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert h3.read_job(d["job"])["video"]["voie"] == v.VOIE_LATENT and d["suite"] is True and d["retirer"] == 0
+    assert demandes[-1]["latent_avant"] == LATENT_V3_B64
+    assert "garder_latent" not in demandes[-1]   # dernier plan : aucune suite ne le prendra
+    _attendre(lances, 2)
+    assert h3.tour360_chaine.relaye(lances[-1][0][1])
+    monkeypatch.setattr(h3, "_latent_garde", lambda jid: None)
+    r = c.post("/video-h3/plan", headers=CLE, json={"plans": PLANS_PHARE, "k": 3, "ou": "modal",
+                                                     "precedent": "b" * 32, "developper": False})
+    assert r.status_code == 200, r.text
+    assert h3.read_job(r.json()["job"])["video"]["voie"] != v.VOIE_LATENT and r.json()["retirer"] > 0
+    assert "latent_avant" not in demandes[-1]
+
+
+def test_v3_la_consigne_du_decoupage_dit_des_ambiances_proches_et_concretes(h3):
+    """Bancs du 12/10 : « softly far below » sort muet, « heavy… loudly… howls » trop fort ; la consigne du découpage
+    (film des plans comme film du maître) demande des sons proches, concrets et « clearly audible » (propriétaire :
+    « un cran plus fort » que la formulation moyenne du banc F ; niveau non mesuré, à mesurer sur le film de preuve)."""
+    v = h3.video_h3
+    for par_plan in (True, False):
+        consigne = v.consigne_decoupage("Le phare.", par_plan=par_plan)
+        assert "\"ambiance\" (" + v.AMBIANCE_CONSIGNE + ")" in consigne
+    for mot in ("near, concrete and clearly audible", "the window glass, clearly audible",
+                "never soft, softly, faint, distant, far below or far away",
+                "never heavy, loud, loudly, roaring or howling"):
+        assert mot in v.AMBIANCE_CONSIGNE
