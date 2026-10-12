@@ -547,6 +547,172 @@ def raison_poses_de_suite(fautes: list) -> str:
         for k, p in fautes)
 
 
+# W6, filet (dsh3-14, 12/10, film f83ffddc) : la coupe molle restée après la redemande devient une suite quand rien ne
+# s'y oppose. Rejeu sur les 22 films enregistrés : 12 coupes molles ; (b) et 8348 se convertissent proprement, les
+# autres tombent sur une garde (pose sans verbe, plan qui n'est qu'une pose, « She » en tête, autre personne, départ
+# ailleurs que la fin du plan d'avant).
+_PRONOM_EN_TETE = re.compile(r"\s*(?:he|she|it|they|him|her|his|its|them|their)\b", re.I)
+
+
+_REPLIQUE = re.compile(r"«|<d>|\"")
+# Revue W7, 1 (dsh3-14) : « …, upright, and raises the lantern » ; « then sets it down » : une action dans une phrase de
+# pose. Un verbe conjugué après « and » ou « then » (pas un participe : « facing right and smiling » reste une pose).
+_ACTION_EN_PLUS = re.compile(r"\b(?:and|then)\s+(?:then\s+)?(?!\w+ing\b)[a-z]+s\b", re.I)
+# Après « ; », une proposition de décor a pour sujet un groupe nominal (« l'escalier en colimaçon starts… ») ; « then
+# sets it down », « he… » ou un nom de fiche sont une action.
+_DECOR_SUJET = re.compile(r"\s*(?:the|a|an|le|la|les|l['’]|un|une)\b", re.I)
+
+
+def _phrases_entieres(texte: str) -> list:
+    """Les phrases avec leur ponctuation, sans couper dans une réplique « … » ou "…" (revue W7, 4)."""
+    morceaux, cour, dans, droits = [], "", 0, False
+    for c in texte:
+        cour += c
+        if c == "«":
+            dans += 1
+        elif c == "»":
+            dans = max(0, dans - 1)
+        elif c == "\"":
+            droits = not droits
+        elif c in ".!?\n" and not dans and not droits:
+            morceaux.append(cour)
+            cour = ""
+    if cour.strip():
+        morceaux.append(cour)
+    return morceaux
+
+
+def _pose(phrase: str) -> bool:
+    debut = video_h3._PAROLES.sub(" ", phrase).split(";")[0]
+    return bool(_POSE.search(debut) and _PLACE_OU_FACE.search(debut) and not _ARRIVEE.search(debut))
+
+
+def _pose_pure(phrase: str, personnes: set) -> bool:
+    """Une phrase de pose qu'on peut retirer sans perdre d'action : sa première proposition n'a pas d'action en plus
+    (« and raises… »), et chaque proposition après « ; » ne décrit que le décor (« l'escalier … rises to the top »,
+    8348) : ni personne (fiche ou pronom), ni action en plus."""
+    props = video_h3._PAROLES.sub(" ", phrase).split(";")
+    if _ACTION_EN_PLUS.search(props[0]):
+        return False
+    for p in props[1:]:
+        if not _DECOR_SUJET.match(p) or any(n in p.lower() for n in personnes):
+            return False
+    return True
+
+
+def _mots_pleins(texte: str) -> set:
+    return {m for m in video_h3._mots(texte or "") if m not in _MOTS_VIDES}
+
+
+def _texte_de_suite(texte: str, personnes: set = frozenset()):
+    """(texte sans ses phrases de pose, phrases retirées) ou (None, garde) : la phrase de tête (cadrage, lieu) reste,
+    réduite à ce qui précède « : » quand la pose y est ; une phrase de pose qui porte une réplique, ou une action en
+    plus de la pose, ne part jamais."""
+    garde, retire = [], []
+    for i, p in enumerate(_phrases_entieres(texte)):
+        if not _pose(p):
+            garde.append(p.strip())
+            continue
+        corps = p.split(":", 1)[1] if i == 0 and ":" in p else p
+        if _REPLIQUE.search(p):
+            return None, "replique"
+        if not _pose_pure(corps, personnes):
+            return None, "pose_avec_action"
+        if i == 0:
+            if ":" not in p:
+                return None, "tete_melee"
+            garde.append(p.split(":", 1)[0].rstrip() + ".")
+            retire.append(corps.strip())
+        else:
+            retire.append(p.strip())
+    if not retire:
+        return None, "rien_a_retirer"
+    return " ".join(g for g in garde if g), retire
+
+
+def depart_ailleurs(plan: dict, avant: dict, personnes) -> bool:
+    """Une personne (fiche) du plan dont le « debut » partage moins de la moitié de ses mots pleins avec sa « fin » au
+    plan d'avant : elle part d'ailleurs que là où elle finissait."""
+    personnes = {str(n).lower() for n in personnes or () if n}
+    fins = {str(e.get("nom")).lower(): e.get("fin") for e in avant.get("elements") or [] if e.get("nom")}
+    for e in plan.get("elements") or []:
+        nom = str(e.get("nom")).lower()
+        if nom in personnes and fins.get(nom) and e.get("debut"):
+            d, f = _mots_pleins(e["debut"]), _mots_pleins(fins[nom])
+            if len(d & f) * 2 < len(d | f):
+                return True
+    return False
+
+
+def repliques_apres_arret(plans: list) -> list:
+    """[(numéro du plan, phrase)] : une réplique dite après l'arrêt de l'action de sa phrase (« … stops standing on
+    the middle landing, facing right, and speaks: « … » », film f83ffddc, alors que l'histoire la dit en montant) ;
+    au journal du film seulement, la consigne demande la réplique DANS l'action (REPLIQUE_DANS_L_ACTION)."""
+    fautes = []
+    for k, p in enumerate(plans or [], 1):
+        for phrase in _phrases_entieres(str((p or {}).get("image_paroles") or "")):
+            avant = _REPLIQUE.split(phrase, maxsplit=1)
+            if len(avant) == 2 and re.search(r"\bstop(?:s|ped|ping)?\b", avant[0], re.I):
+                fautes.append((k, " ".join(phrase.split())))
+                break
+    return fautes
+
+
+def convertir_coupes_molles(plans: list, personnes) -> tuple:
+    """(plans, converties, gardees) : chaque coupe molle (coupes_molles) devient une « suite » si, à la fois, la tête
+    dit le même lieu et le même moment que le plan d'avant, ses personnes (fiches) et tous ses éléments étaient au plan
+    d'avant, chacune part d'où elle finissait (au moins la moitié des mots du « debut » et de la « fin » d'avant en
+    commun), aucune phrase de pose retirée ne porte de réplique ni d'action en plus (revue W7), et le reste nomme une
+    personne, sans pronom en tête du corps.
+    Ses phrases de pose partent et le « debut » des éléments du plan d'avant devient leur « fin » d'avant (règle 5 :
+    la suite part de cette image). converties : [{"plan", "retire"}] ; gardees : [{"plan", "garde"}]."""
+    personnes = {str(n).lower() for n in personnes or () if n}
+    plans = [dict(p) for p in plans]
+    converties, gardees = [], []
+    for k, _, _ in coupes_molles(plans):
+        plan, avant = plans[k - 1], plans[k - 2]
+        texte = str(plan.get("image_paroles") or "")
+        fins = {str(e.get("nom")).lower(): e.get("fin") for e in avant.get("elements") or [] if e.get("nom")}
+        siens = [e for e in plan.get("elements") or [] if str(e.get("nom")).lower() in personnes]
+
+        def garde(raison):
+            gardees.append({"plan": k, "garde": raison})
+
+        if _lieu_en_tete(texte) != _lieu_en_tete(str(avant.get("image_paroles") or "")):
+            garde("autre_lieu")
+            continue
+        if not siens or any(str(e["nom"]).lower() not in fins for e in siens):
+            garde("autre_personne")
+            continue
+        # Revue W7, 2 : un élément (objet, décor) que le plan d'avant n'avait pas ; une suite n'en hérite pas.
+        if any(str(e.get("nom")).lower() not in fins for e in plan.get("elements") or []):
+            garde("element_nouveau")
+            continue
+        if depart_ailleurs(plan, avant, personnes):
+            garde("depart_ailleurs")
+            continue
+        neuf, retire = _texte_de_suite(texte, personnes)
+        if neuf is None:
+            garde(retire)
+            continue
+        corps = "".join(_phrases_entieres(neuf)[1:])
+        if _PRONOM_EN_TETE.match(corps):
+            garde("pronom_en_tete")
+            continue
+        if not corps.strip() or not any(e["nom"].lower() in corps.lower() for e in siens):
+            garde("sans_action")
+            continue
+        essai = dict(plan, enchainement="suite", image_paroles=neuf, elements=[
+            dict(e, debut=fins[str(e.get("nom")).lower()]) if fins.get(str(e.get("nom")).lower()) else e
+            for e in plan.get("elements") or []])
+        if any(f[0] == k for f in poses_de_suite(plans[:k - 1] + [essai])):
+            garde("pose_restante")
+            continue
+        plans[k - 1] = essai
+        converties.append({"plan": k, "retire": retire})
+    return plans, converties, gardees
+
+
 def regle_deux_fois(plans: list, k: int) -> dict:
     """Règle 5 pour le plan k (compté de 1). Trois sources de doublon, lues dans le tableau :
     un élément présent au début que le texte (ou son mouvement) fait entrer ; pour une

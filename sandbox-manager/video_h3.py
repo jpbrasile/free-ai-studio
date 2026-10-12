@@ -4091,6 +4091,22 @@ def raison_objets_sans_depart(fautes: list, anglais: bool = False) -> str:
          else "plan %d : objet tendu sans personne qui le tend : %s") % (k, n) for k, n, f in fautes)
 
 
+POSITIONS = ("Then every shot's text states the position of each key element it shows, with the same words as the "
+             "staging, even when it did not change. ")
+POSITIONS_PAR_PLAN = ("Then every \"coupe\" shot's text states the position of each key element it shows, with the same "
+                      "words as the staging, even when it did not change; a \"suite\" states none: it starts from the "
+                      "last image of the previous shot, where everyone already is. ")
+# (c), dsh3-14, 12/10, film f83ffddc : « En montant l'escalier, il dit … » écrit « … stops standing on the middle
+# landing, facing right, and speaks: « … » » ; la réplique est passée après l'arrêt.
+REPLIQUE_DANS_L_ACTION = (
+    "A line the script says during an action is written inside that action (\"as he climbs the stairs, he says « … »\"), "
+    "never after the action has stopped. ")
+# (d), même film : « il allume la grande lampe » est devenu « touches the burner of the large lamp ».
+VERBE_DE_L_HISTOIRE = (
+    "An action the script names is written with that same explicit verb (he lights the large lamp: \"lights the large "
+    "lamp\"), never a vaguer gesture (\"touches the burner\"). ")
+
+
 def consigne_decoupage(scenario: str, fiches=(), par_plan: bool = False) -> str:
     # `par_plan` : le film des plans (FILM AUTO v2), coupe par défaut (ENCHAINEMENT_PAR_PLAN).
     # Une action et une réplique courte par plan : l'essai du 27/09 (clip 2) a
@@ -4122,8 +4138,9 @@ def consigne_decoupage(scenario: str, fiches=(), par_plan: bool = False) -> str:
             # La règle « visages toujours visibles » a été retirée le 29/09 à la demande du
             # propriétaire : elle contredit une action qu'on doit suivre jusqu'à sa cible.
             "The camera stays on the same side of the scene in all its shots. "
-            "Then every shot's text states the position of each key element it shows, with the same words "
-            "as the staging, even when it did not change. "
+            # W6, cause (dsh3-14, 12/10, film f83ffddc) : « even when it did not change » valait aussi pour la suite,
+            # qui part de l'image d'avant ; le film des plans le réserve à la coupe.
+            "%s"
             # 01/10, « Leila et un martien » : « at night under a starry sky » au plan 1
             # seulement ; le plan 2, lu seul par H3, est sorti en plein jour.
             "Every shot's text also says where and when it happens: the place and the time of day with "
@@ -4179,7 +4196,8 @@ def consigne_decoupage(scenario: str, fiches=(), par_plan: bool = False) -> str:
             "\"image_paroles\" (what we see, "
             "then the line if any), \"ambiance\" (%s) and \"enchainement\": "
             "%sAnswer with the JSON array only.\n\n%s%s"
-            % (SCENARIO_PLANS_MAX, REGLE_NOM_UNIQUE, CADRAGE + PHYSIQUE + TABLEAU, MARQUES, AMBIANCE_CONSIGNE,
+            % (SCENARIO_PLANS_MAX, POSITIONS_PAR_PLAN if par_plan else POSITIONS, REGLE_NOM_UNIQUE,
+               CADRAGE + PHYSIQUE + TABLEAU, MARQUES + REPLIQUE_DANS_L_ACTION + VERBE_DE_L_HISTOIRE, AMBIANCE_CONSIGNE,
                ENCHAINEMENT_PAR_PLAN if par_plan else ENCHAINEMENT_SUITE % PLANS_MAX,
                distribution(fiches),
                scenario))
@@ -4193,12 +4211,34 @@ def consigne_decoupage(scenario: str, fiches=(), par_plan: bool = False) -> str:
 AMBIANCE_CONSIGNE = (
     "the sounds in a few words, near, concrete and clearly audible: what makes each sound and where, like "
     "\"waves crash against the rocks below; the wind rattles the window glass, clearly audible\"; never soft, "
-    "softly, faint, distant, far below or far away (H3 renders them as silence), never heavy, loud, loudly, roaring "
-    "or howling (too loud), "
+    "softly, faint, distant, far below or far away (H3 renders them as silence), never heavy, loud, loudly, roar, "
+    "roars, roaring, howl, howls or howling (too loud), "
     # W5 (dsh3-14, 12/10, skill h3-syntaxe §5 ; film 8348c1b1, plan 2 : « steady sound of footsteps ») : un fond dit
     # « steadily … throughout » donne un sifflement sur tout le clip, quelle que soit la graine.
     "never steady, steadily, continuous, continuously, constant or throughout (H3 renders them as a whistling tone "
     "over the whole shot)")
+# (b), dsh3-14, 12/10, film f83ffddc : « wind howls outside » malgré « never … howling » ; la consigne ne disait qu'une
+# forme. Le contrôle lit toutes les formes des mots interdits par AMBIANCE_CONSIGNE.
+_AMBIANCE_INTERDITE = re.compile(
+    r"\b(?:soft(?:ly|er)?|faint(?:ly)?|distant(?:ly)?|far (?:below|away)|heav(?:y|ily)|loud(?:ly|er)?|"
+    r"roar(?:s|ed|ing)?|howl(?:s|ed|ing)?|stead(?:y|ily)|continuous(?:ly)?|constant(?:ly)?|throughout)\b", re.I)
+
+
+def ambiances_interdites(plans: list) -> list:
+    """[(numéro du plan, [mots])] : une « ambiance » qui dit un mot qu'AMBIANCE_CONSIGNE interdit, sous toute forme
+    (howls, roared, softly…)."""
+    fautes = []
+    for k, p in enumerate(plans or [], 1):
+        mots = [m.group(0).lower() for m in _AMBIANCE_INTERDITE.finditer(str((p or {}).get("ambiance") or ""))]
+        if mots:
+            fautes.append((k, mots))
+    return fautes
+
+
+def raison_ambiances_interdites(fautes: list) -> str:
+    return " ".join("The \"ambiance\" of shot %d says %s: never these words, in any form (%s)." % (
+        k, ", ".join("\"%s\"" % m for m in mots), "H3 renders them as silence, a whistling tone or too loud")
+        for k, mots in fautes)
 
 
 # 01/10, propriétaire : « raccord par défaut sauf si le scénario veut un coupé ».
@@ -4232,7 +4272,8 @@ ENCHAINEMENT_PAR_PLAN = (
     "at least two framing sizes apart (a wide shot to a close-up, a medium shot to a close-up or to a wide shot) or "
     "another angle from the same side of the scene (the camera never crosses to the side behind it); never the same "
     "framing size, or the next one, from almost the same place: it reads as a jump. Split a long action where it "
-    "can stop: a climb ends at the foot of the stairs, on a landing or at the top. The first shot is \"coupe\". "
+    "can stop: a climb ends at the foot of the stairs, on a landing or at the top; the shot that goes on with it "
+    "from there is a \"suite\". The first shot is \"coupe\". "
     # Revue dsh3-14, 12/10 (skill h3-syntaxe §5) : un geste qui fait du bruit devient un ton continu sur tout le clip.
     "Each action is silent, or makes one brief single sound (a click, a knock); never a gesture whose sound lasts "
     "(pouring, clinking glass or dishes, scraping metal, a working tool): the video would hum through the whole "

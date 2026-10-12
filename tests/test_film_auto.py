@@ -1776,6 +1776,24 @@ def test_w6_le_journal_du_film_dit_la_coupe_molle_et_la_pose_de_suite(fa, tmp_pa
     assert lignes["pose_de_suite"]["plans"] == studio.decoupe_en_plus["pose_de_suite"]
 
 
+def test_w6_le_journal_dit_la_coupe_convertie_l_ambiance_la_replique_et_la_redemande_entiere(fa, tmp_path):
+    """W6 filet, (b), (c) : une ligne chacun ; la redemande n'est plus coupée à 500 caractères (f83ffddc y perdait la
+    raison de la coupe molle)."""
+    studio = FauxStudio()
+    longue = "Shot 2 is a \"coupe\" … " * 40
+    studio.decoupe_en_plus = {"coupe_convertie": [{"plan": 2, "retire": ["Oscar stands at the foot, facing left."]}],
+                              "ambiance_interdite": [{"plan": 1, "mots": ["howls"]}],
+                              "replique_apres_arret": [{"plan": 1, "phrase": "Oscar stops and speaks: « Allons. »"}],
+                              "redemande": longue}
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    lignes = {j["etape"]: j for j in etat["journal"]}
+    for quoi in ("coupe_convertie", "ambiance_interdite", "replique_apres_arret"):
+        assert lignes[quoi]["plans"] == studio.decoupe_en_plus[quoi]
+    assert lignes["decoupage"]["redemande"] == [longue] and len(longue) > 500
+
+
 def test_w3_revue_un_plan_dehors_ou_deja_dedans_n_est_pas_prefixe(fa):
     """Revue dsh3-14, 7 : un texte qui dit un dehors (outside, quay, on the rocks…) n'est pas touché ; « inside »
     ne compte que s'il dit « inside the/a <lieu> » dans la première phrase (« inside his pocket » ne compte pas)."""

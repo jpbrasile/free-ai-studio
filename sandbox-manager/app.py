@@ -6502,18 +6502,31 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     # journal du film (coupe_molle, pose_de_suite), jamais un 502.
     molles = regles.coupes_molles(plans) if par_plan else []
     poses = regles.poses_de_suite(plans) if par_plan else []
+    # (b), dsh3-14, 12/10, film f83ffddc : « wind howls outside ». Même redemande ; après elle, au journal du film.
+    ambiances = video_h3.ambiances_interdites(plans) if par_plan else []
     redemande = ""
-    if sans_nom or sans_depart or refaits or noms_objets or hauteurs or molles or poses:
-        raisons = " ".join(([video_h3.raison_sans_nom(sans_nom, fiches, anglais=True)] if sans_nom else [])
-                           + ([video_h3.raison_objets_sans_depart(sans_depart, anglais=True)] if sans_depart else [])
-                           + ([regles.raison_mouvements_refaits(refaits, anglais=True)] if refaits else [])
-                           + ([video_h3.raison_noms_d_objets(noms_objets)] if noms_objets else [])
-                           + ([regles.raison_hauteurs(hauteurs, anglais=True)] if hauteurs else [])
-                           + ([regles.raison_coupes_molles(molles)] if molles else [])
-                           + ([regles.raison_poses_de_suite(poses)] if poses else []))
-        redemande = raisons
-        reponse = await _chat_du_studio(consigne + "\n\nYour previous answer could not be used: " + raisons
-                                        + " Try again.", "le découpage en plans")
+    if sans_nom or sans_depart or refaits or noms_objets or hauteurs or molles or poses or ambiances:
+        raisons = ([video_h3.raison_sans_nom(sans_nom, fiches, anglais=True)] if sans_nom else []) \
+            + ([video_h3.raison_objets_sans_depart(sans_depart, anglais=True)] if sans_depart else []) \
+            + ([regles.raison_mouvements_refaits(refaits, anglais=True)] if refaits else []) \
+            + ([video_h3.raison_noms_d_objets(noms_objets)] if noms_objets else []) \
+            + ([regles.raison_hauteurs(hauteurs, anglais=True)] if hauteurs else [])
+        if par_plan:
+            # W6, cause (dsh3-14, 12/10, film f83ffddc) : la redemande était aveugle (consigne + raisons, sans la
+            # réponse) et la coupe molle n'y venait qu'en 6e ; le chat refaisait tout et gardait « coupe ». Film des
+            # plans : molles et poses en premier, la réponse jointe, seul ce que les raisons nomment change.
+            raisons = ([regles.raison_coupes_molles(molles)] if molles else []) \
+                + ([regles.raison_poses_de_suite(poses)] if poses else []) + raisons \
+                + ([video_h3.raison_ambiances_interdites(ambiances)] if ambiances else [])
+            redemande = " ".join(raisons)
+            reponse = await _chat_du_studio(
+                consigne + "\n\nYour previous answer was:\n" + str(reponse).strip() + "\n\nIt could not be used: "
+                + redemande + " Give the whole JSON array again, changing only what these reasons name; keep "
+                "everything else exactly as it was.", "le découpage en plans")
+        else:
+            redemande = " ".join(raisons)
+            reponse = await _chat_du_studio(consigne + "\n\nYour previous answer could not be used: " + redemande
+                                            + " Try again.", "le découpage en plans")
         try:
             plans = video_h3.exiger_cadrages(video_h3.lire_decoupage(reponse, scenario))
         except ValueError as exc:
@@ -6530,6 +6543,11 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
         contraires = [h for h in regles.hauteurs_a_revoir(plans) if h[3] == "contraire"]
         if contraires:
             raise HTTPException(502, regles.raison_hauteurs(contraires))
+    # W6, filet (dsh3-14, 12/10) : la coupe molle restée après la redemande devient une suite quand ses gardes le
+    # permettent (regles.convertir_coupes_molles) ; sinon elle reste une coupe, au journal (coupe_molle).
+    converties, gardees = [], []
+    if par_plan:
+        plans, converties, gardees = regles.convertir_coupes_molles(plans, noms_fiches)
     nommes = json.loads(json.dumps(plans))
     continuite = await _continuite(plans, scenario)
     plans, continuite, relecture = await _relire_et_corriger(plans, continuite, scenario,
@@ -6565,6 +6583,14 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     if hauteurs_retablies:
         plans = ([nommes[k - 1] if k in hauteurs_retablies else p for k, p in enumerate(plans, 1)]
                  if len(plans) == len(nommes) else nommes)
+    # Et pour une suite du filet W6 que la relecture a remise en pose ou fait partir d'ailleurs (revue W7, 3) : la
+    # relecture ne refait pas la coupe (lire_correction garde l'enchaînement), mais réécrit texte et tableau.
+    poses_relues = {k for k, _ in regles.poses_de_suite(plans)}
+    suites_retablies = sorted(c["plan"] for c in converties if c["plan"] <= len(plans) and (
+        c["plan"] in poses_relues or regles.depart_ailleurs(plans[c["plan"] - 1], plans[c["plan"] - 2], noms_fiches)))
+    if suites_retablies:
+        plans = ([nommes[k - 1] if k in suites_retablies else p for k, p in enumerate(plans, 1)]
+                 if len(plans) == len(nommes) else nommes)
     plans, marques = await _marquer_repliques(plans)
     plans, scissions = await _scinder_repliques(plans)
     # 03/10, propriétaire : « les attributs sont toujours avec des images, jamais en texte ».
@@ -6576,8 +6602,14 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     hauteur_absente = [{"plan": k, "nom": n, "sens": s, "debut": d, "fin": fi}
                        for k, n, s, f, d, fi in regles.hauteurs_a_revoir(plans) if f == "absente"]
     # W2 / W6 : ce qui reste après la redemande, lu sur les plans rendus ; au journal du film seulement.
-    coupe_molle = [{"plan": k, "avant": a, "cadrage": b} for k, a, b in regles.coupes_molles(plans)] if par_plan else []
+    # La garde qui a gardé la coupe, tant que les numéros de plan n'ont pas bougé (une scission les décale).
+    gardes = {g["plan"]: g["garde"] for g in gardees} if len(plans) == len(nommes) else {}
+    coupe_molle = [dict({"plan": k, "avant": a, "cadrage": b}, **({"garde": gardes[k]} if k in gardes else {}))
+                   for k, a, b in regles.coupes_molles(plans)] if par_plan else []
     pose_de_suite = [{"plan": k, "phrase": p} for k, p in regles.poses_de_suite(plans)] if par_plan else []
+    ambiance_interdite = [{"plan": k, "mots": m} for k, m in video_h3.ambiances_interdites(plans)] if par_plan else []
+    replique_apres_arret = ([{"plan": k, "phrase": p} for k, p in regles.repliques_apres_arret(plans)]
+                            if par_plan else [])
     return dict({"plans": plans, "continuite": continuite, "relecture": relecture, "histoire_anglais": scenario,
                  "marques": marques, "scissions": scissions}, **({"tenue_retiree": tenues} if tenues else {}),
                 **({"noms_unifies": unifies} if unifies else {}),
@@ -6586,10 +6618,14 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
                 **({"hauteur_absente": hauteur_absente} if hauteur_absente else {}),
                 **({"coupe_molle": coupe_molle} if coupe_molle else {}),
                 **({"pose_de_suite": pose_de_suite} if pose_de_suite else {}),
+                **({"coupe_convertie": converties} if converties else {}),
+                **({"ambiance_interdite": ambiance_interdite} if ambiance_interdite else {}),
+                **({"replique_apres_arret": replique_apres_arret} if replique_apres_arret else {}),
                 **({"nom_retabli": retablis} if retablis else {}),
                 **({"objet_retabli": objets_retablis} if objets_retablis else {}),
                 **({"mouvement_retabli": mouvements_retablis} if mouvements_retablis else {}),
-                **({"hauteur_retablie": hauteurs_retablies} if hauteurs_retablies else {}))
+                **({"hauteur_retablie": hauteurs_retablies} if hauteurs_retablies else {}),
+                **({"suite_retablie": suites_retablies} if suites_retablies else {}))
 
 
 async def _scinder_repliques(plans: list) -> tuple:

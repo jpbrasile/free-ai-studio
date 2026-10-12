@@ -10781,7 +10781,7 @@ def test_v3_la_consigne_du_decoupage_dit_des_ambiances_proches_et_concretes(h3):
         assert "\"ambiance\" (" + v.AMBIANCE_CONSIGNE + ")" in consigne
     for mot in ("near, concrete and clearly audible", "the window glass, clearly audible",
                 "never soft, softly, faint, distant, far below or far away",
-                "never heavy, loud, loudly, roaring or howling"):
+                "never heavy, loud, loudly, roar, roars, roaring, howl, howls or howling"):
         assert mot in v.AMBIANCE_CONSIGNE
 
 
@@ -10886,12 +10886,13 @@ def test_w6_une_suite_qui_re_pose_son_depart_est_vue(h3):
     assert regles.poses_de_suite(PLANS_8348) == []   # une coupe pose son départ, c'est voulu
 
 
-def _decoupe_8348(h3, monkeypatch, reponses, vus, chemin="plans"):
+def _decoupe_8348(h3, monkeypatch, reponses, vus, chemin="plans", fiche=False, dit=""):
     _faux_chat(monkeypatch, h3, {"le découpage en plans": [json.dumps(r, ensure_ascii=False) for r in reponses],
                                  "le contrôle de continuité": '{"etats": [], "problemes": []}'}, vus)
+    fiches = {"fiches": [h3.video_h3.fiche_creer(GARDIEN_8348, "x")["id"]]} if fiche else {}
     return client(h3).post("/video-h3/scenario/decouper", headers=CLE, json=dict(
-        {"scenario": "Un vieux gardien de phare monte l'escalier en colimaçon avec une lanterne."},
-        **({"chemin": chemin} if chemin else {})))
+        {"scenario": "Un vieux gardien de phare monte l'escalier en colimaçon avec une lanterne." + dit},
+        **({"chemin": chemin} if chemin else {}), **fiches))
 
 
 def test_w6_le_decoupage_de_8348_est_redemande_une_fois_et_devient_une_suite(h3, monkeypatch, sans_traduction):
@@ -10903,15 +10904,29 @@ def test_w6_le_decoupage_de_8348_est_redemande_une_fois_et_devient_une_suite(h3,
     assert [p["enchainement"] for p in d["plans"]] == ["coupe", "suite"]
     assert "Shot 2 is a \"coupe\" from a medium shot to a medium shot in the same place" in d["redemande"]
     decoupages = [x for quoi, x, *_r in vus if quoi == "le découpage en plans"]
-    assert len(decoupages) == 2 and "Your previous answer could not be used" in decoupages[1]
-    assert "coupe_molle" not in d and "pose_de_suite" not in d
+    # W6, cause : la redemande joint la réponse précédente, la coupe molle en tête des raisons.
+    assert len(decoupages) == 2 and "Your previous answer was:\n" + json.dumps(PLANS_8348, ensure_ascii=False) \
+        in decoupages[1]
+    assert "It could not be used: Shot 2 is a \"coupe\"" in decoupages[1]
+    assert decoupages[1].endswith("changing only what these reasons name; keep everything else exactly as it was.")
+    assert "coupe_molle" not in d and "pose_de_suite" not in d and "coupe_convertie" not in d
 
 
 def test_w6_apres_la_redemande_ce_qui_reste_va_au_journal_jamais_un_502(h3, monkeypatch, sans_traduction):
-    """W6 : la même coupe molle rendue deux fois, puis une suite qui re-pose son départ : 200, dites."""
-    r = _decoupe_8348(h3, monkeypatch, [PLANS_8348, PLANS_8348], [])
+    """W6 : la même coupe molle rendue deux fois devient une suite (filet, coupe_convertie) ; arrêtée par une garde
+    (réplique dans la pose), elle reste une coupe dite ; une suite qui re-pose son départ : 200, dite."""
+    r = _decoupe_8348(h3, monkeypatch, [PLANS_8348, PLANS_8348], [], fiche=True)
     assert r.status_code == 200, r.text
-    assert r.json()["coupe_molle"] == [{"plan": 2, "avant": "medium shot", "cadrage": "medium shot"}]
+    assert [p["enchainement"] for p in r.json()["plans"]] == ["coupe", "suite"]
+    assert r.json()["coupe_convertie"][0]["plan"] == 2 and "coupe_molle" not in r.json()
+    parle = [PLANS_8348[0], dict(PLANS_8348[1], image_paroles=PLANS_8348[1]["image_paroles"].replace(
+        "upright; l'escalier", "upright, and says « [French] Allons-y. »; l'escalier"))]
+    r = _decoupe_8348(h3, monkeypatch, [parle, parle], [], fiche=True, dit=" Il dit : « Allons-y. »")
+    assert r.status_code == 200, r.text
+    assert r.json()["coupe_molle"] == [{"plan": 2, "avant": "medium shot", "cadrage": "medium shot",
+                                        "garde": "replique"}]
+    r = _decoupe_8348(h3, monkeypatch, [PLANS_8348, PLANS_8348], [])   # sans fiche, aucune personne : coupe gardée
+    assert r.json()["coupe_molle"][0]["garde"] == "autre_personne"
     mauvaise = dict(PLANS_8348[1], enchainement="suite")
     vus = []
     r = _decoupe_8348(h3, monkeypatch, [[PLANS_8348[0], mauvaise]] * 2, vus)
@@ -11137,3 +11152,225 @@ def test_w_banc_g_une_suite_ne_nomme_ni_matiere_ni_lieu_que_l_image_heritee_ne_m
            "previous shot does not show")
     assert mot in v.consigne_decoupage("Le phare.", par_plan=True)
     assert mot not in v.consigne_decoupage("Le phare.")
+
+
+# --- W6 cause + filet, (b), (c), (d) (dsh3-14, 12/10) : le film f83ffddc (b) ---
+
+GARDIEN_B = "Le vieux gardien de phare"
+_LANTERNE_B = "holding the lantern in his right hand by its handle, upright"
+# Les plans 1 et 2 du découpage du film f83ffddc (config/h3-films-auto/f83ffddc36f14bce8b7c43a5779366d0.json), tels quels.
+PLANS_B = [
+    {"image_paroles": "Medium shot, inside the stone lighthouse tower at dusk. Le vieux gardien de phare stands at the "
+                      "foot of the spiral staircase in the foreground, facing right, " + _LANTERNE_B + ". Le vieux "
+                      "gardien de phare walks up the spiral staircase to the middle landing of the spiral staircase, "
+                      "stops standing on the middle landing, facing right, and speaks: « [French, enthusiasm] Encore "
+                      "quelques marches, et la lumière reviendra. »",
+     "ambiance": "steps echo on the stone floor, clearly audible; wind howls outside, clearly audible",
+     "enchainement": "coupe",
+     "elements": [
+         {"nom": "le vieux gardien de phare",
+          "debut": "inside the stone lighthouse tower at dusk, at the foot of the spiral staircase in the foreground, "
+                   "facing right, " + _LANTERNE_B,
+          "mouvement": "walks up the spiral staircase to the middle landing of the spiral staircase, stops standing on "
+                       "the middle landing, facing right, and speaks",
+          "fin": "on the middle landing of the spiral staircase, facing right, " + _LANTERNE_B},
+         {"nom": "the lantern", "debut": "in the right hand of le vieux gardien de phare, upright, at the foot of the "
+                                         "spiral staircase",
+          "mouvement": "moves up with le vieux gardien de phare along the spiral staircase to the middle landing of "
+                       "the spiral staircase",
+          "fin": "in the right hand of le vieux gardien de phare, upright, on the middle landing of the spiral "
+                 "staircase"},
+         {"nom": "the spiral staircase",
+          "debut": "inside the stone lighthouse tower at dusk, rising from the foreground to the background",
+          "mouvement": "none",
+          "fin": "inside the stone lighthouse tower at dusk, rising from the foreground to the background"}]},
+    {"image_paroles": "Medium shot, inside the stone lighthouse tower at dusk. Le vieux gardien de phare stands on the "
+                      "middle landing of the spiral staircase in the foreground, facing right, " + _LANTERNE_B + ". Le "
+                      "vieux gardien de phare walks up the spiral staircase to the top landing of the spiral "
+                      "staircase, and stops standing on the top landing, facing right.",
+     "ambiance": "steps echo on the stone steps, clearly audible; wind rattles the glass panes, clearly audible",
+     "enchainement": "coupe",
+     "elements": [
+         {"nom": "le vieux gardien de phare",
+          "debut": "inside the stone lighthouse tower at dusk, on the middle landing of the spiral staircase in the "
+                   "foreground, facing right, " + _LANTERNE_B,
+          "mouvement": "walks up the spiral staircase to the top landing of the spiral staircase, and stops standing "
+                       "on the top landing, facing right",
+          "fin": "on the top landing of the spiral staircase, facing right, " + _LANTERNE_B},
+         {"nom": "the lantern", "debut": "in the right hand of le vieux gardien de phare, upright, on the middle "
+                                         "landing of the spiral staircase",
+          "mouvement": "moves up with le vieux gardien de phare along the spiral staircase to the top landing of the "
+                       "spiral staircase",
+          "fin": "in the right hand of le vieux gardien de phare, upright, on the top landing of the spiral staircase"},
+         {"nom": "the spiral staircase",
+          "debut": "inside the stone lighthouse tower at dusk, rising from the middle ground to the top landing",
+          "mouvement": "none",
+          "fin": "inside the stone lighthouse tower at dusk, rising from the middle ground to the top landing"}]}]
+
+
+def test_w6_cause_la_consigne_des_plans_ne_fait_redire_les_positions_qu_a_la_coupe(h3):
+    """W6, cause (f83ffddc) : « even when it did not change » valait pour la suite aussi, et « Split a long action »
+    ne disait pas que la suite de l'action coupée est une suite. Le maître garde sa phrase."""
+    v = h3.video_h3
+    plans, maitre = v.consigne_decoupage("Le phare.", par_plan=True), v.consigne_decoupage("Le phare.")
+    assert v.POSITIONS_PAR_PLAN in plans and v.POSITIONS not in plans
+    assert "a \"suite\" states none: it starts from the last image of the previous shot" in plans
+    assert v.POSITIONS in maitre and v.POSITIONS_PAR_PLAN not in maitre
+    assert "on a landing or at the top; the shot that goes on with it from there is a \"suite\"" in plans
+
+
+def test_w6_filet_le_plan_2_de_b_et_celui_de_8348_deviennent_des_suites(h3):
+    """W6, filet : la coupe molle restée après la redemande devient une suite, ses phrases de pose retirées ; le debut
+    des éléments du plan d'avant devient leur fin d'avant (règle 5)."""
+    regles = h3.regles
+    plans, converties, gardees = regles.convertir_coupes_molles(PLANS_B, [GARDIEN_B])
+    assert gardees == [] and [c["plan"] for c in converties] == [2]
+    assert plans[1]["enchainement"] == "suite" and plans[1]["image_paroles"] == (
+        "Medium shot, inside the stone lighthouse tower at dusk. Le vieux gardien de phare walks up the spiral "
+        "staircase to the top landing of the spiral staircase, and stops standing on the top landing, facing right.")
+    assert converties[0]["retire"] == ["Le vieux gardien de phare stands on the middle landing of the spiral staircase "
+                                       "in the foreground, facing right, " + _LANTERNE_B + "."]
+    assert [e["debut"] for e in plans[1]["elements"]] == [e["fin"] for e in PLANS_B[0]["elements"]]
+    assert regles.coupes_molles(plans) == [] and regles.poses_de_suite(plans) == []
+    assert PLANS_B[1]["enchainement"] == "coupe"   # les plans donnés ne changent pas
+    plans, converties, gardees = regles.convertir_coupes_molles(PLANS_8348, [GARDIEN_8348])
+    assert gardees == [] and plans[1]["image_paroles"] == (
+        "Medium shot, at night under a starry sky. le vieux gardien de phare climbs to the top of l'escalier en "
+        "colimaçon in the center and stops, standing and facing the camera.")
+    assert regles.coupes_molles(plans) == [] and regles.poses_de_suite(plans) == []
+
+
+def test_w6_filet_chaque_garde_laisse_la_coupe(h3):
+    """W6, filet : réplique dans une phrase retirée, pronom en tête, autre personne, autre lieu, départ ailleurs que la
+    fin du plan d'avant : la coupe reste, avec sa garde."""
+    regles = h3.regles
+    texte = PLANS_B[1]["image_paroles"]
+
+    def garde(plan2, personnes=(GARDIEN_B,)):
+        plans, converties, gardees = regles.convertir_coupes_molles([PLANS_B[0], plan2], personnes)
+        assert converties == [] and plans[1]["enchainement"] == "coupe"
+        return [g["garde"] for g in gardees]
+
+    assert garde(dict(PLANS_B[1], image_paroles=texte.replace(
+        "upright.", "upright, and says « [French] Allons. ».", 1))) == ["replique"]
+    assert garde(dict(PLANS_B[1], image_paroles=texte.replace(
+        "Le vieux gardien de phare walks up", "He walks up"))) == ["pronom_en_tete"]
+    leila = {"nom": "Leila", "debut": "on the top landing, facing left", "mouvement": "none",
+             "fin": "on the top landing, facing left"}
+    assert garde(dict(PLANS_B[1], elements=PLANS_B[1]["elements"] + [leila]), (GARDIEN_B, "Leila")) == [
+        "autre_personne"]
+    assert garde(dict(PLANS_B[1], image_paroles=texte.replace(
+        "inside the stone lighthouse tower at dusk.", "inside the stone lighthouse tower, in the lantern room at "
+        "dusk.", 1))) == ["autre_lieu"]
+    ailleurs = json.loads(json.dumps(PLANS_B[1]))
+    ailleurs["elements"][0]["debut"] = "at the foot of the spiral staircase in the background, facing left"
+    assert garde(ailleurs) == ["depart_ailleurs"]
+
+
+def test_w7_revue_une_pose_avec_une_action_en_plus_n_est_pas_retiree(h3):
+    """Revue W7, 1 (bloquant) : « …, upright, and raises the lantern; Le vieux gardien de phare then sets it down. »
+    était retirée comme une pose, les deux actions perdues en silence. La coupe reste (pose_avec_action) ; la
+    proposition de décor après « ; » de 8348 (« l'escalier … rises to the top ») se retire toujours."""
+    regles = h3.regles
+    texte = PLANS_B[1]["image_paroles"]
+    for ajout in (", and raises the lantern; Le vieux gardien de phare then sets it down.",
+                  "; then sets the lantern down.", "; he sets the lantern down.", ", and lowers the lantern."):
+        plan2 = dict(PLANS_B[1], image_paroles=texte.replace(_LANTERNE_B + ".", _LANTERNE_B + ajout, 1))
+        plans, converties, gardees = regles.convertir_coupes_molles([PLANS_B[0], plan2], [GARDIEN_B])
+        assert converties == [] and gardees == [{"plan": 2, "garde": "pose_avec_action"}], ajout
+        assert plans[1]["image_paroles"] == plan2["image_paroles"]
+    assert regles._pose_pure("he stands at the foot, facing left, holding la lanterne; l'escalier en colimaçon "
+                             "starts from the foot at the right and rises to the top", {GARDIEN_8348})
+
+
+def test_w7_revue_un_element_absent_du_plan_d_avant_garde_la_coupe(h3):
+    """Revue W7, 2 : seules les fiches étaient comparées au plan d'avant ; un objet qu'il n'avait pas (la burette
+    d'huile) ne s'hérite pas d'une image où il n'est pas."""
+    burette = {"nom": "the oil can", "debut": "on the top landing, on the floor", "mouvement": "none",
+               "fin": "on the top landing, on the floor"}
+    plans, converties, gardees = h3.regles.convertir_coupes_molles(
+        [PLANS_B[0], dict(PLANS_B[1], elements=PLANS_B[1]["elements"] + [burette])], [GARDIEN_B])
+    assert converties == [] and gardees == [{"plan": 2, "garde": "element_nouveau"}]
+
+
+def test_w7_revue_une_replique_entre_guillemets_droits_compte(h3):
+    """Revue W7, 4 : une réplique "…" avec un point ne coupe pas la phrase, et une pose qui la porte reste."""
+    regles = h3.regles
+    assert len(regles._phrases_entieres("He waits. He says \"Wait. Here.\" and sits.")) == 2
+    texte = PLANS_B[1]["image_paroles"].replace(_LANTERNE_B + ".", _LANTERNE_B + ", saying \"Up. Now.\".", 1)
+    _, converties, gardees = regles.convertir_coupes_molles(
+        [PLANS_B[0], dict(PLANS_B[1], image_paroles=texte)], [GARDIEN_B])
+    assert converties == [] and gardees == [{"plan": 2, "garde": "replique"}]
+
+
+def test_w7_revue_une_relecture_qui_remet_la_pose_rend_la_suite_convertie(h3, monkeypatch, sans_traduction):
+    """Revue W7, 3 : la relecture ne refait pas la coupe, mais peut réécrire le texte de la suite convertie et y
+    remettre la pose ; la suite d'avant la relecture revient (`suite_retablie`)."""
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
+    fid = h3.video_h3.fiche_creer(GARDIEN_8348, "x")["id"]
+    juste = json.dumps(PLANS_8348, ensure_ascii=False)
+    relu = [PLANS_8348[0], dict(PLANS_8348[1], enchainement="suite")]   # la pose du plan 2 remise
+    probleme = '{"etats": [], "problemes": [{"plan": 2, "quoi": "Le gardien doit partir du pied."}]}'
+    rien = '{"etats": [], "problemes": []}'
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxRouteurSuite(
+        [juste, juste, probleme, json.dumps(relu, ensure_ascii=False), rien, rien], []))
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE, json={
+        "scenario": "Un vieux gardien de phare monte l'escalier en colimaçon avec une lanterne.", "fiches": [fid],
+        "chemin": "plans"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["relecture"]["corrige"] is True and d["suite_retablie"] == [2]
+    assert d["plans"][1]["enchainement"] == "suite" and d["plans"][1]["image_paroles"].startswith(
+        "Medium shot, at night under a starry sky. le vieux gardien de phare climbs")
+    assert "pose_de_suite" not in d
+
+
+def test_b_l_ambiance_interdite_est_vue_sous_toutes_ses_formes(h3):
+    """(b), f83ffddc : « wind howls outside » malgré « never … howling ». La consigne dit les formes, le contrôle les
+    lit toutes."""
+    v = h3.video_h3
+    assert "never heavy, loud, loudly, roar, roars, roaring, howl, howls or howling (too loud)" in v.AMBIANCE_CONSIGNE
+    assert v.ambiances_interdites(PLANS_B) == [(1, ["howls"])]
+    for ambiance, mots in (("the sea roared below", ["roared"]), ("Wind HOWLING; waves Roar", ["howling", "roar"]),
+                           ("a door creaks softly", ["softly"]), ("waves crash on the rocks, clearly audible", [])):
+        assert v.ambiances_interdites([{"ambiance": ambiance}]) == ([(1, mots)] if mots else []), ambiance
+    assert "\"howls\"" in v.raison_ambiances_interdites([(1, ["howls"])])
+
+
+def test_c_la_replique_dite_en_montant_s_ecrit_dans_l_action(h3):
+    """(c), f83ffddc : « En montant l'escalier, il dit … » écrit après « stops … and speaks » ; la consigne le dit
+    (deux chemins), le contrôle le voit, la réplique dans l'action passe."""
+    v, regles = h3.video_h3, h3.regles
+    for par_plan in (True, False):
+        assert v.REPLIQUE_DANS_L_ACTION in v.consigne_decoupage("Le phare.", par_plan=par_plan)
+    (k, phrase), = regles.repliques_apres_arret(PLANS_B)
+    assert k == 1 and "stops standing on the middle landing, facing right, and speaks: « [French" in phrase
+    dans = ("Medium shot, inside the stone lighthouse tower at dusk. As Le vieux gardien de phare walks up the spiral "
+            "staircase to the middle landing, he says « [French, enthusiasm] Encore quelques marches, et la lumière "
+            "reviendra. »")
+    assert regles.repliques_apres_arret([{"image_paroles": dans}]) == []
+
+
+def test_d_l_action_de_l_histoire_garde_son_verbe(h3):
+    """(d), f83ffddc : « il allume la grande lampe » devenu « touches the burner » ; une ligne de consigne."""
+    v = h3.video_h3
+    assert "\"lights the large lamp\"), never a vaguer gesture (\"touches the burner\")" in v.VERBE_DE_L_HISTOIRE
+    for par_plan in (True, False):
+        assert v.VERBE_DE_L_HISTOIRE in v.consigne_decoupage("Le phare.", par_plan=par_plan)
+
+
+def test_b_la_route_redemande_l_ambiance_et_dit_le_reste(h3, monkeypatch, sans_traduction):
+    """(b) et (c) sur la route du film des plans : l'ambiance interdite est dans la redemande ; restée, elle va au
+    journal, comme la réplique dite après l'arrêt ; le maître n'en dit rien."""
+    b, dit = [PLANS_B[0]], " En montant l'escalier, il dit : « Encore quelques marches, et la lumière reviendra. »"
+    r = _decoupe_8348(h3, monkeypatch, [b, b], [], dit=dit)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert "The \"ambiance\" of shot 1 says \"howls\"" in d["redemande"]
+    assert d["ambiance_interdite"] == [{"plan": 1, "mots": ["howls"]}]
+    assert d["replique_apres_arret"][0]["plan"] == 1
+    vus = []
+    r = _decoupe_8348(h3, monkeypatch, [b, b], vus, chemin=None, dit=dit)   # le maître : redemandé pour la hauteur
+    assert r.status_code == 200, r.text
+    assert not {"ambiance_interdite", "replique_apres_arret"} & set(r.json())
+    assert "ambiance" not in r.json().get("redemande", "")

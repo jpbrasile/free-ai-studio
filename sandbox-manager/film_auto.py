@@ -57,6 +57,10 @@ REGLAGES_PLANS = {"plans_max": PLANS_MAX, "definition": DEFINITION, "longueur_pl
 # carte d'ici, sans rejeu) : plan 1 10,3 min après le découpage (dessins du départ compris), plan 2 7,6 min ; trois
 # plans ≈ 26 min, plus 7 à 10 min par rejeu.
 REGLAGES_PLANS_ESSAI = {"plans_max": 3, "definition": "480p", "longueur_plan": LONGUEUR_PLAN}
+# Ce que la route du découpage laisse au journal du film des plans (W2 / W6, (b), (c) ; dsh3-14, 12/10), une ligne
+# chacun : jamais bloquant.
+JOURNAL_DU_DECOUPAGE = ("coupe_molle", "coupe_convertie", "pose_de_suite", "ambiance_interdite",
+                        "replique_apres_arret")
 # Le film en séquences (04/10, propriétaire : « un autre film de science-fiction avec Leila de 2 mn
 # (15 s par clip) »). L'histoire est coupée en séquences de 15 s ; le maître joue les N séquences
 # en 15 s (un plan chacune, en 768p), puis chaque séquence est dépliée en un clip de 15 s
@@ -521,24 +525,26 @@ class Film:
         redemande, gardé pour la ligne « decoupage » du journal (une séquence après l'autre)."""
         if isinstance(d, dict):
             vus = self.__dict__.setdefault("_noms_decoupages", [])
-            vus.append({c: d[c] for c in ("noms_unifies", "noms_restants", "redemande", "hauteur_absente",
-                                          "coupe_molle", "pose_de_suite") if d.get(c)})
+            vus.append({c: d[c] for c in ("noms_unifies", "noms_restants", "redemande", "hauteur_absente")
+                        + JOURNAL_DU_DECOUPAGE if d.get(c)})
         return d
 
     def _ligne_noms(self) -> dict:
         vus = self.__dict__.pop("_noms_decoupages", [])
         unifies = {a: n for v in vus for a, n in (v.get("noms_unifies") or {}).items()}
         restants = [r for v in vus for r in v.get("noms_restants") or []]
-        redemandes = [str(v["redemande"])[:500] for v in vus if v.get("redemande")]
+        # W6 (dsh3-14, 12/10) : la redemande en entier ; coupée à 500 caractères, celle de f83ffddc perdait la raison
+        # de la coupe molle.
+        redemandes = [str(v["redemande"]) for v in vus if v.get("redemande")]
         # G4 (10/10) : une montée ou une descente sans hauteur écrite, après la redemande ; dite, jamais bloquante
         hauteurs = [h for v in vus for h in v.get("hauteur_absente") or []]
-        # W2 / W6 (12/10) : une coupe sans changement franc, une suite qui re-pose son départ, après la redemande
-        molles = [m for v in vus for m in v.get("coupe_molle") or []]
-        poses = [x for v in vus for x in v.get("pose_de_suite") or []]
+        # W2 / W6 (12/10) : une coupe sans changement franc (convertie en suite ou gardée), une suite qui re-pose son
+        # départ, une ambiance interdite, une réplique dite après l'arrêt ; après la redemande
+        restes = {quoi: [x for v in vus for x in v.get(quoi) or []] for quoi in JOURNAL_DU_DECOUPAGE}
         return dict(**({"noms_unifies": unifies} if unifies else {}), **({"noms_restants": restants} if restants else {}),
                     **({"redemande": redemandes} if redemandes else {}),
                     **({"hauteur_absente": hauteurs} if hauteurs else {}),
-                    **({"coupe_molle": molles} if molles else {}), **({"pose_de_suite": poses} if poses else {}))
+                    **{quoi: x for quoi, x in restes.items() if x})
 
     def _decouper(self, texte: str, fiches: list) -> list:
         d = self._decoupage_studio(texte, fiches)
@@ -576,7 +582,7 @@ class Film:
         hauteurs = ligne.pop("hauteur_absente", None)
         if hauteurs:
             self.noter("hauteur_absente", elements=hauteurs)
-        for quoi in ("coupe_molle", "pose_de_suite"):
+        for quoi in JOURNAL_DU_DECOUPAGE:
             restes = ligne.pop(quoi, None)
             if restes:
                 self.noter(quoi, plans=restes)
