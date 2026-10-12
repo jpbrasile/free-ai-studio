@@ -6456,6 +6456,32 @@ def _recoller_tous(videos: list) -> bytes:
 _SCENARIOS_VIVANTS: set = set()   # les fils en cours ; un Studio redémarré les a perdus
 
 
+class _DecoupageRefuse(HTTPException):
+    """Le 502 du découpage après sa redemande (dsh3-14, 12/10, film 99866da7 : « refait le mouvement », réponses
+    perdues, diagnostic impossible). `detail` reste la phrase (la page l'affiche) ; la redemande et les plans de la
+    dernière réponse, bornés, viennent à côté, pour le journal du film."""
+
+    def __init__(self, raison: str, redemande: str, plans: list):
+        super().__init__(502, raison)
+        self.redemande, self.plans = redemande, plans
+
+
+def _plans_bornes(plans: list) -> list:
+    """Les plans d'une réponse refusée, bornés pour un journal : SCENARIO_PLANS_MAX plans, 300 caractères par texte."""
+    def court(x):
+        return str(x or "")[:300]
+    return [{c: court(p.get(c)) for c in ("enchainement", "camera", "image_paroles", "ambiance")} | {
+             "elements": [{c: court(e.get(c)) for c in ("nom", "debut", "mouvement", "fin")}
+                          for e in (p.get("elements") or [])[:6] if isinstance(e, dict)]}
+            for p in (plans or [])[:video_h3.SCENARIO_PLANS_MAX] if isinstance(p, dict)]
+
+
+@app.exception_handler(_DecoupageRefuse)
+async def _decoupage_refuse_rendu(request: Request, exc: _DecoupageRefuse):
+    return JSONResponse(status_code=502, content={"detail": exc.detail, "redemande": exc.redemande,
+                                                  "plans": _plans_bornes(exc.plans)})
+
+
 @app.post("/video-h3/scenario/decouper")
 async def video_h3_scenario_decouper(request: Request, authorization: Optional[str] = Header(default=None)):
     """Le chat du Studio découpe l'histoire en plans ; rien n'est loué."""
@@ -6533,16 +6559,16 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
             raise HTTPException(502, str(exc)) from exc
         sans_nom = video_h3.personnes_sans_nom(plans, fiches)
         if sans_nom:
-            raise HTTPException(502, video_h3.raison_sans_nom(sans_nom, fiches))
+            raise _DecoupageRefuse(video_h3.raison_sans_nom(sans_nom, fiches), redemande, plans)
         sans_depart = video_h3.objets_sans_depart(plans, fiches)
         if sans_depart:
-            raise HTTPException(502, video_h3.raison_objets_sans_depart(sans_depart))
+            raise _DecoupageRefuse(video_h3.raison_objets_sans_depart(sans_depart), redemande, plans)
         refaits = regles.mouvements_refaits(plans)
         if refaits:
-            raise HTTPException(502, regles.raison_mouvements_refaits(refaits))
+            raise _DecoupageRefuse(regles.raison_mouvements_refaits(refaits), redemande, plans)
         contraires = [h for h in regles.hauteurs_a_revoir(plans) if h[3] == "contraire"]
         if contraires:
-            raise HTTPException(502, regles.raison_hauteurs(contraires))
+            raise _DecoupageRefuse(regles.raison_hauteurs(contraires), redemande, plans)
     # W6, filet (dsh3-14, 12/10) : la coupe molle restée après la redemande devient une suite quand ses gardes le
     # permettent (regles.convertir_coupes_molles) ; sinon elle reste une coupe, au journal (coupe_molle).
     converties, gardees = [], []

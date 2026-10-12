@@ -2482,6 +2482,14 @@ def test_un_mouvement_refait_dans_une_suite_est_redemande_une_fois_puis_refuse(h
                         json={"scenario": EB1712["histoire"], "fiches": [fid]})
     assert r.status_code == 502 and "refait le mouvement du plan 1" in r.json()["detail"]
     assert len(vus) == 2
+    # dsh3-14, 12/10, film 99866da7 : le 502 rend aussi la redemande et les plans refusés, bornés (la page lit
+    # toujours `detail`, une phrase).
+    d = r.json()
+    assert isinstance(d["detail"], str) and "does again the movement of shot 1" in d["redemande"]
+    assert [p["enchainement"] for p in d["plans"]] == [p["enchainement"] for p in EB1712["plans"]]
+    assert d["plans"][1]["elements"][0]["mouvement"] == _eb1712_nomme(EB1712["plans"])[1]["elements"][0]["mouvement"]
+    assert all(len(v) <= 300 for p in d["plans"] for v in [p["image_paroles"]] + [
+        x for e in p["elements"] for x in e.values()])
 
 
 HAUTEURS_G4 = json.loads((Path(__file__).parent / "fixtures" / "hauteurs_g4.json").read_text(encoding="utf-8"))

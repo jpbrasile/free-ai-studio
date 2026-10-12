@@ -186,6 +186,9 @@ services:
       - sandbox-data:/workspace
       # Les poids H3, en lecture seule, au meme chemin que le disque Modal.
       - ${H3_POIDS_MAISON_DIR:-${USERPROFILE:-${HOME:-.}}/.cache/free-ai-studio/poids}:/poids:ro
+      # 12/10/2026 : poids/diffusion_models est devenu une jonction vers D: (libérer C:) ; Docker la montre comme un
+      # lien vers /mnt/host/d/free-ai-studio-poids, chemin monté ici pour qu'il se résolve tel quel (sinon : 409).
+      - ${H3_POIDS_D_DIR:-D:/free-ai-studio-poids}:/mnt/host/d/free-ai-studio-poids:ro
     cap_drop:
       - ALL
     security_opt:

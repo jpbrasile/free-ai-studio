@@ -517,8 +517,14 @@ class Film:
             code, rendu = self.appel("POST", "/video-h3/scenario/decouper", corps)
             if code != 502:
                 return self._noms_du_decoupage(self.route_rendue(code, rendu, "/video-h3/scenario/decouper"))
-            self.noter("decoupage_reessaye", erreur=str((rendu or {}).get("detail"))[:300])
-        return self._noms_du_decoupage(self.route("POST", "/video-h3/scenario/decouper", corps))
+            self.noter("decoupage_reessaye", erreur=str((rendu or {}).get("detail"))[:300], **_refus_du_decoupage(rendu))
+        code, rendu = self.appel("POST", "/video-h3/scenario/decouper", corps)
+        if code == 502:
+            # dsh3-14, 12/10, film 99866da7 : arrêté sur « refait le mouvement » sans les réponses ; le refus garde
+            # la raison, la redemande et les plans refusés (bornés par la route).
+            self.noter("decoupage_refuse", raison=str((rendu or {}).get("detail") if isinstance(rendu, dict)
+                                                      else rendu)[:600], **_refus_du_decoupage(rendu))
+        return self._noms_du_decoupage(self.route_rendue(code, rendu, "/video-h3/scenario/decouper"))
 
     def _noms_du_decoupage(self, d) -> dict:
         """Point 5, étape 0 : ce que le découpage dit des noms d'objets (noms_unifies, noms_restants) et de sa
@@ -1281,6 +1287,14 @@ def refaire_depuis(etat: dict, etapes: list, depuis: str):
         for e in list(etapes)[n:]:
             for cle in _PRODUITS.get(e, ()):
                 etat.pop(cle, None)
+
+
+def _refus_du_decoupage(rendu) -> dict:
+    """La redemande et les plans d'un 502 du découpage (app._DecoupageRefuse), pour le journal ; {} s'il n'y en a
+    pas (502 de lecture, ou d'avant ce correctif)."""
+    if not isinstance(rendu, dict):
+        return {}
+    return {c: rendu[c] for c in ("redemande", "plans") if rendu.get(c)}
 
 
 def reprendre_de(source: dict, etape: str, routage=None) -> dict:

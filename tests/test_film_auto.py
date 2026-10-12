@@ -1137,6 +1137,32 @@ def test_le_film_auto_decoupe_par_la_route_qui_exige_le_nom_des_fiches(fa, tmp_p
     assert [j.get("erreur", "")[:40] for j in etat["journal"] if j["etape"] == "decoupage_reessaye"] == [refus[:40]] * 2
 
 
+def test_un_decoupage_refuse_garde_au_journal_sa_raison_sa_redemande_et_ses_plans(fa, tmp_path):
+    """dsh3-14, 12/10, film 99866da7 : arrêté sur « refait le mouvement » sans les réponses du chat, diagnostic
+    impossible. Le 502 du découpage (raison, redemande, plans bornés par la route) part au journal avant l'arrêt."""
+    refus = "Le découpage fait refaire un mouvement (plan 3 : Le vieux gardien refait le mouvement du plan 2) : réessayez."
+    plans = [{"enchainement": "coupe", "elements": [{"nom": "Le vieux gardien", "mouvement": "climbs the stairs"}]},
+             {"enchainement": "suite", "elements": [{"nom": "Le vieux gardien", "mouvement": "climbs the stairs"}]}]
+
+    class Refait(FauxStudio):
+        def __call__(self, methode, chemin, corps=None):
+            if chemin == "/video-h3/scenario/decouper":
+                self.appels.append((methode, chemin, corps))
+                return 502, {"detail": refus, "redemande": "In shot 2, ... does again the movement", "plans": plans}
+            return super().__call__(methode, chemin, corps)
+    etat = fa.nouvel_etat("Leila trouve un robot.", essai=True, duree_s=30)
+    fa.Film(etat, tmp_path, Refait(), chat_sf, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "arrete" and "refait le mouvement" in etat["erreur"]
+    ligne, = [j for j in etat["journal"] if j["etape"] == "decoupage_refuse"]
+    assert ligne["raison"] == refus and "does again the movement" in ligne["redemande"] and ligne["plans"] == plans
+    # Hors essai, chaque nouvelle demande garde aussi la sienne ; un 502 sans plans (lecture) n'ajoute rien.
+    etat = fa.nouvel_etat("Leila trouve un robot.", duree_s=30)
+    fa.Film(etat, tmp_path, Refait(), chat_sf, dormir=lambda s: None).derouler()
+    assert [bool(j.get("plans")) for j in etat["journal"] if j["etape"] in ("decoupage_reessaye", "decoupage_refuse")] \
+        == [True, True, True]
+    assert fa._refus_du_decoupage({"detail": "illisible"}) == {} and fa._refus_du_decoupage("texte") == {}
+
+
 def test_tourner_quand_meme_reprend_les_images_de_depart_du_refus(fa, tmp_path):
     """Film d151, 08/10 : le 409 des règles jetait les images de départ ; le POST forcé en redessinait 3 chez
     Modal. Il reprend celles que le refus joint ; l'essai suivant redessine la sienne (il repart sans forcer)."""
