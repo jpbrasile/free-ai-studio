@@ -5030,6 +5030,43 @@ def test_un_nouveau_film_repart_d_une_etape_d_un_film_fait(h3, monkeypatch, tmp_
     assert r.status_code == 400 and "inconnue" in r.json()["detail"]
 
 
+def test_le_film_et_ses_reprises_disent_ou_tourner(h3, monkeypatch, tmp_path):
+    """Propriétaire, 13/10 : « fais plutôt le film sur Modal ». `ou` au film neuf, à la reprise d'un film fait
+    (nouveau film) et à la reprise du même film ; sans lui, maison, ou celui du film repris."""
+    monkeypatch.setattr(h3, "DOSSIER_FILMS_AUTO", tmp_path / "films")
+    monkeypatch.setattr(h3, "_garde_licence_h3", lambda: None)
+    monkeypatch.setattr(h3, "_FILMS_AUTO_FILS", {})
+    lances = []
+    monkeypatch.setattr(h3, "_film_auto_lancer", lambda etat: lances.append(json.loads(json.dumps(etat))) or etat)
+    c = client(h3)
+    assert c.post("/video-h3/film/auto", headers=CLE, json={"histoire": "Oscar allume le phare."}).status_code == 200
+    assert lances[-1]["reglages"]["ou"] == "maison"
+    assert c.post("/video-h3/film/auto", headers=CLE,
+                  json={"histoire": "Oscar allume le phare.", "ou": "modal"}).status_code == 200
+    assert lances[-1]["reglages"]["ou"] == "modal"
+    r = c.post("/video-h3/film/auto", headers=CLE, json={"histoire": "Oscar allume le phare.", "ou": "lune"})
+    assert r.status_code == 400 and "maison ou modal" in r.json()["detail"]
+    fid = "e" * 32
+    etat = h3.film_auto.nouvel_etat("Oscar allume le phare.", essai=True, chemin="plans")
+    etat["reglages"].pop("ou")   # un état d'avant le 13/10
+    etat.update(id=fid, statut="fini", faites=["personnages", "decoupage", "plans", "montage"],
+                plans=[{"image_paroles": "Plan 1."}], clips=[{"job": "a" * 32}])
+    (tmp_path / "films").mkdir()
+    (tmp_path / "films" / (fid + ".json")).write_text(json.dumps(etat), encoding="utf-8")
+    assert c.post("/video-h3/film/auto", headers=CLE, json={"depuis": fid, "etape": "plans"}).status_code == 200
+    assert "ou" not in lances[-1]["reglages"]   # gardé tel quel : maison à la lecture (Film.ou)
+    r = c.post("/video-h3/film/auto", headers=CLE, json={"depuis": fid, "etape": "plans", "ou": "modal"})
+    assert r.status_code == 200, r.text
+    assert lances[-1]["reglages"]["ou"] == "modal" and lances[-1]["plans"] == etat["plans"]
+    assert {k: v for k, v in lances[-1]["journal"][-1].items() if k != "le"} == {
+        "etape": "ou_change", "de": "maison", "vers": "modal"}
+    r = c.post("/video-h3/film/auto/%s/reprendre" % fid, headers=CLE, json={"depuis": "plans", "ou": "modal"})
+    assert r.status_code == 200, r.text
+    assert lances[-1]["id"] == fid and lances[-1]["reglages"]["ou"] == "modal"
+    assert lances[-1]["journal"][-1]["etape"] == "ou_change"
+    assert c.post("/video-h3/film/auto/%s/reprendre" % fid, headers=CLE, json={"ou": "lune"}).status_code == 400
+
+
 def test_le_proprietaire_choisit_l_essai_garde_pour_un_plan(h3, monkeypatch, tmp_path):
     """« Le robot perdu », 04/10 : « prends l'essai 2 du plan 4 » (l'essai 1 avait un double de Leila)."""
     monkeypatch.setattr(h3, "DOSSIER_FILMS_AUTO", tmp_path / "films")

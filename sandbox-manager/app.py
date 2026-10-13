@@ -8719,9 +8719,10 @@ async def video_h3_film_auto(request: Request, authorization: Optional[str] = He
     """{histoire, titre?, essai?, duree_s?, chemin?} : le film se fait seul, du texte au film 4K avec musique.
     `chemin` « plans » (défaut d'un film neuf, FILM AUTO v2) : un clip par plan, tourné seul ; « maitre » : le clip
     maître déplié. `essai` : l'essai à blanc, deux plans courts en 480p, sans 4K ni musique.
-    {depuis: film, etape, routage?} : un nouveau film repris de cette étape d'un film fait (film_auto.reprendre_de).
+    {depuis: film, etape, routage?, ou?} : un nouveau film repris de cette étape d'un film fait (film_auto.reprendre_de).
     `duree_s` au-delà de 15 : le film en séquences de 15 s, une par clip (120 s au plus), par le maître ; sans
-    `chemin`, un tel film prend le maître, comme avant le 12/10."""
+    `chemin`, un tel film prend le maître, comme avant le 12/10. `ou` (13/10) : maison (défaut) ou modal, pour tous
+    les clips H3 et les images de départ Qwen du film ; une reprise sans lui garde celui du film repris."""
     _h3_ou_404()
     auth(authorization)
     _garde_licence_h3()
@@ -8731,7 +8732,8 @@ async def video_h3_film_auto(request: Request, authorization: Optional[str] = He
             # itération MVP (08/10) : {depuis: film, etape} repart de cette étape du film, sans refaire l'avant
             source = _film_auto_lire(str(corps["depuis"]))
             etat = film_auto.reprendre_de(source, str(corps.get("etape") or ""),
-                                          routage=corps["routage"] is True if "routage" in corps else None)
+                                          routage=corps["routage"] is True if "routage" in corps else None,
+                                          ou=corps["ou"] if "ou" in corps else None)
         else:
             # FILM AUTO v2 (propriétaire, 12/10) : un film neuf tourne un clip par plan ; `chemin: "maitre"` garde le
             # clip maître (et ses séquences, `duree_s`). Revue dsh3-14 : un appel d'avant, sans `chemin` et de plus
@@ -8745,7 +8747,7 @@ async def video_h3_film_auto(request: Request, authorization: Optional[str] = He
                 chemin = "maitre" if longue else "plans"
             etat = film_auto.nouvel_etat(corps.get("histoire"), corps.get("titre") or "", corps.get("essai") is True,
                                          corps.get("duree_s") or 0, routage=corps.get("routage") is True,
-                                         chemin=str(chemin))
+                                         chemin=str(chemin), ou=corps.get("ou") or "maison")
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return _film_auto_lancer(etat)
@@ -8765,7 +8767,8 @@ async def video_h3_film_auto_reprendre(fid: str, request: Request,
                                        authorization: Optional[str] = Header(default=None)):
     """Reprend un film arrêté à l'étape où il s'est arrêté ; les étapes faites sont gardées.
     {depuis: étape} : cette étape et les suivantes sont refaites (« Le robot perdu », 04/10 : le
-    montage refait pour couper le son des clips parlants, les plans dépliés gardés)."""
+    montage refait pour couper le son des clips parlants, les plans dépliés gardés). {ou: maison|modal} (13/10) :
+    la suite du film tourne là (film_auto.changer_ou, ligne « ou_change » au journal)."""
     _h3_ou_404()
     auth(authorization)
     etat = _film_auto_lire(fid)
@@ -8776,6 +8779,11 @@ async def video_h3_film_auto_reprendre(fid: str, request: Request,
         corps = await request.json()
     except ValueError:
         corps = {}
+    if isinstance(corps, dict) and "ou" in corps:
+        try:
+            film_auto.changer_ou(etat, corps["ou"])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     depuis = (corps or {}).get("depuis") if isinstance(corps, dict) else None
     if depuis:
         etapes = list(film_auto.Film(etat, DOSSIER_FILMS_AUTO, _film_auto_appel, _film_auto_chat).etapes())

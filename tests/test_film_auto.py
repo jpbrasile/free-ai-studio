@@ -1710,6 +1710,65 @@ def test_un_plan_repris_ne_compte_pas_les_essais_d_avant_l_arret(fa, tmp_path):
 
 # --- SPEC W (dsh3-14, 12/10) ---
 
+def _corps_ou(studio) -> dict:
+    """{route: {ou des corps}} des appels qui disent où tourner (la chanson à part)."""
+    vus = {}
+    for _m, c, x in studio.appels:
+        if isinstance(x, dict) and "ou" in x:
+            route = "deplier" if c.endswith("/deplier") else c
+            vus.setdefault(route, set()).add(x["ou"])
+    return vus
+
+
+def test_le_film_tourne_ici_par_defaut_et_un_ancien_etat_aussi(fa, tmp_path):
+    """Propriétaire, 13/10 : `reglages["ou"]`, « maison » par défaut ; un état sans la clé tourne ici."""
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    assert etat["reglages"]["ou"] == "maison"
+    etat["reglages"].pop("ou")
+    studio = FauxStudio(verdicts_maitre=(), verdicts_clips=[{"verdict": "defaut", "defauts": [
+        {"quoi": "geste manquant", "cause": "video"}]}, "ok", "ok", "ok"])
+    film = fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None)
+    assert film.ou() == "maison"
+    film.derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert _corps_ou(studio) == {"/video-h3/plan": {"maison"}}
+    for mauvais in ("lune", "Modal"):
+        with pytest.raises(ValueError):
+            fa.nouvel_etat("Oscar monte au phare.", chemin="plans", ou=mauvais)
+        with pytest.raises(ValueError):
+            fa.reprendre_de(dict(etat, statut="fini"), "plans", ou=mauvais)
+
+
+def test_une_reprise_qui_passe_a_modal_tourne_tout_chez_modal(fa, tmp_path):
+    """Le film 29a18653 (13/10) repris aux plans sur Modal : son découpage gardé, chaque /video-h3/plan (rejeu
+    compris) dit ou=modal, et le journal dit le changement."""
+    source = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    fa.Film(source, tmp_path, FauxStudio(), chat, dormir=lambda s: None).derouler()
+    assert source["statut"] == "fini", source["erreur"]
+    etat = fa.reprendre_de(source, "plans", ou="modal")
+    assert etat["plans"] == source["plans"] and etat["reglages"]["ou"] == "modal"
+    assert {k: v for k, v in etat["journal"][-1].items() if k != "le"} == {"etape": "ou_change", "de": "maison",
+                                                                           "vers": "modal"}
+    assert not [e for e in fa.reprendre_de(source, "plans", ou="maison")["journal"] if e["etape"] == "ou_change"]
+    fautif = {"verdict": "defaut", "defauts": [{"quoi": "deux fillettes", "cause": "image"}]}
+    studio = FauxStudio(verdicts_maitre=(), verdicts_clips=[fautif, "ok", "ok", "ok"])
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert [x["k"] for _m, c, x in studio.appels if c == "/video-h3/plan"] == [1, 1, 2, 3]
+    assert _corps_ou(studio) == {"/video-h3/plan": {"modal"}}
+
+
+def test_le_film_du_maitre_sur_modal_y_tourne_tout_sauf_rien(fa, tmp_path):
+    """Maître, dépliage, rejeux et 4K disent ou=modal ; la chanson reste chez Modal comme avant."""
+    etat = fa.nouvel_etat("Oscar allume le phare.", ou="modal")
+    studio = FauxStudio()
+    fa.Film(etat, tmp_path, studio, chat, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    vus = _corps_ou(studio)
+    assert {"/video-h3/maitre", "deplier", "/video-h3/finaliser", "/chanson/creer"} <= set(vus)
+    assert set().union(*vus.values()) == {"modal"}
+
+
 def test_w1_l_essai_du_film_des_plans_tourne_trois_plans(fa):
     """W1 : marcher / monter / allumer la lampe."""
     assert fa.REGLAGES_PLANS_ESSAI["plans_max"] == 3

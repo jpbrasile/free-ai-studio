@@ -51,6 +51,9 @@ REGLAGES_ESSAI = {"plans_max": 2, "longueur_maitre": 124, "definition": "480p", 
 # FILM AUTO v2 (propriétaire, 12/10) : le maître sort du film automatique ; un clip par plan (/video-h3/plan), une
 # action par clip de 124 images. `chemin` « maitre » reste possible ; un état sans `chemin` est un film du maître.
 CHEMINS = ("plans", "maitre")
+# Où le film tourne ses clips H3 et ses images de départ Qwen (propriétaire, 13/10 : « fais plutôt le film sur Modal ») :
+# `reglages["ou"]`, « maison » par défaut ; un état sans la clé (d'avant le 13/10) tourne ici. La chanson reste chez Modal.
+OUS = ("maison", "modal")
 LONGUEUR_PLAN = 124
 REGLAGES_PLANS = {"plans_max": PLANS_MAX, "definition": DEFINITION, "longueur_plan": LONGUEUR_PLAN}
 # W1 (dsh3-14, 12/10) : trois plans à l'essai, marcher / monter / allumer la lampe. Journal du film 8348c1b1 (480p,
@@ -452,6 +455,9 @@ class Film:
         provisoire.write_text(json.dumps(self.etat, ensure_ascii=False, indent=1), encoding="utf-8")
         provisoire.replace(chemin)
 
+    def ou(self) -> str:
+        return (self.etat.get("reglages") or {}).get("ou") or "maison"
+
     def noter(self, etape: str, **quoi):
         self.etat["etape"] = etape
         self.etat["journal"].append(dict({"le": round(time.time()), "etape": etape}, **quoi))
@@ -689,7 +695,7 @@ class Film:
             # Chaque essai repart sans forcer : le Studio refait l'image de départ à chaque appel, et
             # un tournage forcé tournait une image que les règles n'avaient jamais vue.
             forcer = False
-            corps = self._avec_lieux(dict(self._commun(fiches), plans=plans, ou="maison",
+            corps = self._avec_lieux(dict(self._commun(fiches), plans=plans, ou=self.ou(),
                                           definition=r.get("definition_maitre") or r["definition"],
                                           longueur_maitre=r["longueur_maitre"], forcer=forcer))
             code, rendu = self._poster_maitre(corps, marque)
@@ -830,7 +836,7 @@ class Film:
         refus = []
         for m in candidats:
             code, d = self.appel("POST", "/video-h3/maitre/%s/deplier" % m["job"],
-                                 self._avec_lieux({"definition": self.etat["reglages"]["definition"], "ou": "maison",
+                                 self._avec_lieux({"definition": self.etat["reglages"]["definition"], "ou": self.ou(),
                                                    "forcer": m["verdict"] != "ok", "retoucher": True}))
             if code == 200:
                 break
@@ -869,7 +875,7 @@ class Film:
             vues = [d for d in c["defauts"] or [] if not DERIVE_DE_LUMIERE.match(str(d or ""))]
             while c["verdict"] != "ok" and c["essais"] < ESSAIS_PLAN:
                 r = self.route("POST", "/video-h3/maitre/%s/deplier" % m["job"],
-                               self._avec_lieux({"definition": self.etat["reglages"]["definition"], "ou": "maison",
+                               self._avec_lieux({"definition": self.etat["reglages"]["definition"], "ou": self.ou(),
                                                  "forcer": m["verdict"] != "ok", "plans": [k + 1], "retoucher": True,
                                                  "remarques": {str(k + 1): vues}}))
                 autre = dict(self._juge(r["clips"][0]), job=r["clips"][0])
@@ -927,7 +933,7 @@ class Film:
                          "entree": entree()})
             vues_video = [x for x in c["details"] if x.get("cause") == "video"]
             while c["verdict"] != "ok" and not c.get("coupe_s") and c["essais"] < ESSAIS_PLAN:
-                corps = {"definition": self.etat["reglages"]["definition"], "ou": "maison",
+                corps = {"definition": self.etat["reglages"]["definition"], "ou": self.ou(),
                          "forcer": m["verdict"] != "ok", "plans": [k + 1], "retoucher": True,
                          "remarques": {str(k + 1): remarques}}
                 if corrections:
@@ -975,7 +981,7 @@ class Film:
 
     def _corps_plan(self, k: int, precedent: Optional[str], remarques=(), corrections=()) -> dict:
         r = self.etat["reglages"]
-        corps = dict(self._commun(), plans=self.etat["plans"], k=k + 1, ou="maison", definition=r["definition"],
+        corps = dict(self._commun(), plans=self.etat["plans"], k=k + 1, ou=self.ou(), definition=r["definition"],
                      longueur=r.get("longueur_plan") or LONGUEUR_PLAN, essai=bool(self.etat.get("essai")))
         if precedent:
             corps["precedent"] = precedent
@@ -1154,7 +1160,7 @@ class Film:
 
     def agrandir(self):
         fin = self.route("POST", "/video-h3/finaliser", {"job": self.etat["film_monte"], "echelle": "4k",
-                                                         "ou": "maison"})
+                                                         "ou": self.ou()})
         job = self.reussi(fin["id"], "L'agrandissement 4K")
         # Le film 4K est un travail à part, que la finalisation nomme (essai à blanc du 03/10 : la
         # finalisation elle-même n'a pas de fichier, et la musique disait « ce film n'est plus là »).
@@ -1297,10 +1303,13 @@ def _refus_du_decoupage(rendu) -> dict:
     return {c: rendu[c] for c in ("redemande", "plans") if rendu.get(c)}
 
 
-def reprendre_de(source: dict, etape: str, routage=None) -> dict:
+def reprendre_de(source: dict, etape: str, routage=None, ou=None) -> dict:
     """Un nouveau film qui copie l'état de `source` jusqu'avant `etape` (étapes faites, journal, fiches, plans,
-    maître…) ; Film.derouler ne joue que ce qui suit, par `faites`. `routage` None garde celui de la source."""
+    maître…) ; Film.derouler ne joue que ce qui suit, par `faites`. `routage` None garde celui de la source ; `ou`
+    None garde celui de la source (maison sans lui), sinon le change (changer_ou)."""
     ordre = Film.ETAPES_PLANS if source.get("chemin") == "plans" else Film.ETAPES_SEQUENCES
+    if ou is not None:
+        _lire_ou(ou)
     if etape not in ETAPES_DEPART or etape not in ordre:
         raise ValueError("Étape de départ inconnue : %s." % ", ".join(e for e in ETAPES_DEPART if e in ordre))
     avant = [e for e in ordre[:ordre.index(etape)] if e in Film(source, None, None, None).etapes()]
@@ -1323,6 +1332,8 @@ def reprendre_de(source: dict, etape: str, routage=None) -> dict:
                        for e in etat.get("journal") or []] + [
         {"le": round(time.time()), "etape": "repris", "film": source.get("id"), "depuis": etape,
          "message": "repris de %s à %s" % (source.get("id"), etape)}]
+    if ou is not None:
+        changer_ou(etat, ou)
     return etat
 
 
@@ -1346,7 +1357,7 @@ def journal_replie(journal: list) -> list:
 
 
 def nouvel_etat(histoire: str, titre: str = "", essai: bool = False, duree_s=0, routage: bool = False,
-                chemin: str = "maitre") -> dict:
+                chemin: str = "maitre", ou="maison") -> dict:
     """`duree_s` au-delà de 15 s : le film en séquences de 15 s (2 min = 8 séquences, le plus long).
     À l'essai à blanc, deux séquences courtes en 480p. `routage` : chaque faute d'un plan déplié traitée selon
     sa cause, un plan fautif seulement dans son début gardé coupé, une même raison de refus deux fois de suite
@@ -1374,7 +1385,7 @@ def nouvel_etat(histoire: str, titre: str = "", essai: bool = False, duree_s=0, 
         return {"id": uuid.uuid4().hex, "cree_le": round(time.time()), "histoire": histoire, "titre": titre,
                 "statut": "en cours", "etape": "", "faites": [], "journal": [], "erreur": "",
                 "essai": bool(essai), "chemin": "plans",
-                "reglages": dict(REGLAGES_PLANS_ESSAI if essai else REGLAGES_PLANS)}
+                "reglages": dict(REGLAGES_PLANS_ESSAI if essai else REGLAGES_PLANS, ou=_lire_ou(ou))}
     reglages = dict(REGLAGES_ESSAI if essai else REGLAGES)
     sequences = -(-int(duree_s) // SEQUENCE_S) if duree_s > SEQUENCE_S else 1
     if sequences > 1:
@@ -1390,4 +1401,21 @@ def nouvel_etat(histoire: str, titre: str = "", essai: bool = False, duree_s=0, 
         reglages["routage"] = True
     return {"id": uuid.uuid4().hex, "cree_le": round(time.time()), "histoire": histoire, "titre": titre,
             "statut": "en cours", "etape": "", "faites": [], "journal": [], "erreur": "",
-            "essai": bool(essai), "reglages": reglages}
+            "essai": bool(essai), "reglages": dict(reglages, ou=_lire_ou(ou))}
+
+
+def _lire_ou(ou) -> str:
+    ou = str(ou or "maison")
+    if ou not in OUS:
+        raise ValueError("Où tourner le film : %s." % " ou ".join(OUS))
+    return ou
+
+
+def changer_ou(etat: dict, ou) -> None:
+    """Le film tourne désormais `ou` (une reprise peut le changer) ; un changement va au journal (« ou_change »)."""
+    vers = _lire_ou(ou)
+    reglages = etat.setdefault("reglages", {})
+    de = reglages.get("ou") or "maison"
+    reglages["ou"] = vers
+    if de != vers:
+        etat.setdefault("journal", []).append({"le": round(time.time()), "etape": "ou_change", "de": de, "vers": vers})
