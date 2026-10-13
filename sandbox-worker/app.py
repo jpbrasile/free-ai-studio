@@ -104,11 +104,20 @@ POIDS_OCTETS = int(os.getenv("SANDBOX_POIDS_OCTETS", "34203034754"))
 LISTER = os.getenv("SANDBOX_POIDS_LISTER", "").strip().lower() == "true"
 
 
+def _fichiers(dossier: Path):
+    """Tous les fichiers sous `dossier`, liens de dossier SUIVIS. 12/10/2026 : poids/diffusion_models devenu une
+    jonction vers D: (libérer C:), vue ici comme un lien ; `rglob` (Python 3.12) ne la suivait pas, et le Studio
+    disait fl2va absent (409) avec le fichier lisible."""
+    for racine, _, noms in os.walk(dossier, followlinks=True):
+        for n in noms:
+            yield Path(racine) / n
+
+
 def fichiers_presents() -> dict:
     dossier = Path(POIDS)
     rendu = {}
     try:
-        for f in dossier.rglob("*"):
+        for f in _fichiers(dossier):
             if f.is_file() and not f.name.endswith(".incomplete"):
                 rendu[f.relative_to(dossier).as_posix()] = f.stat().st_size
     except OSError:
@@ -122,7 +131,7 @@ def poids_complets() -> bool:
         return False
     total = 0
     try:
-        for f in dossier.rglob("*"):
+        for f in _fichiers(dossier):
             if f.name.endswith(".incomplete"):
                 return False
             if f.is_file():
