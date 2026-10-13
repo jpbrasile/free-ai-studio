@@ -658,6 +658,44 @@ def repliques_apres_arret(plans: list) -> list:
     return fautes
 
 
+_CADRAGE_SEUL = re.compile(r"^\W*(?:[\w-]+\s+){0,4}shot\W*$", re.I)
+# Une action listée après une virgule (d3e2bf9a, plan 1 : « stands center…, facing up, tilts down, turns left,
+# smiles ») ; pas un participe (« facing right, holding a lantern »), ni un déterminant ou un état (« its handle »).
+_ACTION_APRES_VIRGULE = re.compile(r",\s*(?!(?:its|his|this|is|was|as|has|us|always|towards)\b)(?!\w+ing\b)[a-z]+s\b",
+                                   re.I)
+
+
+def plans_sans_action(plans: list, personnes) -> list:
+    """[(numéro du plan, texte)] : un plan qui nomme une personne (fiche) et dont le texte, tête (cadrage, lieu, avant
+    « : »), répliques et poses écartées, n'a plus aucune action (dsh3-14, 13/10, film 32108e4a, plan 3 : « stands on
+    the landing, facing the large lamp. », « il allume la grande lampe » de l'histoire perdu à la redemande). Une pose
+    (« stands/sits… ») ne compte pas, sauf avec une action en plus (« and lights… ») ; toute autre proposition compte."""
+    personnes = {str(n).lower() for n in personnes or () if n}
+    fautes = []
+    for k, p in enumerate(plans or [], 1):
+        texte = str((p or {}).get("image_paroles") or "")
+        if not any(n in texte.lower() for n in personnes):
+            continue
+        action = False
+        for i, phrase in enumerate(_phrases_entieres(texte)):
+            if i == 0 and ":" in phrase:
+                phrase = phrase.split(":", 1)[1]
+            for prop in video_h3._REPLIQUE_OU_BALISE.sub(" ", phrase).split(";"):
+                if not re.search(r"[a-z]", prop, re.I) or _CADRAGE_SEUL.match(prop):
+                    continue
+                if not _POSE.search(prop) or _ACTION_EN_PLUS.search(prop) or _ACTION_APRES_VIRGULE.search(prop):
+                    action = True
+        if not action:
+            fautes.append((k, " ".join(texte.split())))
+    return fautes
+
+
+def raison_plans_sans_action(fautes: list, histoire: str) -> str:
+    return " ".join(
+        "Shot %d has no action left (\"%s\"): each shot moves the story on with an explicit action, and the story says "
+        "\"%s\"." % (k, t[:120], " ".join(str(histoire or "").split())[:300]) for k, t in fautes)
+
+
 def convertir_coupes_molles(plans: list, personnes) -> tuple:
     """(plans, converties, gardees) : chaque coupe molle (coupes_molles) devient une « suite » si, à la fois, la tête
     dit le même lieu et le même moment que le plan d'avant, ses personnes (fiches) et tous ses éléments étaient au plan

@@ -6530,8 +6530,11 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     poses = regles.poses_de_suite(plans) if par_plan else []
     # (b), dsh3-14, 12/10, film f83ffddc : « wind howls outside ». Même redemande ; après elle, au journal du film.
     ambiances = video_h3.ambiances_interdites(plans) if par_plan else []
+    # dsh3-14, 13/10, film 32108e4a : le plan 3 n'était plus qu'une pose, « il allume la grande lampe » perdu. Même
+    # redemande ; après elle, au journal du film (plan_sans_action), jamais un 502.
+    sans_action = regles.plans_sans_action(plans, noms_fiches) if par_plan else []
     redemande = ""
-    if sans_nom or sans_depart or refaits or noms_objets or hauteurs or molles or poses or ambiances:
+    if sans_nom or sans_depart or refaits or noms_objets or hauteurs or molles or poses or ambiances or sans_action:
         raisons = ([video_h3.raison_sans_nom(sans_nom, fiches, anglais=True)] if sans_nom else []) \
             + ([video_h3.raison_objets_sans_depart(sans_depart, anglais=True)] if sans_depart else []) \
             + ([regles.raison_mouvements_refaits(refaits, anglais=True)] if refaits else []) \
@@ -6542,7 +6545,8 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
             # réponse) et la coupe molle n'y venait qu'en 6e ; le chat refaisait tout et gardait « coupe ». Film des
             # plans : molles et poses en premier, la réponse jointe, seul ce que les raisons nomment change.
             raisons = ([regles.raison_coupes_molles(molles)] if molles else []) \
-                + ([regles.raison_poses_de_suite(poses)] if poses else []) + raisons \
+                + ([regles.raison_poses_de_suite(poses)] if poses else []) \
+                + ([regles.raison_plans_sans_action(sans_action, scenario)] if sans_action else []) + raisons \
                 + ([video_h3.raison_ambiances_interdites(ambiances)] if ambiances else [])
             redemande = " ".join(raisons)
             reponse = await _chat_du_studio(
@@ -6636,6 +6640,8 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     ambiance_interdite = [{"plan": k, "mots": m} for k, m in video_h3.ambiances_interdites(plans)] if par_plan else []
     replique_apres_arret = ([{"plan": k, "phrase": p} for k, p in regles.repliques_apres_arret(plans)]
                             if par_plan else [])
+    plan_sans_action = ([{"plan": k, "texte": t[:300]} for k, t in regles.plans_sans_action(plans, noms_fiches)]
+                        if par_plan else [])
     return dict({"plans": plans, "continuite": continuite, "relecture": relecture, "histoire_anglais": scenario,
                  "marques": marques, "scissions": scissions}, **({"tenue_retiree": tenues} if tenues else {}),
                 **({"noms_unifies": unifies} if unifies else {}),
@@ -6647,6 +6653,7 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
                 **({"coupe_convertie": converties} if converties else {}),
                 **({"ambiance_interdite": ambiance_interdite} if ambiance_interdite else {}),
                 **({"replique_apres_arret": replique_apres_arret} if replique_apres_arret else {}),
+                **({"plan_sans_action": plan_sans_action} if plan_sans_action else {}),
                 **({"nom_retabli": retablis} if retablis else {}),
                 **({"objet_retabli": objets_retablis} if objets_retablis else {}),
                 **({"mouvement_retabli": mouvements_retablis} if mouvements_retablis else {}),

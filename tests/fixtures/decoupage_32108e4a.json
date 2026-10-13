@@ -1,0 +1,63 @@
+{
+ "film": "32108e4abdad402bbeebaf98f0e8cf92",
+ "histoire": "Un vieux gardien de phare monte l'escalier en colimaçon avec une lanterne. En montant l'escalier, il dit : « Encore quelques marches, et la lumière reviendra. » Puis il allume la grande lampe au sommet pendant que la nuit tombe sur la mer.",
+ "fiches": [
+  "le vieux gardien de phare"
+ ],
+ "plans": [
+  {
+   "image_paroles": "Medium shot, in an old stone lighthouse at night inside the old stone lighthouse tower: le vieux gardien de phare stands at the foot of the spiral staircase, facing right.",
+   "ambiance": "stone steps echo with boots",
+   "enchainement": "coupe",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "medium shot, at the foot of the spiral staircase, facing right, standing",
+     "mouvement": "walks in and stands at the foot of the spiral staircase",
+     "fin": "at the foot of the spiral staircase, facing right, standing"
+    }
+   ],
+   "camera": {
+    "mouvement": "fixe",
+    "amplitude": "",
+    "vitesse": ""
+   }
+  },
+  {
+   "image_paroles": "Medium shot, in the same lighthouse at night inside the old stone lighthouse tower: le vieux gardien de phare climbs from the foot of miatt the spiral staircase to the top of the spiral staircase, facing up, and says « [French, calme] Encore quelques marches, et la lumière reviendra. »",
+   "ambiance": "metal handrail clinks",
+   "enchainement": "suite",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "at the foot of the spiral staircase, facing right, standing",
+     "mouvement": "climbs from the foot of the spiral staircase to the top of the spiral staircase, facing up, and says « [French, encouraging] Encore quelques marches, et la lumière reviendra. »",
+     "fin": "at the top of the spiral staircase on the landing, facing up, standing"
+    }
+   ],
+   "camera": {
+    "mouvement": "suit",
+    "amplitude": "petite",
+    "vitesse": "lente"
+   }
+  },
+  {
+   "image_paroles": "Medium shot, in the same lighthouse at night inside the old stone lighthouse tower: le vieux gardien de phare stands on the landing, facing the large lamp.",
+   "ambiance": "wind whistles outside",
+   "enchainement": "suite",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "at the top of the spiral staircase on the landing, facing up, standing",
+     "mouvement": "stands on the landing, facing the large lamp",
+     "fin": "at the top of the spiral staircase on the landing, facing the large lamp, standing"
+    }
+   ],
+   "camera": {
+    "mouvement": "avance",
+    "amplitude": "petite",
+    "vitesse": "lente"
+   }
+  }
+ ]
+}

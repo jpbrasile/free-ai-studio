@@ -10943,6 +10943,50 @@ def test_w6_apres_la_redemande_ce_qui_reste_va_au_journal_jamais_un_502(h3, monk
     assert r.json()["pose_de_suite"][0]["plan"] == 2
 
 
+D32108 = json.loads((Path(__file__).parent / "fixtures" / "decoupage_32108e4a.json").read_text(encoding="utf-8"))
+
+
+def test_un_plan_qui_n_est_plus_qu_une_pose_est_vu(h3):
+    """dsh3-14, 13/10, film 32108e4a : le plan 3 (« stands on the landing, facing the large lamp. ») n'a plus d'action,
+    « il allume la grande lampe » perdu ; le plan 1 non plus. Le plan 2 (une montée et une réplique) en a une."""
+    regles = h3.regles
+    fautes = regles.plans_sans_action(D32108["plans"], D32108["fiches"])
+    assert [k for k, _ in fautes] == [1, 3]
+    assert "stands on the landing, facing the large lamp" in fautes[1][1]
+    raison = regles.raison_plans_sans_action(fautes[1:], "Then he lights the large lamp at the summit.")
+    assert raison.startswith("Shot 3 has no action left") and "the story says \"Then he lights the large lamp" in raison
+
+
+def test_une_pose_avec_une_action_ou_un_plan_sans_personne_n_est_pas_un_plan_sans_action(h3):
+    """Contre-cas : la même pose suivie d'une action (« and lights », ou listée après une virgule, film d3e2bf9a :
+    « …, facing up, tilts down, turns left, smiles ») a une action ; un plan de décor sans personne n'est pas lu."""
+    regles = h3.regles
+    pose = D32108["plans"][2]
+    texte = pose["image_paroles"]
+    allume = dict(pose, image_paroles=texte.replace("facing the large lamp.", "facing the large lamp, and lights it."))
+    liste = dict(pose, image_paroles=texte.replace("facing the large lamp.", "facing the large lamp, turns, smiles."))
+    assert regles.plans_sans_action([allume, liste], D32108["fiches"]) == []
+    decor = {"image_paroles": "Wide shot at night: the lighthouse stands on the cliff, facing the sea."}
+    assert regles.plans_sans_action([decor], D32108["fiches"]) == []
+
+
+def test_un_plan_sans_action_est_redemande_puis_note_jamais_un_502(h3, monkeypatch, sans_traduction):
+    """La route redemande avec la raison (« the story says … ») ; rendu tel quel, le plan part au journal du film
+    (plan_sans_action), jamais un 502."""
+    vus = []
+    _faux_chat(monkeypatch, h3, {"le découpage en plans": [json.dumps(D32108["plans"], ensure_ascii=False)] * 2,
+                                 "le contrôle de continuité": '{"etats": [], "problemes": []}'}, vus)
+    fid = h3.video_h3.fiche_creer(D32108["fiches"][0], "x")["id"]
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE, json={
+        "scenario": D32108["histoire"], "chemin": "plans", "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    decoupages = [x for quoi, x, *_r in vus if quoi == "le découpage en plans"]
+    assert len(decoupages) == 2 and "Shot 3 has no action left" in decoupages[1] and "the story says" in decoupages[1]
+    assert [x["plan"] for x in d["plan_sans_action"]] == [1, 3]
+    assert "plan_sans_action" in h3.film_auto.JOURNAL_DU_DECOUPAGE
+
+
 def test_w6_le_film_du_maitre_n_est_ni_redemande_ni_note(h3, monkeypatch, sans_traduction):
     """Le maître écrit les places dans chaque plan (ENCHAINEMENT_SUITE) : ni coupe molle ni pose de suite."""
     vus = []
