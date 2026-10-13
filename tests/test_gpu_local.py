@@ -460,4 +460,8 @@ def test_les_deux_sondes_de_l_hote_ecrivent_le_meme_fichier():
         assert "ecrit_le_epoch" in texte
         assert "locataires" in texte
         assert "julia" in texte
+        # 13/10 : la file de l'hote, et ce qui en sort ignore (tests/test_sonde_carte.py, essai Linux du 13/10).
+        for champ in ("ignores", "SONDE_CARTE_FILE", "h3r_runs", "pid_executant", "ressources",
+                      "--query-compute-apps=pid"):
+            assert champ in texte, champ
     assert "etat-carte-hote.json" in gpu_local.FICHIER_HOTE

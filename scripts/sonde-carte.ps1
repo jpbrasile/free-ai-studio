@@ -32,6 +32,14 @@ param(
     # Les processus qui tiennent la carte meme a 0 Mo. `julia.exe` est celui
     # de la regle de cette machine : present => on attend, jamais on n'arrete.
     [string[]]$Noms = @('julia.exe'),
+    # La file de travaux de l'hote, s'il y en a une : un .json par travail en cours, avec `pid_executant` et
+    # `ressources`. Un processus surveille qui descend d'un executant dont le travail ne declare pas `gpu`, et
+    # que nvidia-smi ne liste pas parmi les calculs, va dans `ignores` et non dans `locataires` (decision du
+    # 09/10, portee le 13/10 : un julia sur le processeur seul retenait les clips). Hors file : locataire.
+    [string]$DossierFile = $(if ($env:SONDE_CARTE_FILE) { $env:SONDE_CARTE_FILE }
+                             else { Join-Path $env:USERPROFILE 'h3r_runs\_file\encours' }),
+    # Le releve ecrit. Ne se change que pour les essais.
+    [string]$Sortie = '',
     # Dossier Demarrage de Windows. Ne se change que pour les essais.
     [string]$DossierDemarrage = [Environment]::GetFolderPath('Startup')
 )
@@ -39,23 +47,73 @@ param(
 $ErrorActionPreference = 'Stop'
 $Racine = Split-Path -Parent $PSScriptRoot
 $Config = Join-Path $Racine 'config'
-$Cible = Join-Path $Config 'etat-carte-hote.json'
+$Cible = if ($Sortie) { $Sortie } else { Join-Path $Config 'etat-carte-hote.json' }
 $Provisoire = $Cible + '.tmp'
 if (-not (Test-Path $Config)) { New-Item -ItemType Directory -Path $Config | Out-Null }
 
+# Les travaux de la file de l'hote, par PID de leur executant. Un fichier illisible est ignore : son processus
+# reste alors compte, le cote prudent.
+function Lire-File {
+    $travaux = @{}
+    if (-not $DossierFile -or -not (Test-Path -LiteralPath $DossierFile)) { return $travaux }
+    foreach ($f in @(Get-ChildItem -LiteralPath $DossierFile -Filter '*.json' -File)) {
+        try {
+            $t = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($t.pid_executant -and $null -ne $t.ressources) {
+                $travaux[[int]$t.pid_executant] = [ordered]@{ id = [string]$t.id; ressources = @($t.ressources | ForEach-Object { [string]$_ }) }
+            }
+        } catch { }
+    }
+    return $travaux
+}
+
+# Les PID que nvidia-smi liste parmi les processus de calcul ; vide si nvidia-smi manque ou echoue.
+function Lire-Calcul {
+    $pids = @{}
+    try {
+        foreach ($l in @(& nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>$null)) {
+            $n = 0
+            if ([int]::TryParse(([string]$l).Trim(), [ref]$n)) { $pids[$n] = $true }
+        }
+    } catch { }
+    return $pids
+}
+
 function Ecrire-Releve {
     $locataires = @()
+    $ignores = @()
+    $travaux = Lire-File
+    $calcul = Lire-Calcul
+    $parents = @{}
+    if ($travaux.Count) {
+        foreach ($p in @(Get-CimInstance Win32_Process)) { $parents[[int]$p.ProcessId] = [int]$p.ParentProcessId }
+    }
     foreach ($n in $Noms) {
         foreach ($p in @(Get-CimInstance Win32_Process -Filter ("Name='" + $n + "'"))) {
-            $locataires += [ordered]@{ nom = [string]$p.Name; pid = [int]$p.ProcessId }
+            # Remonte les parents jusqu'a un executant de la file (64 niveaux au plus, jamais deux fois le meme).
+            $travail = $null
+            $c = [int]$p.ParentProcessId
+            $vus = @{}
+            for ($i = 0; $i -lt 64 -and $c -gt 0 -and -not $vus.ContainsKey($c); $i++) {
+                if ($travaux.ContainsKey($c)) { $travail = $travaux[$c]; break }
+                $vus[$c] = $true
+                if (-not $parents.ContainsKey($c)) { break }
+                $c = $parents[$c]
+            }
+            if ($travail -and $travail.ressources -notcontains 'gpu' -and -not $calcul.ContainsKey([int]$p.ProcessId)) {
+                $ignores += [ordered]@{ nom = [string]$p.Name; pid = [int]$p.ProcessId; travail = $travail.id }
+            } else {
+                $locataires += [ordered]@{ nom = [string]$p.Name; pid = [int]$p.ProcessId }
+            }
         }
     }
     $etat = [ordered]@{
         ecrit_le_epoch = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
         surveilles = @($Noms)
         locataires = @($locataires)
+        ignores = @($ignores)
     }
-    $json = ConvertTo-Json -InputObject $etat -Depth 4 -Compress
+    $json = ConvertTo-Json -InputObject $etat -Depth 6 -Compress
     # Ecrit a cote puis deplace : le Studio ne lit jamais un fichier a moitie
     # ecrit. Dans l'instant ou il manque, le Studio le compte absent, donc la
     # carte prise -- le cote prudent.
