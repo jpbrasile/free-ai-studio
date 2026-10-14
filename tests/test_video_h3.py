@@ -11103,7 +11103,7 @@ def test_sens_l_image_de_depart_dit_le_niveau(h3):
 
 def test_sens_est_redemande_puis_note_jamais_un_502(h3, monkeypatch, sans_traduction):
     vus = []
-    _faux_chat(monkeypatch, h3, {"le découpage en plans": [json.dumps(D29A["plans"], ensure_ascii=False)] * 2,
+    _faux_chat(monkeypatch, h3, {"le découpage en plans": [json.dumps(D29A["plans"], ensure_ascii=False)] * 3,
                                  "le contrôle de continuité": '{"etats": [], "problemes": []}'}, vus)
     fid = h3.video_h3.fiche_creer(GARDIEN_29A, "x")["id"]
     r = client(h3).post("/video-h3/scenario/decouper", headers=CLE, json={
@@ -11111,11 +11111,105 @@ def test_sens_est_redemande_puis_note_jamais_un_502(h3, monkeypatch, sans_traduc
     assert r.status_code == 200, r.text
     d = r.json()
     decoupages = [x for quoi, x, *_r in vus if quoi == "le découpage en plans"]
-    assert len(decoupages) == 2 and "has \"debut\": \"off-frame\"" in decoupages[1]
+    # fautif dans les deux réponses : une redemande SENS seule (la 3e), puis le journal
+    assert len(decoupages) == 3 and all("has \"debut\": \"off-frame\"" in x for x in decoupages[1:])
     assert {(x["plan"], x["nom"], x["faute"]) for x in d["niveau_de_depart"]} >= {
         (1, GARDIEN_29A, "niveau"), (1, "large lamp", "visible")}
     assert "niveau_de_depart" in h3.film_auto.JOURNAL_DU_DECOUPAGE
     assert "the top is not in view when the shot starts" in decoupages[0]
+    assert "niveau_corrige" not in d and "off-frame" in d["redemande_sens"][0]
+
+
+def _plans_29a_justes(ambiance_fautive=False) -> list:
+    """Les plans de 29a18653, le plan 1 écrit selon SENS ; `ambiance_fautive` : « the wind howls » au plan 3, une
+    autre faute qui fait redemander le découpage."""
+    plans = [_plan_1_29a_corrige()] + json.loads(json.dumps(D29A["plans"][1:]))
+    if ambiance_fautive:
+        plans[2]["ambiance"] = "the wind howls"
+    return plans
+
+
+def _lampe_au_sommet(plans: list) -> list:
+    """Le plan 1 où la redemande a mis la grande lampe au sommet dès le départ (banc 1 du phare, 14/10)."""
+    plans = json.loads(json.dumps(plans))
+    for e in plans[0]["elements"]:
+        if e["nom"] == "large lamp":
+            e["debut"] = "unlit on the landing at the top of the spiral staircase, in the background at the center"
+    return plans
+
+
+def test_sens_une_redemande_qui_met_la_lampe_au_sommet_rend_le_plan_de_la_1re_reponse(h3, monkeypatch,
+                                                                                      sans_traduction):
+    """Propriétaire, 14/10 (banc 1 du phare, découpage autorisé) : la 1re réponse était juste au plan 1 ; la
+    redemande, demandée pour une autre faute, y a mis « the large lamp … at the top » au départ, et la faute n'allait
+    qu'au journal. SENS est rejoué après toute redemande : le plan 1 de la 1re réponse revient, sans 3e appel."""
+    regles = h3.regles
+    premiere = _plans_29a_justes(ambiance_fautive=True)
+    seconde = _lampe_au_sommet(_plans_29a_justes())
+    assert regles.niveaux_de_depart(premiere) == []
+    assert [k for k, _ in h3.video_h3.ambiances_interdites(premiere)] == [3]
+    assert [f[:4] for f in regles.niveaux_de_depart(seconde)] == [(1, "large lamp", "monte", "visible")]
+    vus = []
+    _faux_chat(monkeypatch, h3, {"le découpage en plans": [json.dumps(premiere, ensure_ascii=False),
+                                                           json.dumps(seconde, ensure_ascii=False)],
+                                 "le contrôle de continuité": '{"etats": [], "problemes": []}'}, vus)
+    fid = h3.video_h3.fiche_creer(GARDIEN_29A, "x")["id"]
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE, json={
+        "scenario": D29A["histoire"], "chemin": "plans", "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert len([q for q, *_r in vus if q == "le découpage en plans"]) == 2
+    assert "niveau_de_depart" not in d and d["niveau_rendu"] == [1]
+    lampe = next(e for e in d["plans"][0]["elements"] if e["nom"] == "large lamp")
+    assert lampe["debut"] == "off-frame" and "howls" not in d["plans"][2]["ambiance"]
+    assert "niveau_rendu" in h3.film_auto.JOURNAL_DU_DECOUPAGE
+
+
+def test_sens_fautif_dans_les_deux_reponses_une_redemande_sens_seule_puis_le_plan_corrige(h3, monkeypatch,
+                                                                                        sans_traduction):
+    """La 1re réponse avait déjà la lampe au sommet : rien à rendre ; une redemande SENS seule (sa raison, la réponse
+    jointe), dont seul le plan fautif est pris ; une 3e réponse illisible laisse le journal, jamais un 502."""
+    fautive = _lampe_au_sommet(_plans_29a_justes())
+    vus = []
+    _faux_chat(monkeypatch, h3, {"le découpage en plans": [json.dumps(fautive, ensure_ascii=False)] * 2
+                                 + [json.dumps(_plans_29a_justes(), ensure_ascii=False)],
+                                 "le contrôle de continuité": '{"etats": [], "problemes": []}'}, vus)
+    fid = h3.video_h3.fiche_creer(GARDIEN_29A, "x")["id"]
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE, json={
+        "scenario": D29A["histoire"], "chemin": "plans", "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    decoupages = [x for q, x, *_r in vus if q == "le découpage en plans"]
+    assert len(decoupages) == 3 and "unlit on the landing at the top" in decoupages[2]
+    assert "\"large lamp\", placed at the top, has \"debut\": \"off-frame\"" in decoupages[2]
+    assert d["niveau_corrige"] == [1] and "niveau_de_depart" not in d and "niveau_rendu" not in d
+    assert next(e for e in d["plans"][0]["elements"] if e["nom"] == "large lamp")["debut"] == "off-frame"
+    vus = []
+    _faux_chat(monkeypatch, h3, {"le découpage en plans": [json.dumps(fautive, ensure_ascii=False)] * 2 + ["?"],
+                                 "le contrôle de continuité": '{"etats": [], "problemes": []}'}, vus)
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE, json={
+        "scenario": D29A["histoire"], "chemin": "plans", "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    assert [(x["plan"], x["nom"]) for x in r.json()["niveau_de_depart"]] == [(1, "large lamp")]
+
+
+def test_sens_une_relecture_qui_met_la_lampe_au_sommet_rend_le_plan_d_avant(h3, monkeypatch, sans_traduction):
+    """La relecture réécrit les plans comme une redemande : même retour que la hauteur (`niveau_retabli`)."""
+    juste = _plans_29a_justes()
+    probleme = '{"etats": [], "problemes": [{"plan": 1, "quoi": "The large lamp must be seen."}]}'
+    relu = _lampe_au_sommet(juste)
+    relu[0]["image_paroles"] += " The large lamp waits at the top."
+    _faux_chat(monkeypatch, h3, {"le découpage en plans": [json.dumps(juste, ensure_ascii=False)] * 2,
+                                 "le contrôle de continuité": [probleme, '{"etats": [], "problemes": []}',
+                                                               '{"etats": [], "problemes": []}'],
+                                 "la correction du scénario": json.dumps(relu, ensure_ascii=False)}, [])
+    fid = h3.video_h3.fiche_creer(GARDIEN_29A, "x")["id"]
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE, json={
+        "scenario": D29A["histoire"], "chemin": "plans", "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["relecture"]["corrige"] is True and d["niveau_retabli"] == [1] and "niveau_de_depart" not in d
+    assert next(e for e in d["plans"][0]["elements"] if e["nom"] == "large lamp")["debut"] == "off-frame"
 
 
 def test_w6_le_film_du_maitre_n_est_ni_redemande_ni_note(h3, monkeypatch, sans_traduction):

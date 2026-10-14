@@ -6476,6 +6476,25 @@ def _plans_bornes(plans: list) -> list:
             for p in (plans or [])[:video_h3.SCENARIO_PLANS_MAX] if isinstance(p, dict)]
 
 
+def _sans_faute_dure(plans: list, fiches: list) -> bool:
+    """Aucune des fautes qui refusent le découpage après sa redemande (les 502 de la route)."""
+    return not (video_h3.personnes_sans_nom(plans, fiches) or video_h3.objets_sans_depart(plans, fiches)
+                or regles.mouvements_refaits(plans) or any(h[3] == "contraire" for h in regles.hauteurs_a_revoir(plans)))
+
+
+def _plans_sans_niveau_fautif(plans: list, autres: list, numeros, fiches: list) -> tuple:
+    """(plans, numéros pris) : chaque plan `numeros` est pris d'`autres` (même nombre de plans) s'il y est sans faute
+    SENS (regles.niveaux_de_depart) et n'ajoute aucune faute dure ; sinon il reste."""
+    pris = []
+    if len(autres) != len(plans):
+        return plans, pris
+    for k in sorted(numeros):
+        essai = [autres[k - 1] if j == k else p for j, p in enumerate(plans, 1)]
+        if not any(f[0] == k for f in regles.niveaux_de_depart(essai)) and _sans_faute_dure(essai, fiches):
+            plans, pris = essai, pris + [k]
+    return plans, pris
+
+
 @app.exception_handler(_DecoupageRefuse)
 async def _decoupage_refuse_rendu(request: Request, exc: _DecoupageRefuse):
     return JSONResponse(status_code=502, content={"detail": exc.detail, "redemande": exc.redemande,
@@ -6536,7 +6555,7 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     # SENS (dsh3-5f, 13/10, film 21768bbb) : « Large lamp : at the summit » au départ d'une montée, l'image a été
     # dessinée au sommet. Même redemande ; après elle, au journal du film (niveau_de_depart), jamais un 502.
     niveaux = regles.niveaux_de_depart(plans) if par_plan else []
-    redemande = ""
+    redemande, redemande_sens, niveau_rendu, niveau_corrige, premiers = "", "", [], [], plans
     if sans_nom or sans_depart or refaits or noms_objets or hauteurs or molles or poses or ambiances or sans_action \
             or niveaux:
         raisons = ([video_h3.raison_sans_nom(sans_nom, fiches, anglais=True)] if sans_nom else []) \
@@ -6578,6 +6597,25 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
         contraires = [h for h in regles.hauteurs_a_revoir(plans) if h[3] == "contraire"]
         if contraires:
             raise _DecoupageRefuse(regles.raison_hauteurs(contraires), redemande, plans)
+        # SENS rejoué après TOUTE redemande (propriétaire, 14/10, banc 1 du phare) : redemandée pour d'autres fautes,
+        # la réponse a mis « the large lamp … at the top » au départ du plan 1, juste dans la 1re. Le plan de la 1re
+        # réponse revient ; fautif dans les deux, une redemande SENS seule (seuls ses plans fautifs sont pris), puis
+        # le journal (niveau_de_depart), jamais un 502.
+        if par_plan:
+            fautifs = {f[0] for f in regles.niveaux_de_depart(plans)} - {f[0] for f in niveaux}
+            plans, niveau_rendu = _plans_sans_niveau_fautif(plans, premiers, fautifs, fiches)
+            restent = regles.niveaux_de_depart(plans)
+            if restent:
+                redemande_sens = regles.raison_niveaux_de_depart(restent)
+                reponse = await _chat_du_studio(
+                    consigne + "\n\nYour previous answer was:\n" + json.dumps(plans, ensure_ascii=False)
+                    + "\n\nIt could not be used: " + redemande_sens + " Give the whole JSON array again, changing "
+                    "only what these reasons name; keep everything else exactly as it was.", "le découpage en plans")
+                try:
+                    cibles = video_h3.exiger_cadrages(video_h3.lire_decoupage(reponse, scenario))
+                except ValueError:
+                    cibles = []
+                plans, niveau_corrige = _plans_sans_niveau_fautif(plans, cibles, {f[0] for f in restent}, fiches)
     # W6, filet (dsh3-14, 12/10) : la coupe molle restée après la redemande devient une suite quand ses gardes le
     # permettent (regles.convertir_coupes_molles) ; sinon elle reste une coupe, au journal (coupe_molle).
     converties, gardees = [], []
@@ -6617,6 +6655,12 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
     hauteurs_retablies = sorted({h[0] for h in regles.hauteurs_a_revoir(plans) if h[3] == "contraire"})
     if hauteurs_retablies:
         plans = ([nommes[k - 1] if k in hauteurs_retablies else p for k, p in enumerate(plans, 1)]
+                 if len(plans) == len(nommes) else nommes)
+    # Et pour un départ que la relecture rend fautif selon SENS (propriétaire, 14/10 : rejoué après toute réécriture).
+    niveaux_retablis = sorted({f[0] for f in regles.niveaux_de_depart(plans)}
+                              - {f[0] for f in regles.niveaux_de_depart(nommes)}) if par_plan else []
+    if niveaux_retablis:
+        plans = ([nommes[k - 1] if k in niveaux_retablis else p for k, p in enumerate(plans, 1)]
                  if len(plans) == len(nommes) else nommes)
     # Et pour une suite du filet W6 que la relecture a remise en pose ou fait partir d'ailleurs (revue W7, 3) : la
     # relecture ne refait pas la coupe (lire_correction garde l'enchaînement), mais réécrit texte et tableau.
@@ -6662,6 +6706,10 @@ async def video_h3_scenario_decouper(request: Request, authorization: Optional[s
                 **({"replique_apres_arret": replique_apres_arret} if replique_apres_arret else {}),
                 **({"plan_sans_action": plan_sans_action} if plan_sans_action else {}),
                 **({"niveau_de_depart": niveau_de_depart} if niveau_de_depart else {}),
+                **({"redemande_sens": [redemande_sens]} if redemande_sens else {}),
+                **({"niveau_rendu": niveau_rendu} if niveau_rendu else {}),
+                **({"niveau_corrige": niveau_corrige} if niveau_corrige else {}),
+                **({"niveau_retabli": niveaux_retablis} if niveaux_retablis else {}),
                 **({"nom_retabli": retablis} if retablis else {}),
                 **({"objet_retabli": objets_retablis} if objets_retablis else {}),
                 **({"mouvement_retabli": mouvements_retablis} if mouvements_retablis else {}),
