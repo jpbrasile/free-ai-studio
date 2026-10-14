@@ -1339,12 +1339,37 @@ _PLACE_FAUSSE = re.compile(r"\b(?:away from|far from|not at|not near|not on|not 
                            r"should be|is supposed to be|positioned|position|placed)\b", re.I)
 
 
+# SENS (dsh3-5f, 13/10, départ bf59f417 du film 21768bbb) : « he is already at the glazed top level with the stairs
+# leading down below him », pour un gardien qui monte, était compté mineur ; le clip est parti du sommet et il a
+# descendu. Un départ au niveau contraire au sens du plan (sens de G4, regles._sens) est GRAVE.
+_DEJA_EN_HAUT = re.compile(r"\balready\b[^.;]{0,40}?\b(?:top|summit|upper|landing)\b"
+                           r"|\b(?:stairs?|staircase|steps|ladder)\b[^.;]{0,30}?\b(?:leading|going|descending|heading|"
+                           r"running)\s+down(?:wards?)?\b|\binstead of (?:being )?(?:at|on) the (?:foot|bottom|base|"
+                           r"ground)\b", re.I)
+_DEJA_EN_BAS = re.compile(r"\balready\b[^.;]{0,40}?\b(?:bottom|foot|base|ground floor|ground level)\b"
+                          r"|\b(?:stairs?|staircase|steps|ladder)\b[^.;]{0,30}?\b(?:leading|going|rising|climbing|"
+                          r"heading|running)\s+up(?:wards?)?\b|\binstead of (?:being )?(?:at|on) the (?:top|summit|"
+                          r"landing|upper)\b", re.I)
+
+
+def niveau_de_depart_contraire(faute: str, plan: dict) -> bool:
+    """Vrai si la faute place le départ au niveau contraire au sens du plan : en haut, ou l'escalier qui descend,
+    quand un élément monte ; l'inverse quand il descend. Un plan sans sens, ou dans les deux, n'en a pas."""
+    import regles   # regles importe ce module : ici, à l'appel
+    sens = {regles._sens(e) for e in (plan or {}).get("elements") or [] if isinstance(e, dict)} - {""}
+    if len(sens) != 1:
+        return False
+    return bool((_DEJA_EN_HAUT if sens == {"monte"} else _DEJA_EN_BAS).search(str(faute or "")))
+
+
 def faute_de_depart_grave(faute: str, plan: dict) -> bool:
     """Vrai si la faute du juge sur une image de départ est grave (J5) : un objet ou une personne en trop, ou la
     place fausse d'un élément qui bouge, reconnue au nom d'un autre élément que son `debut` cite (« standing away
-    from the spiral staircase », le gardien qui la monte part « at the foot of the spiral staircase »). Une faute de
-    main n'est jamais grave."""
+    from the spiral staircase », le gardien qui la monte part « at the foot of the spiral staircase »), ou un départ
+    au niveau contraire au sens du plan (SENS). Une autre faute de main n'est jamais grave."""
     t = str(faute or "")
+    if niveau_de_depart_contraire(t, plan):
+        return True
     if _MAIN.search(t):
         return False
     if _EN_TROP.search(t):
@@ -3634,8 +3659,12 @@ def texte_depart(plan: dict) -> str:
     texte = sans_paroles(plan.get("image_paroles") or "")
     if not presents:
         return PREFIXE_DEPART + texte
+    # SENS (dsh3-5f, 13/10, film 21768bbb) : un plan qui monte ou descend dit son niveau ; sans lui, Qwen a dessiné
+    # le sommet du phare pour un gardien qui devait y monter.
+    import regles   # regles importe ce module : ici, à l'appel
+    niveau = regles.phrase_de_niveau(plan)
     return PREFIXE_DEPART + cadre_du_depart(texte, [e["nom"] for e in presents]) + ". " + " ".join(
-        f"{e['nom']} : {e['debut']}." for e in presents)
+        [f"{e['nom']} : {e['debut']}." for e in presents] + ([niveau] if niveau else []))
 
 
 def cadre_du_depart(texte: str, noms: list) -> str:
@@ -4095,7 +4124,13 @@ POSITIONS = ("Then every shot's text states the position of each key element it 
              "staging, even when it did not change. ")
 POSITIONS_PAR_PLAN = ("Then every \"coupe\" shot's text states the position of each key element it shows, with the same "
                       "words as the staging, even when it did not change; a \"suite\" states none: it starts from the "
-                      "last image of the previous shot, where everyone already is. ")
+                      "last image of the previous shot, where everyone already is. "
+                      # SENS (dsh3-5f, 13/10, film 21768bbb) : « Large lamp : at the summit » au départ d'une montée ;
+                      # l'image de départ a été dessinée au sommet, le gardien n'a pu que descendre.
+                      "In a shot where a character climbs, the top is not in view when the shot starts: what stands "
+                      "at the top or the summit has \"debut\": \"off-frame\"; in a \"coupe\", the climber's \"debut\" "
+                      "first says plainly that it is at the bottom (at the bottom of the tower, on the ground floor, "
+                      "the spiral staircase rising above). A descent the reverse. ")
 # (c), dsh3-14, 12/10, film f83ffddc : « En montant l'escalier, il dit … » écrit « … stops standing on the middle
 # landing, facing right, and speaks: « … » » ; la réplique est passée après l'arrêt.
 REPLIQUE_DANS_L_ACTION = (

@@ -1,0 +1,122 @@
+{
+ "source": "film 29a18653 (plans), repris par 21768bbb ; départ bf59f417 du clip ccd622e7",
+ "histoire": "Un vieux gardien de phare monte l'escalier en colimaçon avec une lanterne. En montant l'escalier, il dit : « Encore quelques marches, et la lumière reviendra. » Puis il allume la grande lampe au sommet pendant que la nuit tombe sur la mer.",
+ "fiches": [
+  "le vieux gardien de phare"
+ ],
+ "plans": [
+  {
+   "image_paroles": "Wide shot, inside the lighthouse tower, in the lighthouse at dusk as night falls over the sea: le vieux gardien de phare stands in the foreground at the left, facing right, holding the lantern in his right hand by its handle, lens forward, switched off. Large lamp : at the summit in the background at the center, unlit. He walks to the foot of the spiral staircase in the background at the center, turns to face the spiral staircase, climbs from the foot of the spiral staircase to the 3rd step of the spiral staircase, and as he climbs the steps of the spiral staircase, he says: « [French, calm] Encore quelques marches, et la lumière reviendra. »",
+   "ambiance": "steps echo on the stone floor",
+   "enchainement": "coupe",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "in the foreground at the left, facing right, standing, holding the lantern in his right hand by its handle, lens forward, switched off",
+     "mouvement": "walks to the foot of the spiral staircase in the background at the center, turns to face the spiral staircase, climbs from the foot of the spiral staircase to the 3rd step of the spiral staircase, and as he climbs the steps of the spiral staircase, he says: « [French, calm] Encore quelques marches, et la lumière reviendra. »",
+     "fin": "on the 3rd step of the spiral staircase in the background at the center, facing the spiral staircase, standing, holding the lantern in his right hand by its handle, lens forward, switched off"
+    },
+    {
+     "nom": "lantern",
+     "debut": "in the foreground at the left, held in the right hand of le vieux gardien de phare by its handle, lens forward, switched off",
+     "mouvement": "none",
+     "fin": "on the 3rd step of the spiral staircase in the background at the center, held in the right hand of le vieux gardien de phare by its handle, lens forward, switched off"
+    },
+    {
+     "nom": "spiral staircase",
+     "debut": "off-frame",
+     "mouvement": "none",
+     "fin": "in the background at the center, standing upright, unlit"
+    },
+    {
+     "nom": "large lamp",
+     "debut": "at the summit in the background at the center, unlit",
+     "mouvement": "none",
+     "fin": "at the summit in the background at the center, unlit"
+    }
+   ],
+   "camera": {
+    "mouvement": "suit",
+    "amplitude": "petite",
+    "vitesse": "lente"
+   }
+  },
+  {
+   "image_paroles": "Medium shot in the lighthouse at night inside the lighthouse tower: le vieux gardien de phare climbs from the 3rd step of the spiral staircase to the summit in the background at the center, turns to face the large lamp, and steps onto the summit. Lantern : on the 3rd step of the spiral staircase in the background at the center, held in the right hand of le vieux gardien de phare by its handle, lens forward, switched off.",
+   "ambiance": "metal creaks underfoot",
+   "enchainement": "suite",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "on the 3rd step of the spiral staircase in the background at the center, facing the spiral staircase, standing, holding the lantern in his right hand by its handle, lens forward, switched off",
+     "mouvement": "climbs from the 3rd step of the spiral staircase to the summit in the background at the center, turns to face the large lamp, and steps onto the summit",
+     "fin": "at the summit in the background at the center, facing the large lamp, standing, holding the lantern in his right hand by its handle, lens forward, switched off"
+    },
+    {
+     "nom": "lantern",
+     "debut": "on the 3rd step of the spiral staircase in the background at the center, held in the right hand of le vieux gardien de phare by its handle, lens forward, switched off",
+     "mouvement": "none",
+     "fin": "at the summit in the background at the center, held in the right hand of le vieux gardien de phare by its handle, lens forward, switched off"
+    },
+    {
+     "nom": "spiral staircase",
+     "debut": "in the background at the center, standing upright, unlit",
+     "mouvement": "none",
+     "fin": "in the background at the center, standing upright, unlit"
+    },
+    {
+     "nom": "large lamp",
+     "debut": "off-frame",
+     "mouvement": "none",
+     "fin": "at the summit in the background at the center, unlit"
+    }
+   ],
+   "camera": {
+    "mouvement": "monte",
+    "amplitude": "",
+    "vitesse": ""
+   }
+  },
+  {
+   "image_paroles": "Close-up in the lighthouse at night inside the lighthouse tower: le vieux gardien de phare raises his left hand, turns the rotary switch of the large lamp clockwise between his thumb and index finger to switch on the large lamp, and lowers his left arm to his side to stand still. Lantern : at the summit in the background at the center, held in the right hand of le vieux gardien de phare by its handle, lens forward, switched off. Spiral staircase : in the background at the center, standing upright, unlit.",
+   "ambiance": "a metallic click",
+   "enchainement": "coupe",
+   "elements": [
+    {
+     "nom": "le vieux gardien de phare",
+     "debut": "at the summit in the background at the center, facing the large lamp, standing, holding the lantern in his right hand by its handle, lens forward, switched off",
+     "mouvement": "raises his left hand, turns the rotary switch of the large lamp clockwise between his thumb and index finger to switch on the large lamp, and lowers his left arm to his side to stand still",
+     "fin": "at the summit in the background at the center, facing the large lamp, standing, holding the lantern in his right hand by its handle, lens forward, switched off"
+    },
+    {
+     "nom": "lantern",
+     "debut": "at the summit in the background at the center, held in the right hand of le vieux gardien de phare by its handle, lens forward, switched off",
+     "mouvement": "none",
+     "fin": "at the summit in the background at the center, held in the right hand of le vieux gardien de phare by its handle, lens forward, switched off"
+    },
+    {
+     "nom": "large lamp",
+     "debut": "at the summit in the background at the center, unlit",
+     "mouvement": "switches on",
+     "fin": "at the summit in the background at the center, lit"
+    },
+    {
+     "nom": "spiral staircase",
+     "debut": "in the background at the center, standing upright, unlit",
+     "mouvement": "none",
+     "fin": "in the background at the center, standing upright, unlit"
+    }
+   ],
+   "camera": {
+    "mouvement": "fixe",
+    "amplitude": "",
+    "vitesse": ""
+   }
+  }
+ ],
+ "fautes_bf59f417": [
+  "The prompt calls for a wide shot, but the image is framed as a medium shot of the lighthouse keeper.",
+  "The prompt specifies a large lighthouse lamp at the summit in the background, but the image shows a row of modern domestic pendant lamps instead.",
+  "The prompt specifies that the keeper will walk to the foot of the spiral staircase to climb up, but he is already at the glazed top level with the stairs leading down below him."
+ ]
+}

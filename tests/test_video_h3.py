@@ -11024,6 +11024,100 @@ def test_un_plan_sans_action_est_redemande_puis_note_jamais_un_502(h3, monkeypat
     assert "plan_sans_action" in h3.film_auto.JOURNAL_DU_DECOUPAGE
 
 
+D29A = json.loads((Path(__file__).parent / "fixtures" / "decoupage_29a18653.json").read_text(encoding="utf-8"))
+GARDIEN_29A = D29A["fiches"][0]
+
+
+def _plan_1_29a_corrige() -> dict:
+    """Le plan 1 de 29a18653 écrit selon SENS : le gardien en bas, en clair ; la grande lampe hors champ au début."""
+    p = json.loads(json.dumps(D29A["plans"][0]))
+    for e in p["elements"]:
+        if e["nom"] == GARDIEN_29A:
+            e["debut"] = "at the bottom of the tower, on the ground floor, the spiral staircase rising above him, " \
+                + e["debut"]
+        if e["nom"] == "large lamp":
+            e["debut"] = "off-frame"
+    return p
+
+
+def test_sens_le_plan_1_de_29a18653_est_refuse_et_le_corrige_passe(h3):
+    """dsh3-5f, 13/10, film 21768bbb : le gardien monte, « Large lamp : at the summit » au début et rien ne dit « en
+    bas » ; Qwen a dessiné le sommet, 3 clips sur 3 il descend ou reste au sol. Le plan 2 (une suite, « on the 3rd
+    step », la lampe hors champ) passe tel quel ; le plan 1 corrigé aussi."""
+    regles = h3.regles
+    assert regles.niveaux_de_depart(D29A["plans"][:1]) == [
+        (1, GARDIEN_29A, "monte", "niveau", "staircase"), (1, "large lamp", "monte", "visible", GARDIEN_29A)]
+    raison = regles.raison_niveaux_de_depart(regles.niveaux_de_depart(D29A["plans"][:1]))
+    assert "\"large lamp\", placed at the top, has \"debut\": \"off-frame\"" in raison
+    assert "at the bottom (for example \"at the bottom of the tower, on the ground floor" in raison
+    assert regles.niveaux_de_depart([_plan_1_29a_corrige(), D29A["plans"][1]]) == []
+
+
+def test_sens_une_descente_est_la_regle_inverse_et_un_plan_sans_sens_n_est_pas_lu(h3):
+    regles = h3.regles
+    descente = {"enchainement": "coupe", "elements": [
+        {"nom": "Oscar", "debut": "in the foreground at the left, standing", "mouvement": "goes down the stairs",
+         "fin": "at the foot of the stairs"},
+        {"nom": "door", "debut": "at the bottom of the stairs, closed", "mouvement": "none", "fin": "closed"}]}
+    assert [f[1:4] for f in regles.niveaux_de_depart([descente])] == [("Oscar", "descend", "niveau"),
+                                                                       ("door", "descend", "visible")]
+    descente["elements"][0]["debut"] = "at the top of the stairs, standing"
+    descente["elements"][1]["debut"] = "off-frame"
+    assert regles.niveaux_de_depart([descente]) == []
+    marche = {"elements": [{"nom": "Oscar", "debut": "at the left", "mouvement": "walks to the door", "fin": "at the door"},
+                           {"nom": "bell", "debut": "at the top of the tower", "mouvement": "none", "fin": "same"}]}
+    assert regles.niveaux_de_depart([marche]) == []
+    # l'escalier que l'on monte va du bas au haut : ce n'est pas un élément « au sommet » (film f077d8e6)
+    escalier = {"nom": "the spiral staircase", "debut": "in the center, rising from the lower left to the upper landing "
+                "on the right", "mouvement": "none", "fin": "same"}
+    corrige = _plan_1_29a_corrige()
+    assert regles.niveaux_de_depart([dict(corrige, elements=corrige["elements"] + [escalier])]) == []
+
+
+def test_sens_la_faute_3_de_bf59f417_est_grave_les_deux_autres_mineures(h3):
+    """« already at the glazed top level with the stairs leading down below him » pour un gardien qui monte : grave
+    (nouveau dessin, K1 b) ; le cadrage et les suspensions modernes restent mineurs."""
+    v = h3.video_h3
+    plan = D29A["plans"][0]
+    assert [v.faute_de_depart_grave(f, plan) for f in D29A["fautes_bf59f417"]] == [False, False, True]
+    assert v.faute_de_depart_grave(D29A["fautes_bf59f417"][2], _plan_1_29a_corrige())
+    sans_sens = {"elements": [{"nom": GARDIEN_29A, "debut": "at the left", "mouvement": "waves", "fin": "at the left"}]}
+    assert not v.niveau_de_depart_contraire(D29A["fautes_bf59f417"][2], sans_sens)
+    descente = {"elements": [{"nom": "Oscar", "debut": "at the top of the stairs", "mouvement": "goes down the stairs",
+                              "fin": "at the foot of the stairs"}]}
+    assert v.niveau_de_depart_contraire("Oscar is already at the bottom of the stairs.", descente)
+    assert not v.niveau_de_depart_contraire(D29A["fautes_bf59f417"][2], descente)
+
+
+def test_sens_l_image_de_depart_dit_le_niveau(h3):
+    v = h3.video_h3
+    texte = v.texte_depart(D29A["plans"][0])
+    assert texte.endswith(GARDIEN_29A + " is at the bottom, on the ground level; the staircase rises above, its top "
+                                        "out of view.")
+    corrige = v.texte_depart(_plan_1_29a_corrige())
+    assert corrige.endswith("The staircase rises above " + GARDIEN_29A + "; its top is out of view.")
+    assert "large lamp :" not in corrige
+    assert v.texte_depart(D29A["plans"][1]).endswith("The staircase rises above " + GARDIEN_29A + "; its top is out "
+                                                                                                  "of view.")
+
+
+def test_sens_est_redemande_puis_note_jamais_un_502(h3, monkeypatch, sans_traduction):
+    vus = []
+    _faux_chat(monkeypatch, h3, {"le découpage en plans": [json.dumps(D29A["plans"], ensure_ascii=False)] * 2,
+                                 "le contrôle de continuité": '{"etats": [], "problemes": []}'}, vus)
+    fid = h3.video_h3.fiche_creer(GARDIEN_29A, "x")["id"]
+    r = client(h3).post("/video-h3/scenario/decouper", headers=CLE, json={
+        "scenario": D29A["histoire"], "chemin": "plans", "fiches": [fid]})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    decoupages = [x for quoi, x, *_r in vus if quoi == "le découpage en plans"]
+    assert len(decoupages) == 2 and "has \"debut\": \"off-frame\"" in decoupages[1]
+    assert {(x["plan"], x["nom"], x["faute"]) for x in d["niveau_de_depart"]} >= {
+        (1, GARDIEN_29A, "niveau"), (1, "large lamp", "visible")}
+    assert "niveau_de_depart" in h3.film_auto.JOURNAL_DU_DECOUPAGE
+    assert "the top is not in view when the shot starts" in decoupages[0]
+
+
 def test_w6_le_film_du_maitre_n_est_ni_redemande_ni_note(h3, monkeypatch, sans_traduction):
     """Le maître écrit les places dans chaque plan (ENCHAINEMENT_SUITE) : ni coupe molle ni pose de suite."""
     vus = []

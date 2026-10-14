@@ -63,7 +63,7 @@ REGLAGES_PLANS_ESSAI = {"plans_max": 3, "definition": "480p", "longueur_plan": L
 # Ce que la route du découpage laisse au journal du film des plans (W2 / W6, (b), (c) ; dsh3-14, 12/10), une ligne
 # chacun : jamais bloquant.
 JOURNAL_DU_DECOUPAGE = ("coupe_molle", "coupe_convertie", "pose_de_suite", "ambiance_interdite",
-                        "replique_apres_arret", "plan_sans_action")
+                        "replique_apres_arret", "plan_sans_action", "niveau_de_depart")
 # Le film en séquences (04/10, propriétaire : « un autre film de science-fiction avec Leila de 2 mn
 # (15 s par clip) »). L'histoire est coupée en séquences de 15 s ; le maître joue les N séquences
 # en 15 s (un plan chacune, en 768p), puis chaque séquence est dépliée en un clip de 15 s

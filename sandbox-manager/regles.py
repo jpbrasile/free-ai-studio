@@ -449,6 +449,105 @@ def raison_hauteurs(fautes: list, anglais: bool = False) -> str:
         "plan %d : %s %s, début %s, fin %s" % (k, n, s, d or "?", fi or "?") for k, n, s, _f, d, fi in fautes)
 
 
+# SENS (dsh3-5f, 13/10, film 21768bbb, plan 1 de 29a18653) : « Large lamp : at the summit in the background » dans
+# l'image de départ d'un plan où le gardien monte, et rien ne disait « en bas ». Qwen a dessiné la chambre de la
+# lanterne, au sommet (vitrage, mer à hauteur d'œil, trémie de l'escalier qui descend) : 3 clips sur 3, il descend
+# ou reste au sol. Dans un plan où un élément monte, ce qui est au sommet n'est pas visible au début (« off-frame »)
+# et le début de celui qui monte dit le niveau bas en clair ; l'inverse pour une descente.
+_SOMMET = re.compile(r"\b(?:at|on|near) the (?:very )?(?:top|summit)\b|\btop of the (?:tower|lighthouse|stairs|"
+                     r"staircase|steps|ladder)\b|\bupper (?:floor|level|landing)\b|\blantern room\b", re.I)
+_FOND = re.compile(r"\b(?:at|on) the (?:foot|bottom|base) of the (?:tower|lighthouse|stairs|staircase|steps|ladder)\b"
+                   r"|\bon the ground floor\b|\bat ground level\b", re.I)
+# Le niveau bas d'une montée : celui de G4, plus une des premières marches (« on the 3rd step », départ d'une suite).
+_NIVEAU_BAS = re.compile(_EN_BAS.pattern + r"|\bground (?:floor|level)\b|\bbottom of the\b"
+                         r"|\b(?:1st|2nd|3rd|first|second|third|lower|lowest) steps?\b", re.I)
+_NIVEAU_HAUT = re.compile(_EN_HAUT.pattern + r"|\btop of the\b|\bupper (?:floor|level)\b", re.I)
+
+
+def _sens(e: dict) -> str:
+    """« monte », « descend » ou "" : le sens de G4 (verbe et appui dans le mouvement), sinon une fin plus haute
+    (ou plus basse) que le début."""
+    mvt = str(e.get("mouvement") or "")
+    monte, descend = _MONTE.search(mvt), _DESCEND.search(mvt)
+    if bool(monte) != bool(descend) and _APPUI.search(mvt):
+        return "monte" if monte else "descend"
+    hauteurs = (_hauteur(e.get("debut")), _hauteur(e.get("fin")))
+    return {("bas", "haut"): "monte", ("haut", "bas"): "descend"}.get(hauteurs, "")
+
+
+def niveaux_de_depart(plans: list) -> list:
+    """[(numéro du plan, nom, sens, faute, qui monte ou descend / son appui)] dans un plan où des éléments montent (ou
+    descendent), tous dans le même sens : faute « visible » = un autre élément placé au sommet (au fond pour une
+    descente) dès le début, au lieu de « off-frame » ; faute « niveau » = dans une coupe, le début de celui qui monte
+    ne dit pas le niveau bas (le haut pour une descente). Un élément hors champ au début n'est pas lu."""
+    fautes = []
+    for k, p in enumerate(plans, 1):
+        elements = [e for e in p.get("elements") or [] if isinstance(e, dict) and e.get("nom")]
+        bougent = [(e, _sens(e)) for e in elements]
+        bougent = [(e, s) for e, s in bougent if s]
+        if not bougent or len({s for _, s in bougent}) > 1:
+            continue
+        sens = bougent[0][1]
+        loin, niveau = (_SOMMET, _NIVEAU_BAS) if sens == "monte" else (_FOND, _NIVEAU_HAUT)
+        qui = bougent[0][0]["nom"]
+        # une suite ne replace personne (skill h3-syntaxe) : son départ est la dernière image du plan d'avant
+        for e, _ in ([] if p.get("enchainement") == "suite" else bougent):
+            debut = str(e.get("debut") or "")
+            # un objet porté suit qui le porte : son début dit sa prise, pas un niveau
+            if debut and not video_h3.hors_champ(debut) and not _PORTE.search(str(e.get("mouvement") or "")) \
+                    and not _PORTE.search(debut) and not niveau.search(debut):
+                appui = _APPUI.search(str(e.get("mouvement") or ""))
+                fautes.append((k, e["nom"], sens, "niveau", appui.group(0).lower() if appui else "stairs"))
+        for e in elements:
+            debut = str(e.get("debut") or "")
+            # l'appui lui-même (« spiral staircase … rising to the upper landing », film f077d8e6) va du bas au haut
+            if any(e is b for b, _ in bougent) or not debut or video_h3.hors_champ(debut) or _APPUI.search(e["nom"]):
+                continue
+            if loin.search(debut):
+                fautes.append((k, e["nom"], sens, "visible", qui))
+    return fautes
+
+
+def phrase_de_niveau(plan: dict) -> str:
+    """La phrase du niveau pour l'image de départ (SENS, (3)) d'un plan où un élément présent au début monte (ou
+    descend) un appui : l'appui s'élève au-dessus de lui, son sommet hors de l'image ; dit « at the bottom » si son
+    début ne dit pas déjà un niveau et que le plan n'est pas une suite. "" sinon."""
+    elements = [e for e in plan.get("elements") or [] if isinstance(e, dict) and e.get("nom")]
+    sens = {_sens(e) for e in elements} - {""}
+    if len(sens) != 1:
+        return ""
+    monte = sens == {"monte"}
+    for e in elements:
+        mvt, debut = str(e.get("mouvement") or ""), str(e.get("debut") or "")
+        appui = _APPUI.search(mvt)
+        if _sens(e) and appui and debut and not video_h3.hors_champ(debut):
+            a, n = appui.group(0).lower(), e["nom"]
+            # une suite part de l'image d'avant : on n'y redit pas le niveau, on dit seulement où va l'appui
+            if plan.get("enchainement") == "suite" or (_NIVEAU_BAS if monte else _NIVEAU_HAUT).search(debut):
+                return ("The %s rises above %s; its top is out of view." if monte else
+                        "The %s goes down below %s; its bottom is out of view.") % (a, n)
+            return ("%s is at the bottom, on the ground level; the %s rises above, its top out of view." if monte else
+                    "%s is at the top, on the upper landing; the %s goes down below, its bottom out of view.") % (n, a)
+    return ""
+
+
+def raison_niveaux_de_depart(fautes: list) -> str:
+    phrases = []
+    for k, n, s, f, qui in fautes:
+        haut, bas = ("top", "bottom") if s == "monte" else ("bottom", "top")
+        verbe = "climbs" if s == "monte" else "goes down"
+        if f == "visible":
+            phrases.append(
+                "In shot %d, \"%s\" %s, so the %s is not in view when the shot starts: \"%s\", placed at the %s, has "
+                "\"debut\": \"off-frame\" (the start image shows the %s level only)." % (k, qui, verbe, haut, n, haut, bas))
+        else:
+            exemple = ("at the bottom of the tower, on the ground floor, the %s rising above" if s == "monte" else
+                       "at the top of the tower, on the upper landing, the %s going down below") % qui
+            phrases.append("In shot %d, \"%s\" %s: its \"debut\" first says plainly at what level it starts, at the %s "
+                           "(for example \"%s\")." % (k, n, verbe, bas, exemple))
+    return " ".join(phrases)
+
+
 # W2 / W6 (dsh3-14, 12/10, film 8348c1b1, chemin « plans ») : le plan 2, une « coupe » en plan moyen après un plan
 # moyen, au même lieu (« at night under a starry sky »), re-plaçait le gardien (« at the foot … facing left ») ; son
 # départ redessiné vers cette pose a fait un petit saut de cadre. Une coupe franche change de deux tailles au moins
