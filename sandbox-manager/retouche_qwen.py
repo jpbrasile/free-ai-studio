@@ -121,12 +121,13 @@ def recadrage(boite, largeur: int, hauteur: int, part: float = PART_MASQUE, cote
 
 
 def demande(image: bytes, refs: list, texte: str, graine: int = GRAINE, masque: bytes = None,
-            maison: bool = False, recadre: dict = None) -> dict:
+            maison: bool = False, recadre: dict = None, toile_seule: bool = False) -> dict:
     """`refs` : les photos des fiches (octets), dans l'ordre que `consigne` a nommé. `masque` (PNG, blanc = à
     repeindre) : seule cette zone de `image` est repeinte. `maison` : la carte de cet ordinateur, poids à plat
     sur /poids. `recadre` (`recadrage`, avec un masque) : seul ce cadre, agrandi, est repeint, puis recollé dans
-    l'image sous le masque adouci ; la sortie a la taille de `image`."""
-    if not refs:
+    l'image sous le masque adouci ; la sortie a la taille de `image`. `toile_seule` : un dessin sans photo, la
+    toile seule en <image1> (la plaque vide d'un lieu, 1 bis : banc A du 15/10, refusée ici faute de photo)."""
+    if not refs and not toile_seule:
         raise ValueError("Aucune photo de fiche pour la retouche Qwen.")
     refs = list(refs)[:REFERENCES_MAX]
     noms = ["ref_%02d.png" % k for k in range(len(refs))]
@@ -144,8 +145,8 @@ def demande(image: bytes, refs: list, texte: str, graine: int = GRAINE, masque: 
 
 
 def construire_script(image: bytes, refs: list, texte: str, graine: int = GRAINE, masque: bytes = None,
-                      maison: bool = False, recadre: dict = None) -> str:
-    return video_h3._emballer(_SCRIPT, demande(image, refs, texte, graine, masque, maison, recadre))
+                      maison: bool = False, recadre: dict = None, toile_seule: bool = False) -> str:
+    return video_h3._emballer(_SCRIPT, demande(image, refs, texte, graine, masque, maison, recadre, toile_seule))
 
 
 def masque_rectangle(largeur: int, hauteur: int, boite) -> bytes:

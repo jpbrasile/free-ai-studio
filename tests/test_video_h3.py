@@ -11731,9 +11731,10 @@ def _plaque_prete(h3, monkeypatch, juges, qwen_panne=None):
             raise h3.HTTPException(503, "Le chat du Studio ne répond pas.")
         return juges.pop(0)
 
-    async def qwen(base, refs, texte):
+    async def qwen(base, refs, texte, toile_seule=False):
         if qwen_panne:
             raise qwen_panne
+        assert toile_seule is True
         dessins.append((refs, texte, h3._QWEN_OU.get()))
         return base64.b64decode(PNG)
 
@@ -11784,6 +11785,34 @@ def test_1bis_une_plaque_refusee_ou_sans_carte_ne_fait_pas_de_fiche(h3, monkeypa
     _vus, dessins = _plaque_prete(h3, monkeypatch, [])   # juge muet
     d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
     assert d["fiche"] and d["juge_muet"] is True and len(dessins) == 1
+
+
+def test_1bis_la_plaque_sans_photo_part_vraiment_sur_la_carte_d_ici(h3, monkeypatch):
+    """Banc A, 15/10 (20261015-141642) : la route a rendu « Aucune photo de fiche pour la retouche Qwen. » — le test
+    d'avant simulait _qwen_image. Ici le vrai script est construit (toile seule, sans photo) ; seule la carte est
+    simulée. Une retouche sans photo reste refusée."""
+    _autoriser(h3)
+    ici = []
+
+    def tour_ici(jid, code, quoi, titre):
+        ici.append(code)
+        return {"retouche.png": base64.b64decode(PNG)}
+    monkeypatch.setattr(h3, "_tour360_ici", tour_ici)
+    juges = [_OUI]
+
+    async def chat(consigne, quoi="", images=None, modele=None):
+        if quoi == "la description du décor":
+            return json.dumps({"un_seul_lieu": True, "nom": "the old tower", "description": PLAQUE_PHARE})
+        return juges.pop(0)
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    d = client(h3).post("/video-h3/lieu", headers=CLE,
+                        json={"plans": PLANS_PHARE, "dedans": DEDANS_PHARE, "ou": "maison"}).json()
+    assert d["fiche"] and d["nom"] == "the lighthouse tower" and len(ici) == 1
+    rq = h3.retouche_qwen
+    g = rq.demande(base64.b64decode(PNG), [], "x", toile_seule=True)
+    assert g["refs"] == {} and "images.image_2" not in g["graphe"]["40"]["inputs"]
+    with pytest.raises(ValueError):
+        rq.demande(base64.b64decode(PNG), [], "x")
 
 
 def test_1bis_le_depart_du_plan_recoit_le_lieu_et_le_dedans(h3, monkeypatch, tmp_path):

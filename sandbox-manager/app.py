@@ -4836,14 +4836,16 @@ async def _image_de_depart(demande: dict) -> tuple:
     return await _image_du_studio(demande), "Gemini (routeur)"
 
 
-async def _qwen_image(base: bytes, refs: list, texte: str) -> bytes:
+async def _qwen_image(base: bytes, refs: list, texte: str, toile_seule: bool = False) -> bytes:
     """Un dessin Qwen-Image 2.1 sur une carte Modal (le script de retouche_qwen), compté sur « video » ; sur la
-    carte d'ici pour un film tourné ici (_QWEN_OU)."""
+    carte d'ici pour un film tourné ici (_QWEN_OU). `toile_seule` : sans photo (la plaque d'un lieu)."""
     if _QWEN_OU.get() == "maison":
         return await _qwen_ici(retouche_qwen.construire_script(base, refs, texte, int.from_bytes(os.urandom(4), "big"),
-                                                               maison=True), "L'image de départ Qwen")
+                                                               maison=True, toile_seule=toile_seule),
+                               "L'image de départ Qwen")
     jid = "depart-" + uuid.uuid4().hex[:12]
-    code = retouche_qwen.construire_script(base, refs, texte, int.from_bytes(os.urandom(4), "big"))
+    code = retouche_qwen.construire_script(base, refs, texte, int.from_bytes(os.urandom(4), "big"),
+                                           toile_seule=toile_seule)
     try:
         budget_modal.verifier("video", retouche_qwen.GPU, retouche_qwen.DUREE_MAX_S, retouche_qwen.MEMOIRE_MB,
                               quoi="L'image de départ Qwen", coeurs=retouche_qwen.COEURS)
@@ -9850,7 +9852,8 @@ async def _plaque_qwen(description: str, dedans: str) -> tuple:
     base, refs, texte = retouche_qwen.depuis_demande_image(video_h3.demandes_decor_du_texte(description))
     plaques = []
     for _n in range(PLAQUE_ESSAIS):
-        vue = "data:image/png;base64," + base64.b64encode(await _qwen_image(base, refs, texte)).decode()
+        vue = "data:image/png;base64," + base64.b64encode(
+            await _qwen_image(base, refs, texte, toile_seule=True)).decode()
         try:
             fautes = video_h3.lire_raccord(await _chat_du_studio(
                 video_h3.consigne_plaque(description, dedans), "le contrôle de la plaque", images=[vue],
