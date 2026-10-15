@@ -1894,3 +1894,50 @@ def test_w3_revue_un_plan_dehors_ou_deja_dedans_n_est_pas_prefixe(fa):
     assert changes == [1]
     assert rendus[0]["image_paroles"] == ("Close-up, inside the lighthouse tower, of his hand. The keeper puts the "
                                           "key inside his pocket.")
+
+
+class StudioDesLieux(FauxStudio):
+    """/video-h3/lieu : une plaque pour un lieu d'intérieur, aucune pour un dehors (comme un refus du juge)."""
+
+    def __call__(self, methode, chemin, corps=None):
+        if chemin != "/video-h3/lieu":
+            return super().__call__(methode, chemin, corps)
+        self.appels.append((methode, chemin, json.loads(json.dumps(corps))))
+        if not corps.get("dedans"):
+            return 200, {"fiche": None, "pourquoi": "plaque refusée 2 fois par le juge : the sky shows"}
+        return 200, {"fiche": "d00000000001", "nom": "the lighthouse tower", "plaques": [[]]}
+
+
+def test_1bis_une_fiche_par_lieu_et_le_lieu_dans_le_corps_du_plan(fa, tmp_path):
+    """1 bis (dsh3-5c, 15/10) : après les lieux, une plaque par étiquette, d'après ses plans ; chaque plan part avec la
+    plaque et le dedans de son lieu ; un lieu sans plaque va au journal et ses plans partent sans lieu. Sans la route
+    (404), le film finit comme avant ; le film du maître ne la demande pas."""
+    def chat_lieux(consigne):
+        if "label of its place" in consigne:
+            return '{"lieux": ["phare", "quai", "phare"], "dedans": {"phare": "inside the lighthouse tower"}}'
+        return chat(consigne)
+    studio = StudioDesLieux()
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    fa.Film(etat, tmp_path, studio, chat_lieux, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    lieux = [x for _m, c, x in studio.appels if c == "/video-h3/lieu"]
+    assert [len(x["plans"]) for x in lieux] == [2, 1] and all(x["ou"] == "maison" for x in lieux)
+    assert lieux[0]["dedans"] == "inside the lighthouse tower" and "dedans" not in lieux[1]
+    assert lieux[0]["plans"][0]["image_paroles"].startswith("Inside the lighthouse tower. ")
+    assert etat["fiches_lieux"] == {"phare": "d00000000001"} and etat["dedans"] == {"phare": "inside the lighthouse tower"}
+    lignes = {j["etape"]: j for j in etat["journal"]}
+    assert lignes["lieu"]["lieu"] == "phare" and lignes["lieu"]["fiche"] == "d00000000001"
+    assert lignes["lieu_absent"]["lieu"] == "quai" and "the sky shows" in lignes["lieu_absent"]["pourquoi"]
+    plans = [x for _m, c, x in studio.appels if c == "/video-h3/plan"]
+    assert [(p.get("lieu"), p.get("dedans")) for p in plans] == [
+        ("d00000000001", "inside the lighthouse tower"), (None, None), ("d00000000001", "inside the lighthouse tower")]
+    studio = FauxStudio()   # pas de route : 404, le film continue sans lieu
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    fa.Film(etat, tmp_path, studio, chat_lieux, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert [j["code"] for j in etat["journal"] if j["etape"] == "lieu_absent"] == [404, 404]
+    assert not any("lieu" in x for _m, c, x in studio.appels if c == "/video-h3/plan")
+    studio = StudioDesLieux()
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="maitre")
+    fa.Film(etat, tmp_path, studio, chat_lieux, dormir=lambda s: None).derouler()
+    assert not [c for _m, c, _x in studio.appels if c == "/video-h3/lieu"]

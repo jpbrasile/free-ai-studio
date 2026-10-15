@@ -1250,15 +1250,18 @@ def consigne_raccord(description: str) -> str:
             "fault, naming the element\"]}." % " ".join(str(description or "").split()))
 
 
-def consigne_depart_conforme(texte: str) -> str:
+def consigne_depart_conforme(texte: str, dedans: str = "") -> str:
     """Pour le juge : l'image de départ d'un plan, contre le texte du plan (film 5 relancé, 04/10 : une rue
-    de ville pour « in the garden » ; le relecteur de la continuité l'a vu, après coup)."""
+    de ville pour « in the garden » ; le relecteur de la continuité l'a vu, après coup). `dedans` (1 bis, 15/10) :
+    le lieu d'intérieur du plan ; un dehors y est une faute, dite avec les mots que _DEHORS_FAUTE lit."""
+    e = (" (e) the shot is indoors (%s): any sky, open air or outside wall of a building is a fault, written "
+         "\"outdoors instead of inside\"." % dedans) if dedans else ""
     return ("This image is the FIRST frame of a film shot. The shot is described below; what happens later in "
             "the shot (actions, things that fall, arrive or appear) must NOT be in the image yet. Check only: "
             "(a) the place and the setting; (b) the time of day and the light; (c) the framing; (d) the "
-            "characters and objects that are there from the start, where they stand and face. Answer JSON only: "
+            "characters and objects that are there from the start, where they stand and face.%s Answer JSON only: "
             "{\"ok\": true or false, \"fautes\": [\"one short sentence per fault, saying what the image shows "
-            "and what the text says\"]}.\n\nShot: " + sans_paroles(texte))
+            "and what the text says\"]}.\n\nShot: " % e + sans_paroles(texte))
 
 
 def consigne_retouche(noms: list, etats: str = "") -> str:
@@ -1337,6 +1340,9 @@ _EN_TROP = re.compile(r"\b(?:two|three|four|five|six|several|multiple|many|\d+)\
 _MAIN = re.compile(r"\bhands?\b", re.I)
 _PLACE_FAUSSE = re.compile(r"\b(?:away from|far from|not at|not near|not on|not by|instead of|rather than|"
                            r"should be|is supposed to be|positioned|position|placed)\b", re.I)
+# 1 bis (dsh3-5c, 15/10) : banc du 14/10, le départ du plan 1 du phare, « inside the lighthouse tower », est sorti au
+# pied d'une tour de granit, dehors, de jour. Pour un plan d'intérieur, un dehors vu par le juge est GRAVE.
+_DEHORS_FAUTE = re.compile(r"\b(?:outdoors?|outside|exterior|open air|sky)\b", re.I)
 
 
 # SENS (dsh3-5f, 13/10, départ bf59f417 du film 21768bbb) : « he is already at the glazed top level with the stairs
@@ -1366,9 +1372,12 @@ def faute_de_depart_grave(faute: str, plan: dict) -> bool:
     """Vrai si la faute du juge sur une image de départ est grave (J5) : un objet ou une personne en trop, ou la
     place fausse d'un élément qui bouge, reconnue au nom d'un autre élément que son `debut` cite (« standing away
     from the spiral staircase », le gardien qui la monte part « at the foot of the spiral staircase »), ou un départ
-    au niveau contraire au sens du plan (SENS). Une autre faute de main n'est jamais grave."""
+    au niveau contraire au sens du plan (SENS), ou un dehors pour un plan d'intérieur (`dedans`, 1 bis). Une autre
+    faute de main n'est jamais grave."""
     t = str(faute or "")
     if niveau_de_depart_contraire(t, plan):
+        return True
+    if (plan or {}).get("dedans") and _DEHORS_FAUTE.search(t):
         return True
     if _MAIN.search(t):
         return False
@@ -1774,9 +1783,16 @@ def demandes_decor_du_film(description: str, images: list) -> dict:
 # du texte : une vue vide large, puis la planche à quatre vues tirée de cette vue. Pas
 # d'après l'image de départ du plan 1 : souvent un gros plan (le 02/10, colonne sur un
 # bassin bas au lieu d'une vasque à deux étages).
-def consigne_decor_du_texte(textes: list) -> str:
+LIEU_INTERIEUR = ("The place is INDOORS: %s. An interior: walls and ceiling all around, no sky, no outside of a "
+                  "building. Keep the light and time of day the script gives (at night: lamps, or moonlight through "
+                  "the windows).\n")
+
+
+def consigne_decor_du_texte(textes: list, dedans: str = "") -> str:
+    """`dedans` (1 bis, 15/10) : le lieu d'intérieur des plans (« inside the lighthouse tower ») ; sans lui, une
+    plaque du phare dessinait la tour vue de dehors."""
     plans = " ".join("[Shot %d] %s" % (k + 1, " ".join(str(t).split())) for k, t in enumerate(textes))
-    return ("Here is the script of a short film, shot by shot: %s\n"
+    return ("Here is the script of a short film, shot by shot: %s\n%s"
             "Does the whole film happen in ONE single place (the camera may move inside it)? If so, describe "
             "THE PLACE ONLY, for an image model that must draw it empty of people, so that every shot shows the "
             "same place: every fixed element the script names or implies (fountains, statues, benches, steps, "
@@ -1792,7 +1808,19 @@ def consigne_decor_du_texte(textes: list) -> str:
             "grow, break or transform (it would be there before its time); a container stays as it starts "
             "(an empty pot stays empty). Answer JSON only: {\"un_seul_lieu\": true or false, \"nom\": \"a short English name of the "
             "place, 2-5 words\", \"description\": \"the place in English, one paragraph, %d characters at most\"}."
-            % (plans, COTES_DU_LIEU, DECOR_DESCRIPTION_MAX - 50))
+            % (plans, LIEU_INTERIEUR % dedans if dedans else "", COTES_DU_LIEU, DECOR_DESCRIPTION_MAX - 50))
+
+
+def consigne_plaque(description: str, dedans: str = "") -> str:
+    """Pour le juge : la plaque d'un lieu (1 bis, 15/10), une seule image, contre sa description. Lue par
+    lire_raccord."""
+    e = (" (c) the place is indoors (%s): walls and ceiling, no sky, never the outside of a building; a sky or an "
+         "outside wall is a fault, written \"outdoors instead of inside\"." % dedans) if dedans else ""
+    return ("This image is the empty set of a film, described below. Check only: (a) nobody is in it, no person, "
+            "animal or silhouette; (b) each fixed element the description names (stairs, doors, windows, lamps, "
+            "furniture) is visible, with the shape it gives.%s Answer JSON only: {\"ok\": true or false, \"fautes\": "
+            "[\"one short sentence per fault, naming the element\"]}.\n\nThe set: %s"
+            % (e, " ".join(str(description or "").split())))
 
 
 def lire_decor_du_texte(reponse: str):
@@ -3657,14 +3685,38 @@ def texte_depart(plan: dict) -> str:
     presents = [e for e in (plan.get("elements") or []) if isinstance(e, dict) and e.get("nom")
                 and e.get("debut") and not hors_champ(e.get("debut"))]
     texte = sans_paroles(plan.get("image_paroles") or "")
+    dedans = phrase_dedans(plan)
     if not presents:
-        return PREFIXE_DEPART + texte
+        return PREFIXE_DEPART + texte + (" " + dedans if dedans else "")
     # SENS (dsh3-5f, 13/10, film 21768bbb) : un plan qui monte ou descend dit son niveau ; sans lui, Qwen a dessiné
     # le sommet du phare pour un gardien qui devait y monter.
     import regles   # regles importe ce module : ici, à l'appel
     niveau = regles.phrase_de_niveau(plan)
     return PREFIXE_DEPART + cadre_du_depart(texte, [e["nom"] for e in presents]) + ". " + " ".join(
-        [f"{e['nom']} : {e['debut']}." for e in presents] + ([niveau] if niveau else []))
+        ([dedans] if dedans else []) + [f"{e['nom']} : {e['debut']}." for e in presents] + ([niveau] if niveau else []))
+
+
+# 1 bis (dsh3-5c, 15/10) : banc du 14/10, plan 1 du phare. cadre_du_depart ne garde que ce qui précède les deux-points
+# (« Medium shot »), et « at the bottom of the stone tower » restait seul : Qwen a dessiné la tour vue de DEHORS, de
+# jour. Le lieu d'intérieur du plan (`dedans`, posé par /video-h3/plan) se dit après le cadre.
+LIEU_DEDANS = "The scene is %s: an interior, with walls and a ceiling all around, no sky."
+
+
+def phrase_dedans(plan: dict) -> str:
+    """La phrase du lieu d'intérieur d'un plan (`dedans`), ou "" s'il n'en a pas."""
+    dedans = " ".join(str((plan or {}).get("dedans") or "").split())
+    return LIEU_DEDANS % dedans if dedans else ""
+
+
+def dedans_du_corps(valeur) -> str:
+    """Le `dedans` d'un corps de route : "" sans lui ; « inside » et sept mots anglais au plus, comme
+    film_auto.lire_dedans le garde. ValueError sinon."""
+    if valeur is None or valeur == "":
+        return ""
+    dedans = " ".join(str(valeur).split()) if isinstance(valeur, str) else ""
+    if not re.fullmatch(r"inside(?: [A-Za-z'-]+){1,7}", dedans):
+        raise ValueError("« dedans » illisible : « inside the … », en anglais, huit mots au plus.")
+    return dedans
 
 
 def cadre_du_depart(texte: str, noms: list) -> str:

@@ -7474,7 +7474,8 @@ async def _depart_controle(plan: dict, corps: dict, dessins: Optional[list] = No
             dessins.append(note)
         try:
             fautes = video_h3.lire_raccord(await _chat_du_studio(
-                video_h3.consigne_depart_conforme(plan.get("image_paroles") or ""), "le contrôle de l'image de départ",
+                video_h3.consigne_depart_conforme(plan.get("image_paroles") or "", plan.get("dedans") or ""),
+                "le contrôle de l'image de départ",
                 images=[_data_url(video_h3.depart_lire(d["id"]))], modele=video_h3.MODELE_JUGE))
         except (HTTPException, ValueError) as exc:
             log.warning("contrôle de l'image de départ muet : %s", getattr(exc, "detail", exc))
@@ -8318,14 +8319,16 @@ def _note_du_depart(note: dict, plan: dict, dessins: int) -> dict:
                  "dessins": dessins}, **({"juge_muet": True} if note.get("fautes") is None else {}))
 
 
-async def _depart_du_premier_plan(plans: list, k: int, fiches: list, a_eviter: list) -> tuple:
+async def _depart_du_premier_plan(plans: list, k: int, fiches: list, a_eviter: list, lieu: Optional[str] = None,
+                                  dedans: str = "") -> tuple:
     """(image, note) : l'image de départ d'une coupe sans plan tourné avant elle, dessinée et jugée
     par _depart_controle (J5 : les fautes graves d'abord) ; les remarques d'un essai passé sont à éviter dès le
-    premier dessin."""
-    plan = dict(plans[k], a_eviter_depart=a_eviter)
+    premier dessin. `lieu` : la plaque du lieu (fiche décor, <image1> de Qwen) ; `dedans` : son lieu d'intérieur,
+    dit au dessin et au juge (1 bis)."""
+    plan = dict(plans[k], a_eviter_depart=a_eviter, **({"dedans": dedans} if dedans else {}))
     dessins = []
     d = await _depart_controle(plan, {"texte": video_h3.texte_depart(plan), "fiches": fiches, "decor": None,
-                                      "meubles": None, "lieu": None, "coupe": False,
+                                      "meubles": None, "lieu": lieu, "coupe": False,
                                       "elements": plan.get("elements") or [],
                                       "plans": [p["image_paroles"] for p in plans], "plan": k + 1,
                                       "a_eviter": a_eviter}, dessins)
@@ -8333,13 +8336,15 @@ async def _depart_du_premier_plan(plans: list, k: int, fiches: list, a_eviter: l
     return video_h3.depart_lire(d["id"]), _note_du_depart(garde, plan, len(dessins))
 
 
-async def _depart_apres_coupe(plans: list, k: int, fiches: list, fin: bytes, a_eviter: list) -> tuple:
+async def _depart_apres_coupe(plans: list, k: int, fiches: list, fin: bytes, a_eviter: list,
+                              lieu: Optional[str] = None, dedans: str = "") -> tuple:
     """(image, note) : l'image de départ d'une coupe après un plan tourné, comme _depart_de_coupe (la
     dernière image du plan d'avant tient le lieu et l'instant ; le juge du raccord compare), sans scénario : jamais
-    d'arrêt, le dessin le moins fautif part (graves d'abord, J5) et sa note le dit."""
-    plan = plans[k]
+    d'arrêt, le dessin le moins fautif part (graves d'abord, J5) et sa note le dit. `lieu`, `dedans` : comme
+    _depart_du_premier_plan."""
+    plan = dict(plans[k], **({"dedans": dedans} if dedans else {}))
     corps = {"texte": video_h3.texte_depart(plan), "fiches": fiches,
-             "decor": video_h3.depart_poser(base64.b64encode(fin).decode()), "lieu": None, "coupe": True,
+             "decor": video_h3.depart_poser(base64.b64encode(fin).decode()), "lieu": lieu, "coupe": True,
              "elements": plan.get("elements") or [], "plans": [p["image_paroles"] for p in plans], "plan": k + 1,
              "a_eviter": a_eviter}
     meilleur, n = None, 0
@@ -8369,14 +8374,17 @@ def _liste_par_plan(valeur, quoi: str) -> list:
 @app.post("/video-h3/plan")
 async def video_h3_plan(request: Request, authorization: Optional[str] = Header(default=None)):
     """{plans, k, ou, fiches|fiche, definition?, longueur?, lieux?, noms_du_film?, precedent?, remarques?,
-    corrections?, essai?, developper?} : le plan k (1…) du film tourné SEUL, un travail jamais recollé.
+    corrections?, essai?, developper?, lieu?, dedans?} : le plan k (1…) du film tourné SEUL, un travail jamais recollé.
     - une coupe sans `precedent` : son image dessinée et jugée (_depart_du_premier_plan) ;
     - une coupe après un plan tourné (`precedent`) : depuis sa dernière image (_depart_apres_coupe) ;
     - une suite : preparer_prolonger depuis le latent que `precedent` a gardé (V3), sinon depuis son raccord, comme
       le scénario ; la fiche du clip cite sa source, et le montage retire les images partagées (_retirer_au_montage) ;
     - un plan suivi d'une suite garde son latent (video_h3.garder_latent_relais).
     `remarques` (fautes d'image d'un essai passé) : à éviter au dessin du départ ; `corrections` : le texte du plan
-    réécrit (_corriger_plan). Ni fiche de décor ni image Google du décor. `ou` est exigé : pas de Modal par défaut."""
+    réécrit (_corriger_plan). `lieu` (1 bis, 15/10) : la plaque du lieu du plan (/video-h3/lieu, Qwen), vue d'un
+    seul point de vue, jointe au dessin du départ d'une coupe (règle des 180° : la coupe change de cadrage, pas de
+    côté) ; ni planche du décor ni image du routeur. `dedans` : son lieu d'intérieur, dit au dessin et au juge du
+    départ. `ou` est exigé : pas de Modal par défaut."""
     _h3_ou_404()
     auth(authorization)
     _garde_licence_h3()
@@ -8402,6 +8410,10 @@ async def video_h3_plan(request: Request, authorization: Optional[str] = Header(
         if noms_du_film is not None and (not isinstance(noms_du_film, list)
                                          or not all(isinstance(x, str) for x in noms_du_film)):
             raise ValueError("noms_du_film illisibles : une liste de noms.")
+        lieu = str(corps.get("lieu") or "") or None
+        if lieu:
+            video_h3.fiche_lieu_image(lieu)   # une fiche de décor qui a sa plaque, sinon 400
+        dedans = video_h3.dedans_du_corps(corps.get("dedans"))
     except (TypeError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
     precedent = str(corps.get("precedent") or "")
@@ -8457,9 +8469,9 @@ async def video_h3_plan(request: Request, authorization: Optional[str] = Header(
         else:
             if k:
                 fin_avant = await asyncio.to_thread(montage.derniere_image, video)
-                image, depart = await _depart_apres_coupe(plans, k, fiches_film, fin_avant, remarques)
+                image, depart = await _depart_apres_coupe(plans, k, fiches_film, fin_avant, remarques, lieu, dedans)
             else:
-                image, depart = await _depart_du_premier_plan(plans, k, fiches_film, remarques)
+                image, depart = await _depart_du_premier_plan(plans, k, fiches_film, remarques, lieu, dedans)
             image = await asyncio.to_thread(montage.recadrer_image, image, *video_h3.DEFINITIONS[definition])
             payload = await _payload_du_plan(plans, k, [image], commun, fiches_film, definition, lieux, corrections,
                                              corps.get("developper") is not False, False, [], notes, noms_du_film)
@@ -9797,24 +9809,81 @@ async def _image_redemandee(demande: dict) -> str:
             await asyncio.sleep(COUPE_PAUSE_S)
 
 
-async def _decor_du_texte(plans: list) -> dict:
+PLAQUE_ESSAIS = 2   # dessins de la plaque d'un lieu au plus, le juge entre chacun
+
+
+async def _decor_du_texte(plans: list, dedans: str = "", qwen: bool = False) -> dict:
     """La fiche du décor d'après le TEXTE du scénario (03/10), avant la première image :
     {"fiche": id} ; {"fiche": None, "pourquoi": …} si le film change de lieu ou si une étape
     échoue. Gratuit (chat et image du Studio). Un échec ne bloque rien : le film part comme
-    avant, la coupe gardant le lieu d'après la fin du plan d'avant."""
+    avant, la coupe gardant le lieu d'après la fin du plan d'avant.
+    `qwen` (1 bis, 15/10, /video-h3/lieu) : la plaque est dessinée par Qwen-Image 2.1 sur une toile vide (_QWEN_OU),
+    jamais par l'image du routeur, puis jugée (consigne_plaque) ; refusée PLAQUE_ESSAIS fois, ou Qwen refusé (carte
+    prise) : pas de fiche. `dedans` : le lieu d'intérieur des plans, qui nomme aussi la fiche (« the lighthouse
+    tower », le nom que les plans écrivent ; jamais un alias)."""
     try:
         lu = video_h3.lire_decor_du_texte(await _chat_du_studio(
-            video_h3.consigne_decor_du_texte([p["image_paroles"] for p in plans]), "la description du décor",
+            video_h3.consigne_decor_du_texte([p["image_paroles"] for p in plans], dedans), "la description du décor",
             modele=video_h3.MODELE_JUGE))
         if lu is None:
             return {"fiche": None, "pourquoi": "le scénario change de lieu"}
-        # La vue d'ensemble seule (03/10 : les vues d'autres côtés étaient fausses, règle des 180°).
-        vue = await _image_redemandee(video_h3.demandes_decor_du_texte(lu["description"]))
-        fiche = video_h3.fiche_creer(lu["nom"], lu["description"], "decor")
+        note = {}
+        if qwen:
+            vue, note = await _plaque_qwen(lu["description"], dedans)
+            if vue is None:
+                return dict({"fiche": None}, **note)
+        else:
+            # La vue d'ensemble seule (03/10 : les vues d'autres côtés étaient fausses, règle des 180°).
+            vue = await _image_redemandee(video_h3.demandes_decor_du_texte(lu["description"]))
+        nom = re.sub(r"^inside\s+", "", dedans)[:video_h3.FICHE_NOM_MAX] if dedans else lu["nom"]
+        fiche = video_h3.fiche_creer(nom, lu["description"], "decor")
         video_h3.fiche_poser_image(fiche["id"], video_h3.ANGLE_DEPART, vue)
     except (ValueError, HTTPException) as exc:
         return {"fiche": None, "pourquoi": str(getattr(exc, "detail", exc))}
-    return {"fiche": fiche["id"], "nom": lu["nom"]}
+    return dict({"fiche": fiche["id"], "nom": nom}, **note)
+
+
+async def _plaque_qwen(description: str, dedans: str) -> tuple:
+    """(data-URI ou None, note) : la plaque vide d'un lieu par Qwen sur toile vide, jugée ; la note dit les fautes de
+    chaque dessin (`plaques`), `juge_muet` (la plaque reste sans avis) ou `pourquoi` (refusée). HTTPException si Qwen
+    ne dessine pas (503 : carte prise) : jamais de repli sur l'image du routeur."""
+    base, refs, texte = retouche_qwen.depuis_demande_image(video_h3.demandes_decor_du_texte(description))
+    plaques = []
+    for _n in range(PLAQUE_ESSAIS):
+        vue = "data:image/png;base64," + base64.b64encode(await _qwen_image(base, refs, texte)).decode()
+        try:
+            fautes = video_h3.lire_raccord(await _chat_du_studio(
+                video_h3.consigne_plaque(description, dedans), "le contrôle de la plaque", images=[vue],
+                modele=video_h3.MODELE_JUGE))
+        except (HTTPException, ValueError) as exc:
+            log.warning("contrôle de la plaque muet : %s", getattr(exc, "detail", exc))
+            return vue, {"plaques": plaques, "juge_muet": True}
+        plaques.append(fautes)
+        if not fautes:
+            return vue, {"plaques": plaques}
+    return None, {"plaques": plaques, "pourquoi": "plaque refusée %d fois par le juge : %s"
+                  % (PLAQUE_ESSAIS, " ; ".join(plaques[-1]))}
+
+
+@app.post("/video-h3/lieu")
+async def video_h3_lieu(request: Request, authorization: Optional[str] = Header(default=None)):
+    """{plans, ou, dedans?} → {fiche, nom, plaques} | {fiche: None, pourquoi} : la fiche du lieu de ces plans (1 bis,
+    dsh3-5c, 15/10 ; propriétaire : « plaque Qwen confirmée »), une plaque vide vue d'un seul point de vue, dessinée par
+    Qwen-Image 2.1 (`ou` : maison = la carte d'ici, 0 $) et jugée. Rien ne bloque : sans fiche, le film part sans lieu.
+    `ou` est exigé : pas de Modal par défaut."""
+    _h3_ou_404()
+    auth(authorization)
+    corps = await request.json()
+    if not str(corps.get("ou") or "").strip():
+        raise HTTPException(400, "Dites où dessiner la plaque (« ou » : maison ou modal) : rien n'est choisi par défaut.")
+    ou = _ou_h3(corps)
+    try:
+        plans = video_h3.verifier_plans(corps.get("plans"))
+        dedans = video_h3.dedans_du_corps(corps.get("dedans"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _QWEN_OU.set(ou)
+    return await _decor_du_texte(plans, dedans, qwen=True)
 
 
 @app.post("/video-h3/scenario/{sid}/decor")

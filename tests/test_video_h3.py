@@ -11651,3 +11651,161 @@ def test_b_la_route_redemande_l_ambiance_et_dit_le_reste(h3, monkeypatch, sans_t
     assert r.status_code == 200, r.text
     assert not {"ambiance_interdite", "replique_apres_arret"} & set(r.json())
     assert "ambiance" not in r.json().get("redemande", "")
+
+
+# --- 1 bis, lot A (dsh3-5c, 15/10) : le lieu d'intérieur, sa plaque Qwen, et le départ dedans -------------------
+# Banc du 14/10 (images 20261014-104621) : le départ du plan 1 du phare est sorti DEHORS, au pied d'une tour de granit,
+# de jour ; « at the bottom of the stone tower » restait seul (cadre_du_depart) et le juge ne savait pas le dedans.
+DEDANS_PHARE = "inside the lighthouse tower"
+PLAN_DEDANS = {"image_paroles": "Medium shot: at the bottom of the stone tower, Oscar stands at the foot of the "
+                                "spiral staircase, then climbs it.", "enchainement": "coupe",
+               "elements": [{"nom": "Oscar", "debut": "at the foot of the spiral staircase, facing right",
+                             "mouvement": "climbs the first steps", "fin": "on the third step, facing right"}]}
+DEHORS_BANC = "The image shows the outside of a granite tower under a daytime sky: outdoors instead of inside."
+_OUI = json.dumps({"ok": True, "fautes": []})
+
+
+def test_1bis_le_texte_du_depart_dit_le_dedans_apres_le_cadre(h3):
+    v = h3.video_h3
+    phrase = v.LIEU_DEDANS % DEDANS_PHARE
+    sans = v.texte_depart(PLAN_DEDANS)
+    avec = v.texte_depart(dict(PLAN_DEDANS, dedans=DEDANS_PHARE))
+    assert phrase not in sans and "no sky" in phrase
+    assert avec.startswith(v.PREFIXE_DEPART + "Medium shot. " + phrase + " Oscar : ")
+    assert avec.replace(phrase + " ", "") == sans
+    vide = {"image_paroles": "Wide shot of the empty staircase.", "enchainement": "coupe"}
+    assert v.texte_depart(dict(vide, dedans=DEDANS_PHARE)) == v.texte_depart(vide) + " " + phrase
+    assert v.dedans_du_corps(None) == "" and v.dedans_du_corps(" inside  the lighthouse tower ") == DEDANS_PHARE
+    for mauvais in ("in the lighthouse", "inside la tour du phare et de la mer du nord", 3):
+        with pytest.raises(ValueError):
+            v.dedans_du_corps(mauvais)
+
+
+def test_1bis_un_depart_dehors_est_grave_pour_un_plan_d_interieur(h3, monkeypatch):
+    """Le juge sait le dedans ; un dehors y est grave (pas sans dedans) : dehors puis juste, le 2e dessin part ; dehors
+    trois fois, « depart_grave »."""
+    v = h3.video_h3
+    plan = dict(PLAN_DEDANS, dedans=DEDANS_PHARE)
+    assert "(e) the shot is indoors (inside the lighthouse tower)" in v.consigne_depart_conforme("x", DEDANS_PHARE)
+    assert "(e)" not in v.consigne_depart_conforme("x")
+    assert v.faute_de_depart_grave(DEHORS_BANC, plan) and not v.faute_de_depart_grave(DEHORS_BANC, PLAN_DEDANS)
+    assert not v.faute_de_depart_grave("Oscar holds the lantern in the left hand.", plan)
+
+    async def depart(corps):
+        return {"id": v.depart_poser(PNG), "image": PNG}
+    monkeypatch.setattr(h3, "_depart_redemande", depart)
+    vus = []
+
+    def juge_de(reponses):
+        reponses = iter(reponses)
+
+        async def juge(consigne, quoi="", images=None, modele=""):
+            vus.append(consigne)
+            return next(reponses)
+        return juge
+    monkeypatch.setattr(h3, "_chat_du_studio", juge_de([_non(DEHORS_BANC), _OUI]))
+    notes = []
+    asyncio.run(h3._depart_controle(plan, {"texte": "x", "plan": 1}, notes))
+    assert [x["garde"] for x in notes] == [False, True] and notes[0]["graves"] == 1
+    assert "indoors (inside the lighthouse tower)" in vus[0]
+    monkeypatch.setattr(h3, "_chat_du_studio", juge_de([_non(DEHORS_BANC)] * 3))
+    notes = []
+    asyncio.run(h3._depart_controle(plan, {"texte": "x", "plan": 1}, notes))
+    assert notes[0]["garde"] and notes[0]["depart_grave"] is True and len(notes) == 3
+
+
+PLAQUE_PHARE = ("A round stone room at the bottom of a lighthouse tower: a spiral iron staircase rises along the curved "
+                "wall on the right, a small deep window on the far wall, an oil lamp on a hook; night, warm lamplight.")
+
+
+def _plaque_prete(h3, monkeypatch, juges, qwen_panne=None):
+    """Le chat (description du décor, puis juge de la plaque) et Qwen, simulés ; l'image du routeur interdite.
+    Rend (vus, dessins)."""
+    vus, dessins, juges = [], [], list(juges)
+
+    async def chat(consigne, quoi="", images=None, modele=None):
+        vus.append((quoi, consigne, len(images or [])))
+        if quoi == "la description du décor":
+            return json.dumps({"un_seul_lieu": True, "nom": "the old tower", "description": PLAQUE_PHARE})
+        if not juges:
+            raise h3.HTTPException(503, "Le chat du Studio ne répond pas.")
+        return juges.pop(0)
+
+    async def qwen(base, refs, texte):
+        if qwen_panne:
+            raise qwen_panne
+        dessins.append((refs, texte, h3._QWEN_OU.get()))
+        return base64.b64decode(PNG)
+
+    async def routeur(demande):
+        raise AssertionError("la plaque ne passe jamais par l'image du routeur")
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    monkeypatch.setattr(h3, "_qwen_image", qwen)
+    monkeypatch.setattr(h3, "_image_du_studio", routeur)
+    return vus, dessins
+
+
+def test_1bis_la_fiche_lieu_est_une_plaque_qwen_d_interieur_au_nom_des_plans(h3, monkeypatch):
+    v = h3.video_h3
+    _autoriser(h3)
+    vus, dessins = _plaque_prete(h3, monkeypatch, [_non("A man stands by the stairs."), _OUI])
+    corps = {"plans": PLANS_PHARE, "dedans": DEDANS_PHARE, "ou": "maison"}
+    r = client(h3).post("/video-h3/lieu", headers=CLE, json=corps)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    fiche = v.fiche_lire(d["fiche"])
+    assert fiche["genre"] == "decor" and fiche["nom"] == d["nom"] == "the lighthouse tower"   # jamais un alias
+    assert v.fiche_lieu_image(d["fiche"]) and d["plaques"] == [["A man stands by the stairs."], []]
+    # Qwen sur toile vide, sur la carte d'ici, deux dessins ; le juge voit la plaque, il sait le dedans
+    assert [(refs, ou) for refs, _t, ou in dessins] == [([], "maison")] * 2
+    assert dessins[0][1].startswith(h3.retouche_qwen.TOILE) and PLAQUE_PHARE in dessins[0][1]
+    assert "The place is INDOORS: inside the lighthouse tower." in vus[0][1]
+    assert [(q, n) for q, _c, n in vus[1:]] == [("le contrôle de la plaque", 1)] * 2
+    assert "outdoors instead of inside" in vus[1][1] and PLAQUE_PHARE in vus[1][1]
+    assert client(h3).post("/video-h3/lieu", headers=CLE, json=dict(corps, ou="")).status_code == 400
+    assert client(h3).post("/video-h3/lieu", headers=CLE, json=dict(corps, dedans="in the tower")).status_code == 400
+
+
+def test_1bis_une_plaque_refusee_ou_sans_carte_ne_fait_pas_de_fiche(h3, monkeypatch):
+    """Refusée deux fois, ou Qwen refusé (carte prise) : {fiche: None, pourquoi}, aucune fiche, jamais l'image du
+    routeur. Juge muet : la plaque reste."""
+    v = h3.video_h3
+    _autoriser(h3)
+    avant = len(v.fiches_liste())
+    corps = {"plans": PLANS_PHARE, "dedans": DEDANS_PHARE, "ou": "maison"}
+    _vus, dessins = _plaque_prete(h3, monkeypatch, [_non("A man stands by the stairs."), _non("The sky shows.")])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+    assert d["fiche"] is None and "refusée 2 fois" in d["pourquoi"] and "The sky shows." in d["pourquoi"]
+    assert len(dessins) == 2
+    _plaque_prete(h3, monkeypatch, [], qwen_panne=h3.HTTPException(503, "La carte est prise."))
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+    assert d == {"fiche": None, "pourquoi": "La carte est prise."}
+    assert len(v.fiches_liste()) == avant
+    _vus, dessins = _plaque_prete(h3, monkeypatch, [])   # juge muet
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+    assert d["fiche"] and d["juge_muet"] is True and len(dessins) == 1
+
+
+def test_1bis_le_depart_du_plan_recoit_le_lieu_et_le_dedans(h3, monkeypatch, tmp_path):
+    """/video-h3/plan : la plaque et le dedans vont au dessin du départ, au plan 1 comme à une coupe ; un lieu qui
+    n'est pas un décor, ou un dedans illisible : 400, rien ne part."""
+    v = h3.video_h3
+    lieu, leila = _decor_et_leila(v)
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path, {"le contrôle de l'image de départ": [_OUI, _OUI],
+                                                                  "le contrôle du raccord": [_OUI]})
+    corps = {"plans": PLANS_PHARE, "k": 1, "ou": "modal", "developper": False, "lieu": lieu, "dedans": DEDANS_PHARE}
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=corps)
+    assert r.status_code == 200, r.text
+    assert dessins[0]["lieu"] == lieu and (v.LIEU_DEDANS % DEDANS_PHARE) in dessins[0]["texte"]
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=dict(corps, k=2, precedent="a" * 32))
+    assert r.status_code == 200, r.text
+    assert dessins[1]["lieu"] == lieu and dessins[1]["coupe"] is True and DEDANS_PHARE in dessins[1]["texte"]
+    n = len(dessins)
+    for mauvais in ({"lieu": leila}, {"lieu": "0" * 12}, {"dedans": "in the tower"}):
+        r = client(h3).post("/video-h3/plan", headers=CLE, json=dict(corps, **mauvais))
+        assert r.status_code == 400, r.text
+    assert len(dessins) == n
+    sans = dict(corps)
+    sans.pop("lieu"), sans.pop("dedans")
+    assert client(h3).post("/video-h3/plan", headers=CLE, json=sans).status_code == 200
+    assert dessins[-1]["lieu"] is None and "The scene is" not in dessins[-1]["texte"]

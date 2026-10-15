@@ -601,6 +601,32 @@ class Film:
                 self.noter(quoi, plans=restes)
         self.noter("decoupage", plans=len(self.etat["plans"]), **ligne)
         self._lieux()
+        self._fiches_lieux()
+
+    def _fiches_lieux(self):
+        """1 bis (dsh3-5c, 15/10) : dans le film des plans, la fiche de chaque lieu, une plaque Qwen faite d'après ses
+        plans (/video-h3/lieu), que le départ de chaque coupe de ce lieu reçoit (_corps_plan). Banc du 14/10 : sans
+        elle, le départ du plan 1 du phare est sorti dehors. Une route en échec ou sans fiche : « lieu_absent », et
+        le film continue sans lieu, comme avant."""
+        lieux = self.etat.get("lieux")
+        if self.chemin() != "plans" or not lieux:
+            return
+        dedans, fiches = self.etat.get("dedans") or {}, {}
+        plans = self.etat.get("plans") or []
+        for etiquette in dict.fromkeys(lieux):
+            corps = {"plans": [p for p, x in zip(plans, lieux) if x == etiquette], "ou": self.ou(),
+                     **({"dedans": dedans[etiquette]} if dedans.get(etiquette) else {})}
+            code, rendu = self.appel("POST", "/video-h3/lieu", corps)
+            fid = rendu.get("fiche") if code == 200 and isinstance(rendu, dict) else None
+            if not fid:
+                pourquoi = rendu.get("pourquoi") or rendu.get("detail") if isinstance(rendu, dict) else rendu
+                self.noter("lieu_absent", lieu=etiquette, code=code, pourquoi=str(pourquoi)[:300])
+                continue
+            fiches[etiquette] = fid
+            self.noter("lieu", lieu=etiquette, fiche=fid, nom=rendu.get("nom"),
+                       **({"plaques": rendu["plaques"]} if rendu.get("plaques") else {}),
+                       **({"juge_muet": True} if rendu.get("juge_muet") else {}))
+        self.etat["fiches_lieux"] = fiches
 
     def _lieux(self):
         """Le lieu de chaque plan, une fois après le découpage (J1 d, dsh3-14, 11/10) : le maître et les plans
@@ -623,6 +649,7 @@ class Film:
             self.noter("lieux_absents", **({"erreur": erreur} if erreur else {}))
         elif plans_seuls:
             dedans = lire_dedans(reponse, lieux)
+            self.etat["dedans"] = dedans   # 1 bis : la plaque et le départ de chaque lieu d'intérieur le disent
             self.etat["plans"], changes = dire_le_dedans(plans, lieux, dedans)
             if dedans:
                 self.noter("dedans", lieux=dedans, plans=changes)
@@ -990,6 +1017,13 @@ class Film:
             corps["remarques"] = list(remarques)
         if corrections:
             corps["corrections"] = list(corrections)
+        # 1 bis : la plaque et le lieu d'intérieur du plan k (_fiches_lieux)
+        lieux = self.etat.get("lieux") or []
+        etiquette = lieux[k] if k < len(lieux) else None
+        if (self.etat.get("fiches_lieux") or {}).get(etiquette):
+            corps["lieu"] = self.etat["fiches_lieux"][etiquette]
+        if (self.etat.get("dedans") or {}).get(etiquette):
+            corps["dedans"] = self.etat["dedans"][etiquette]
         return self._avec_lieux(corps)
 
     def _tourner_plan(self, k: int, precedent: Optional[str], remarques=(), corrections=()) -> dict:
@@ -1277,7 +1311,7 @@ def _rang(c: dict) -> tuple:
 # ni découpage, ni image de départ, ni maître, environ 5 min au lieu de 15).
 ETAPES_DEPART = ("decoupage", "maitre", "deplier", "plans", "montage")
 # Ce que chaque étape écrit dans l'état ; ce qui suit l'étape de départ est retiré de la copie.
-_PRODUITS = {"personnages": ("fiches",), "sequences": ("sequences",), "decoupage": ("plans", "lieux"),
+_PRODUITS = {"personnages": ("fiches",), "sequences": ("sequences",), "decoupage": ("plans", "lieux", "dedans", "fiches_lieux"),
              "musique_lancee": ("musique",), "maitre": ("maitres", "maitre", "maitre_choisi", "tentatives_maitre"),
              "deplier": ("clips", "tentatives_deplier"), "plans": ("clips", "tentatives_plans"),
              "montage": ("film_monte",), "agrandir": ("film_4k",), "musique": ("film",)}
