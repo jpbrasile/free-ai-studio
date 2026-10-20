@@ -7510,6 +7510,8 @@ async def _image_de_fiche(demande: dict, ou: str, genre: str, attendu: dict, por
             raise HTTPException(getattr(exc, "status_code", 502),
                                 "Juge muet à l'essai %d (%s) : rien n'est posé." % (n, detail)) from exc
         if fid:
+            if fautes:   # lot 4 : la refusée gardée pour le propriétaire, jamais posée
+                ligne["refusee"] = video_h3.fiche_garder_refusee(fid, vue or "fiche", n, graine, image)
             video_h3.fiche_noter_verdict(fid, dict(ligne, reponses=reponses, fautes=fautes, ok=not fautes))
         controle["fautes"].append(fautes)
         if not fautes:

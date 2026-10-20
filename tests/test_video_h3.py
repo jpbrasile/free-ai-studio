@@ -12360,3 +12360,60 @@ def test_lot3_la_page_propose_maison_par_defaut_pour_les_images_de_fiche(h3):
     choix = choix[:choix.index("</select>")]
     assert choix.index('value="maison"') < choix.index('value="routeur"') and "selected" in choix.split("</option>")[0]
     assert '{ou: "routeur"}' not in page and "ouFiche(" in page
+
+
+# --- Lot 4 (dsh3-09, 20/10) : la tenue d'un gros plan jugée sur ce qui se voit, les images refusées gardées ---
+
+def test_lot4_un_gros_plan_ne_juge_que_la_tenue_visible_dans_le_cadre(h3):
+    """a : appel 5 du 20/10, le prince refusé deux fois « tenue non conforme » sur visage_face (bottes et pantalon hors
+    cadre). Pour une vue au cadre « visage », la question porte sur ce qui se voit ; les vues « pied » gardent la
+    tenue entière. La clé reste `clothing` (même lecture, même faute)."""
+    v = h3.video_h3
+    for vue in ("visage_face", "visage_trois_quarts"):
+        q = v.consigne_juge_fiche("personne", {"description": HERMIONE, "tenue": ROBE, "portrait": True, "vue": vue})
+        assert ("clothing: the clothing visible in the frame (collar, neckline, shoulders, headwear) is consistent "
+                "with: %s; parts outside the frame are not judged" % ROBE) in q
+        assert "the person wears:" not in q
+    for vue in ("pied_face", "pied_trois_quarts", "photo"):
+        q = v.consigne_juge_fiche("personne", {"description": HERMIONE, "tenue": ROBE, "portrait": True, "vue": vue})
+        assert "clothing: the person wears: %s." % ROBE in q and "visible in the frame" not in q
+    attendu = {"description": HERMIONE, "tenue": ROBE, "portrait": True, "vue": "visage_face"}
+    assert v.lire_juge_fiche(_vu(clothing=False), "personne", attendu)[0] == ["tenue non conforme"]
+
+
+def test_lot4_chaque_essai_refuse_est_garde_sur_le_disque_et_jamais_pose(h3, monkeypatch):
+    """b : le propriétaire veut voir les images refusées : refusees/<vue>_e<n>_g<graine>.png dans le dossier de la
+    fiche, son chemin dans la ligne de juge.jsonl ; l'image acceptée n'y va pas, une refusée n'est jamais posée."""
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    _moteurs_prets(h3, monkeypatch, [_vu()])
+    assert c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"}).status_code == 200
+    v.fiche_poser_tenue(fid, ROBE, PNG)
+    for vue in ("visage_trois_quarts", "pied_face", "pied_trois_quarts"):
+        v.fiche_poser_tenue_vue(fid, ROBE, vue, PNG)
+    appels, _j = _moteurs_prets(h3, monkeypatch, [_vu(clothing=False), _vu()])
+    r = c.post(f"/video-h3/fiches/{fid}/tenue", headers=CLE, json={"tenue": ROBE, "ou": "maison"})
+    assert r.status_code == 200, r.text
+    dossier = v.DOSSIER_FICHES / fid
+    g1, g2 = (a[6]["graine"] for a in appels)
+    lignes = [json.loads(x) for x in (dossier / "juge.jsonl").read_text("utf-8").splitlines()]
+    essais = [x for x in lignes if x["vue"] == "visage_face"]
+    assert essais[0]["refusee"] == "refusees/visage_face_e1_g%d.png" % g1 and "refusee" not in essais[1]
+    assert (dossier / essais[0]["refusee"]).read_bytes() == base64.b64decode(PNG)
+    assert [p.name for p in (dossier / "refusees").iterdir()] == ["visage_face_e1_g%d.png" % g1]
+    assert v.fiche_tenue_vue(fid, ROBE, "visage_face")   # l'essai 2, accepté, est posé
+    # refusée à chaque essai : toutes gardées, rien de posé
+    appels, _j = _moteurs_prets(h3, monkeypatch, [_vu(one_person=False), _vu(one_person=False)])
+    r = c.post(f"/video-h3/fiches/{fid}/images/pied", headers=CLE, json={"ou": "maison"})
+    assert r.status_code == 422 and "pied" not in v.fiche_lire(fid)["images"]
+    noms = sorted(p.name for p in (dossier / "refusees").iterdir())
+    assert noms == sorted(["visage_face_e1_g%d.png" % g1] + ["pied_e%d_g%d.png" % (k, a[6]["graine"])
+                                                             for k, a in enumerate(appels, 1)])
+    # le routeur n'a pas de graine : l'heure à la place, rien n'est écrasé d'un essai à l'autre
+    tom = v.fiche_creer("le prince", "a young man of about twenty-five")["id"]
+    _moteurs_prets(h3, monkeypatch, [_vu(one_person=False), _vu()])
+    assert c.post(f"/video-h3/fiches/{tom}/images/face", headers=CLE, json={"ou": "routeur"}).status_code == 200
+    ligne = json.loads((v.DOSSIER_FICHES / tom / "juge.jsonl").read_text("utf-8").splitlines()[0])
+    assert ligne["refusee"].startswith("refusees/face_e1_") and (v.DOSSIER_FICHES / tom / ligne["refusee"]).is_file()
+    # une fiche avec des refusées se supprime entière
+    assert c.delete(f"/video-h3/fiches/{fid}", headers=CLE).status_code == 200 and not dossier.exists()

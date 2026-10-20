@@ -31,6 +31,7 @@ import logging
 import os
 import random
 import re
+import shutil
 import time
 import unicodedata
 from pathlib import Path
@@ -1865,6 +1866,10 @@ QUESTIONS_JUGE_FICHE = {
                "harness as described; true if it is not an animal.", "animal incomplet ou non conforme"),
     "text": ("there is text, a logo, a caption or a brand.", "texte sur l'image"),
 }
+# Lot 4 (20/10, appel 5 : le prince refusé deux fois « tenue non conforme » sur un gros plan, bottes et pantalon hors
+# cadre) : un gros plan n'est jugé que sur la tenue qu'il montre. Même clé, même faute.
+QUESTION_TENUE_GROS_PLAN = ("the clothing visible in the frame (collar, neckline, shoulders, headwear) is consistent "
+                            "with: %s; parts outside the frame are not judged.")
 # Le cadre attendu de chaque vue : (« visage », « pied » ou None, tête tournée attendue : True, False, ou « profil »).
 # Les vues d'une tenue (VUES_TENUE), sa photo en pied, puis les angles de la fiche (ANGLES).
 CADRES_JUGE_FICHE = {
@@ -1903,11 +1908,12 @@ def consigne_juge_fiche(genre: str, attendu: dict) -> str:
     """La consigne du juge d'une image de fiche : une question fermée par clé (cles_juge_fiche), lue par
     lire_juge_fiche."""
     cles = cles_juge_fiche(genre, attendu)
+    gros_plan = CADRES_JUGE_FICHE.get(attendu.get("vue") or "", (None, None))[0] == "visage"
     lignes = []
     for cle in cles:
         question = QUESTIONS_JUGE_FICHE[cle][0]
         if cle == "clothing":
-            question %= " ".join(str(attendu["tenue"]).split())
+            question = (QUESTION_TENUE_GROS_PLAN if gros_plan else question) % " ".join(str(attendu["tenue"]).split())
         lignes.append("%s: %s" % (cle, question))
     tete = ("This image is a reference picture for a film; the second attached image is the reference portrait of "
             "the same person. " if attendu.get("portrait") else "This image is a reference picture for a film. ")
@@ -1935,6 +1941,19 @@ def lire_juge_fiche(reponse: str, genre: str, attendu: dict) -> tuple:
                 "tête de face au lieu de 3/4" if voulu else "tête tournée au lieu de face")
             fautes.append(phrase)
     return fautes, {c: d[c] for c in cles}
+
+
+def fiche_garder_refusee(fid, vue: str, essai: int, graine, image: str) -> str:
+    """Lot 4 (20/10, le propriétaire veut voir les images refusées) : l'essai refusé gardé dans refusees/ de la fiche,
+    jamais posé comme vue ; rend son chemin relatif au dossier de la fiche. Sans graine (routeur), l'heure."""
+    octets = base64.b64decode(_image(image, "Image refusée"))
+    ext = next(e for debut, e in _EXTENSIONS.items() if octets.startswith(debut))
+    dossier = _dossier_fiche(fid) / "refusees"
+    dossier.mkdir(exist_ok=True)
+    nom = "%s_e%d_%s%s" % (vue, essai, "g%d" % graine if graine is not None else
+                           time.strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(2).hex(), ext)
+    (dossier / nom).write_bytes(octets)
+    return "refusees/" + nom
 
 
 def fiche_noter_verdict(fid, ligne: dict) -> None:
@@ -2304,9 +2323,7 @@ def fiche_objet_clef(nom: str, collisions=None) -> dict:
 def fiche_supprimer(fid) -> None:
     dossier = _dossier_fiche(fid)
     fiche_lire(fid)
-    for f in dossier.iterdir():
-        f.unlink()
-    dossier.rmdir()
+    shutil.rmtree(dossier)   # refusees/ comprise (lot 4)
 
 
 def _angle(angle: str) -> str:
