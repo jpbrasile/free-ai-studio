@@ -42,6 +42,17 @@ vues, puis les juge.
 - **Vues de face.** Elles gardent le chemin d'avant : le portrait et la photo de tenue sont joints.
 - **Où.** Avec le routeur, ni la LoRA ni le recadrage. Chez Modal, jamais.
 
+**Validée le 20/10** sur trois fiches (le prince, dame Morgane, Hermione), en choisissant à l'œil sur planche contact :
+
+- **3/4.** LoRA v2 à 60°, force 0,9. Les vues retenues tournent le corps et la tête, du même côté pour les trois
+  personnages.
+- **Gros plan.** Toujours à partir du buste recadré. Sans recadrage, la LoRA garde le cadre de la photo en pied, et on
+  obtient un plan à la taille, pas un gros plan.
+- **Graine.** C'est elle qui décide. Avec les mêmes graines (11, 7, 123), une vue tourne franchement, une autre à
+  peine, une troisième part de l'autre côté. D'où 3 essais par vue.
+- **Ratés.** 3 dessins sur 17 étaient ratés (une tête de mannequin, un fond bruité, un objet sans personne). Les 3
+  essais par vue suffisent à les écarter.
+
 ## Poser un fichier retenu
 
 Une image choisie à la main se pose sans dessin ni juge :
