@@ -872,13 +872,16 @@ def consigne_images(mode: str, plans: int, duree_s: float) -> str:
     return ""
 
 
-_CONSIGNE_DE_L_IMAGE = re.compile(r"^\s*Photo réaliste,.*?la scène\s*:\s*")
-_AMELIORATIONS = re.compile(r"\s*Améliorations demandées\s*:.*$", re.S)
+# Lot 9 (20/10) : les préfixes et les améliorations sont en anglais ; un scénario gardé avant garde les anciens, en
+# français : les deux se lisent.
+_CONSIGNE_DE_L_IMAGE = re.compile(r"^\s*(?:Photo réaliste,.*?la scène|Realistic photo,.*?of the scene)\s*:\s*")
+_AMELIORATIONS = re.compile(r"\s*(?:Améliorations demandées|Requested changes)\s*:.*$", re.S)
 
 
 def _description_pour_h3(texte) -> str:
     """Ce que l'image montre, sans ce qui ne s'adressait qu'au modèle d'image : le préfixe technique
-    (PREFIXE_DEPART, PREFIXE_FIN, ceux de la page) et les améliorations demandées, en français."""
+    (PREFIXE_DEPART, PREFIXE_FIN, ceux de la page) et les améliorations demandées, en anglais ou, dans un scénario
+    d'avant le lot 9, en français."""
     t = _AMELIORATIONS.sub("", _CONSIGNE_DE_L_IMAGE.sub("", " ".join(str(texte or "").split())))
     return t.strip()
 
@@ -1157,7 +1160,7 @@ def texte_image(texte: str, ameliorations=()) -> str:
     if len(ajouts) > AMELIORATIONS_MAX:
         raise ValueError("Dix améliorations au plus : reportez les premières dans la description.")
     if ajouts:
-        t += " Améliorations demandées : " + " ; ".join(ajouts) + "."
+        t += " Requested changes: " + "; ".join(ajouts) + "."
     if len(t) > 2000:
         raise ValueError("Description d'image trop longue (2 000 caractères au plus).")
     return t
@@ -1171,13 +1174,13 @@ PHOTOS_IMAGE_MAX = 14   # le routeur (Gemini 3.1 Flash Lite Image) n'en prend pa
 # ni à moitié cachés, car le modèle vidéo les perd (plan 2 du 28/09, CADRAGE).
 # « S'il y a » : dit « les autres personnes », la consigne en a ajouté derrière un
 # portrait sur fond uni (essai du 28/09).
-FIGURANTS_IMAGE = ("S'il y a d'autres personnes que celles décrites (passants, clients), elles restent à distance, "
-                   "au second plan, jamais au premier plan, au bord de l'image ou à moitié cachées ; "
-                   "peu d'objets au premier plan.")
+FIGURANTS_IMAGE = ("If there are other people than those described (passers-by, customers), they stay at a distance, "
+                   "in the background, never in the foreground, at the edge of the image or half hidden; "
+                   "few objects in the foreground.")
 # 03/10, quatrième story-board du « Jardin de verre » : le juge voyait le défaut (un meuble ajouté
 # au plan 7, Mila disparue à la fin du plan 5), mais le second dessin, demandé à l'identique, le
 # refaisait. Le redessin reçoit les fautes du juge ; la description de l'image n'en garde rien.
-CONSIGNE_A_EVITER = "Un premier dessin de cette image avait ces fautes, à ne pas refaire : %s. "
+CONSIGNE_A_EVITER = "A first drawing of this image had these faults, do not repeat them: %s. "
 A_EVITER_MAX = 6
 
 
@@ -1193,11 +1196,11 @@ def _data_url(b64: str) -> str:
 # le ciel), le télescope est passé à droite et la soucoupe posée a disparu. Essai réel du
 # 02/10 avec cette consigne, deux images : soucoupe à droite et télescope à gauche gardés,
 # cadrage changé. Gabarit de Google : « change only… Keep everything else… exactly the same ».
-CONSIGNE_COUPE = ("L'image jointe %d est la dernière image du plan précédent : ceci est une COUPE vers le plan "
-                  "suivant, au même endroit et au même instant. Garder exactement le même lieu, la même lumière, "
-                  "le même style, et chaque objet du décor à la même place dans le lieu (ce qui est à gauche reste à "
-                  "gauche, ce qui est à droite reste à droite, rien n'apparaît ni ne disparaît) ; seuls le cadrage, "
-                  "l'angle de la caméra et la pose des personnes changent, comme la description le dit. ")
+CONSIGNE_COUPE = ("Attached image %d is the last image of the previous shot: this is a CUT to the next shot, at "
+                  "the same place and the same instant. Keep exactly the same place, the same light, the same "
+                  "style, and every object of the setting at the same place in it (what is on the left stays on the "
+                  "left, what is on the right stays on the right, nothing appears or disappears); only the framing, "
+                  "the camera angle and the people's poses change, as the description says. ")
 # Le décor a sa fiche (02/10, propriétaire : « les coupes doivent changer drastiquement
 # l'image par rapport à celle de fin […] le décor doit avoir son id image pour la
 # consistance »). Film 4, plan 2 : refait depuis la dernière image du plan 1, un gros
@@ -1206,34 +1209,34 @@ CONSIGNE_COUPE = ("L'image jointe %d est la dernière image du plan précédent 
 # (plan 1), contre un autre mur ou au premier plan (plans 3, 4, 6) — « le fauteuil se
 # balade », « le canapé aurait dû faire partie du décor id » (propriétaire). Les meubles
 # sont nommés ici, et décrits dans la fiche (consigne_decor_du_texte).
-CONSIGNE_LIEU = ("L'image jointe %d est le DÉCOR du film, vide de personnes : c'est le même lieu, avec les mêmes "
-                 "bâtiments, le même sol, la même lumière et chaque élément fixe à la même place (ce qui est à "
-                 "gauche reste à gauche, rien n'apparaît ni ne disparaît) ; les MEUBLES (canapé, fauteuil, table, "
-                 "étagère…) sont exactement ceux du décor, même forme, même taille, même couleur, à la même place "
-                 "contre les mêmes murs : aucun n'est ajouté, retiré, déplacé ni remplacé. Les personnes et les "
-                 "objets se placent comme la description le dit. La caméra reste du côté d'où le décor est vu "
-                 "(règle des 180°) : seul ce que le décor montre peut être à l'image, jamais le côté qui est "
-                 "derrière elle. ")
+CONSIGNE_LIEU = ("Attached image %d is the SETTING of the film, empty of people: it is the same place, with the same "
+                 "buildings, the same ground, the same light and every fixed element at the same place (what is on "
+                 "the left stays on the left, nothing appears or disappears); the FURNITURE (sofa, armchair, table, "
+                 "shelf…) is exactly that of the setting, same shape, same size, same colour, at the same place "
+                 "against the same walls: none is added, removed, moved or replaced. The people and the objects "
+                 "are placed as the description says. The camera stays on the side from which the setting is seen "
+                 "(180-degree rule): only what the setting shows can be in the image, never the side behind the "
+                 "camera. ")
 # Les images de départ faites avant le tournage (03/10) : une coupe reçoit aussi l'image de la
 # coupe d'avant, pour le lieu seulement — l'action a pu changer les objets entre les deux.
-CONSIGNE_MEUBLES = ("L'image jointe %d est une image antérieure du même film, dans ce lieu : les murs, les fenêtres, "
-                    "les portes et les MEUBLES y sont tels qu'ils doivent rester (même forme, taille, couleur et "
-                    "place) ; les personnes et les objets, eux, suivent la description, pas cette image. ")
+CONSIGNE_MEUBLES = ("Attached image %d is an earlier image of the same film, in this place: the walls, the windows, "
+                    "the doors and the FURNITURE are as they must stay (same shape, size, colour and place); the "
+                    "people and the objects, however, follow the description, not this image. ")
 # 03/10, « la multiview est fausse », puis « on construira un décor 3d plus tard » (propriétaire) :
 # l'image du Studio ne sait pas tourner autour d'un lieu (vues demandées une à une : trois fois le
 # même mur). Plus de planche du décor ; la coupe change de valeur de plan ou d'angle sans passer
 # derrière la caméra de la vue d'ensemble (règle des 180°).
-CONSIGNE_COUPE_LIEU = ("Ceci est une COUPE : le cadrage et l'angle de la caméra sont NETTEMENT différents de ceux du "
-                       "plan précédent (une autre valeur de plan, un autre angle du même côté), comme la description "
-                       "le dit. ")
+CONSIGNE_COUPE_LIEU = ("This is a CUT: the framing and the camera angle are CLEARLY different from those of the "
+                       "previous shot (another shot size, another angle from the same side), as the description "
+                       "says. ")
 # 03/10, « Le jardin de verre », plan 2 : avec la fiche du décor, la coupe n'avait plus la
 # dernière image du plan 1 ; le pot, haut et cylindrique près de Mila, est revenu en coupe
 # basse devant un autre canapé. Propriétaire : une coupe part « des fiches et du plan final,
 # mais avec un autre angle de vue ». Le décor donne le lieu, la dernière image l'instant.
-CONSIGNE_ETAT_COUPE = ("L'image jointe %d est la dernière image du plan précédent : elle donne l'ÉTAT du lieu à cet "
-                       "instant — où est chaque objet dans la pièce par rapport aux meubles et aux murs, sa forme, sa "
-                       "taille, sa couleur, ce qu'il contient, et où sont les personnes. La nouvelle image montre ce "
-                       "même instant, tout cela inchangé ; seuls le cadrage et l'angle de la caméra changent. ")
+CONSIGNE_ETAT_COUPE = ("Attached image %d is the last image of the previous shot: it gives the STATE of the place at "
+                       "this instant — where each object is in the room relative to the furniture and the walls, its "
+                       "shape, its size, its colour, what it contains, and where the people are. The new image shows "
+                       "this same instant, all of that unchanged; only the framing and the camera angle change. ")
 RACCORD_ESSAIS = 2   # une image de coupe au faux raccord est redessinée une fois, puis le film s'arrête
 
 
@@ -1413,7 +1416,7 @@ def reformuler_depart(texte: str, reponse: str, noms=()) -> str:
     """La description redite par le chat, préfixe de départ gardé ; `texte` si la réponse est vide, hors sujet, ou si
     elle perd un nom de fiche `noms` (revue W2b)."""
     corps = str(texte or "")
-    prefixe = PREFIXE_DEPART if corps.startswith(PREFIXE_DEPART) else ""
+    prefixe = next((p for p in (PREFIXE_DEPART, PREFIXE_DEPART_AVANT_LOT9) if corps.startswith(p)), "")
     redite = " ".join(str(reponse or "").split()).strip("\"'« »")
     if not redite or len(redite) > 3 * max(len(corps), 200) or _nom_perdu(corps, redite, noms):
         return corps
@@ -1459,20 +1462,20 @@ def demande_image(texte: str, ameliorations=(), fiches=(), decor=None, tenues=No
         if tenue:
             urls.append(_data_url(tenue))
         n = len(photos)
-        qui = {"objet": "l'objet", "pose": "la pose des mains"}.get(fiche.get("genre"), "la personne")
-        presentation.append("%s est %s des images jointes %d à %d" % (fiche["nom"], qui, n + 1, n + len(urls))
-                            if len(urls) > 1 else "%s est %s de l'image jointe %d" % (fiche["nom"], qui, n + 1))
+        qui = {"objet": "the object", "pose": "the hand pose"}.get(fiche.get("genre"), "the person")
+        presentation.append("%s is %s in attached images %d to %d" % (fiche["nom"], qui, n + 1, n + len(urls))
+                            if len(urls) > 1 else "%s is %s in attached image %d" % (fiche["nom"], qui, n + 1))
         if tenue:
-            presentation[-1] += ", vêtue exactement comme sur l'image jointe %d" % (n + len(urls))
+            presentation[-1] += ", dressed exactly as in attached image %d" % (n + len(urls))
         photos += urls
     # Les photos d'une fiche peuvent montrer plusieurs tenues : celle de la
     # description l'emporte (essai du 28/09 : photos en sweat et en débardeur).
-    tete = ("; ".join(presentation) + " (mêmes visage et coiffure ; même tenue, sauf si la description en "
-            "donne une). Chaque personne apparaît une seule fois. "
+    tete = ("; ".join(presentation) + " (same face and hairstyle; same clothing, unless the description gives "
+            "one). Each person appears only once. "
             # 03/10, « Le phare » : deux images de départ sur deux avaient une silhouette floue au
             # fond, que H3 a faite second Oscar (le juge : « Oscar apparaît dédoublé »).
-            "Personne d'autre à l'image : ni passant, ni figurant, ni silhouette au fond, sauf si la "
-            "description en demande. ") if photos else ""
+            "Nobody else in the image: no passer-by, no extra, no silhouette in the background, unless the "
+            "description asks for one. ") if photos else ""
     lieu_rang = None   # la plaque du lieu : <image1> de Qwen (retouche_qwen.depuis_demande_image)
     if lieu:
         photos.append(fiche_lieu_image(lieu))
@@ -1498,9 +1501,9 @@ def demande_image(texte: str, ameliorations=(), fiches=(), decor=None, tenues=No
         if coupe:   # `decor` est la dernière image du plan tourné juste avant (02/10)
             tete += CONSIGNE_COUPE % len(photos)
         else:
-            tete += ("L'image jointe %d est le plan précédent : garder le même univers, la même lumière et le même "
-                     "style ; l'endroit précis, le cadrage et la place des personnes suivent la description, et si "
-                     "elle dit le même endroit, garder aussi le même décor et les mêmes enseignes. " % len(photos))
+            tete += ("Attached image %d is the previous shot: keep the same world, the same light and the same "
+                     "style; the precise place, the framing and the people's places follow the description, and if "
+                     "it says the same place, also keep the same setting and the same signs. " % len(photos))
     if retouche:   # une image du maître (04/10), redessinée d'après les fiches (CONSIGNE_RETOUCHE)
         octets = depart_lire(retouche)
         genre = next(g for debut, g in _EXTENSIONS.items() if octets.startswith(debut))
@@ -1514,7 +1517,7 @@ def demande_image(texte: str, ameliorations=(), fiches=(), decor=None, tenues=No
     if len(photos) > PHOTOS_IMAGE_MAX:
         raise ValueError("Quatorze photos au plus sur une image (fiches et plan précédent) : retirez un personnage.")
     if fautes:
-        tete += CONSIGNE_A_EVITER % " ; ".join(fautes)
+        tete += CONSIGNE_A_EVITER % "; ".join(fautes)
     demande = {"prompt": tete + description + " " + FIGURANTS_IMAGE, "n": 1, "size": TAILLE_IMAGE_DEMANDEE}
     if photos:
         demande["image_reference"] = photos
@@ -3884,7 +3887,9 @@ def hors_champ(etat: str) -> bool:
     return any(f" {_norme_replique(h)} " in t for h in HORS_CHAMP + _HORS_CHAMP_DEDANS)
 
 
-PREFIXE_DEPART = "Photo réaliste, cadrage paysage 16:9, image nette, début de la scène : "
+PREFIXE_DEPART = "Realistic photo, 16:9 landscape framing, sharp image, start of the scene: "
+# Le préfixe d'avant le lot 9 (20/10), encore dans les scénarios gardés : reformuler_depart le reconnaît aussi.
+PREFIXE_DEPART_AVANT_LOT9 = "Photo réaliste, cadrage paysage 16:9, image nette, début de la scène : "
 _PAROLES_ENTRE_GUILLEMETS = re.compile(r"«[^»]*»|\"[^\"]*\"")
 _VERBE_DE_PAROLE = re.compile(r"\s*(?:,\s*)?(?:\bet\s+)?\b(?:dit|demande|crie|murmure|chuchote|répond)\s*:\s*",
                               re.IGNORECASE)
@@ -3981,7 +3986,7 @@ def cadre_du_depart(texte: str, noms: list) -> str:
 
 # L'image de FIN d'un plan (03/10, propriétaire : « image de début + script = image de fin ») :
 # l'image de début jointe, le texte du plan sans ses répliques, et l'état « fin » du tableau.
-PREFIXE_FIN = "Photo réaliste, cadrage paysage 16:9, image nette, fin de la scène : "
+PREFIXE_FIN = "Realistic photo, 16:9 landscape framing, sharp image, end of the scene: "
 # « Le robot perdu », film 5, 04/10 : le maître part de la seule image du plan 1, où Pixel n'est pas ;
 # H3 l'a inventé d'après son nom (« robot blanc cubique » au lieu de la sphère de métal de sa fiche),
 # et chaque plan déplié en partirait. L'image du maître est redessinée d'après les fiches.
@@ -3990,19 +3995,20 @@ PREFIXE_FIN = "Photo réaliste, cadrage paysage 16:9, image nette, fin de la sc�
 # « Le robot perdu », 04/10, plan 6 : Pixel, petit robot rond sur sa fiche, était un grand humanoïde dans
 # le maître ; « à la même taille » contredisait « proportions des photos », et trois dessins l'ont gardé
 # humanoïde. La place et l'orientation restent ; la taille et la forme sont celles des photos.
-CONSIGNE_RETOUCHE = ("L'image jointe %d est l'image à reprendre : garder son cadrage, sa caméra, son décor, sa "
-                     "lumière, ses objets, et la place et l'orientation de chaque personnage. Un personnage qui ne "
-                     "ressemble pas à ses photos est remplacé ENTIER par celui des photos — tête, corps, "
-                     "proportions, matière, couleurs, visage, tenue — à la même place, tourné du même côté, à SA "
-                     "taille et dans SA forme, celles des photos, même si l'ancien était plus grand ou d'une autre "
-                     "forme : rien de l'ancien ne reste. Rien d'autre n'est ajouté ni retiré. ")
+CONSIGNE_RETOUCHE = ("Attached image %d is the image to redo: keep its framing, its camera, its setting, its "
+                     "light, its objects, and each character's place and orientation. A character who does not "
+                     "look like their photos is replaced WHOLE by the one in the photos — head, body, proportions, "
+                     "material, colours, face, clothing — at the same place, facing the same way, at ITS OWN size "
+                     "and in ITS OWN shape, those of the photos, even if the old one was taller or shaped "
+                     "differently: nothing of the old one remains. Nothing else is added or removed. ")
 # Ce que la retouche reçoit comme description : qui reconnaître, jamais l'action du plan (qui se dessinerait).
-TEXTE_RETOUCHE = ("Personnages à reconnaître dans l'image à reprendre : %s. C'est l'instant de cette image, ni "
-                  "avant ni après : aucun objet, aucun geste, aucun regard nouveau. ")
+TEXTE_RETOUCHE = ("Characters to recognise in the image to redo: %s. This is the instant of this image, neither "
+                  "before nor after: no new object, no new gesture, no new gaze. ")
 # « Le robot perdu », 04/10, plan 6 : la lampe torche allumée dans l'image du maître, alors que le plan la
 # veut éteinte au début (son tableau : « switched off ») ; deux clips l'ont gardée allumée, refusés par le
 # juge. L'état de départ de chaque élément est l'instant même de l'image, pas l'action : la retouche le suit.
-ETATS_RETOUCHE = "À cet instant, chaque élément est exactement dans cet état, même si l'image à reprendre le montre autrement : %s "
+ETATS_RETOUCHE = ("At this instant, each element is exactly in this state, even if the image to redo shows it "
+                  "otherwise: %s ")
 ETATS_RETOUCHE_MAX = 900
 
 
@@ -4121,10 +4127,10 @@ def lire_developpe(reponse: str, original: str, noms: list, elements=()) -> str:
     return t
 
 
-CONSIGNE_FIN = ("L'image jointe %d est la PREMIÈRE image de ce plan. Dessine sa DERNIÈRE image, une fois faite "
-                "l'action décrite : même lieu, même caméra, même cadrage, même lumière ; mêmes personnes et mêmes "
-                "objets aux mêmes places, sauf ce que l'action change (ce qui naît pendant le plan est là, ce qui "
-                "part n'y est plus, chacun dans la pose et à la place de la fin). ")
+CONSIGNE_FIN = ("Attached image %d is the FIRST image of this shot. Draw its LAST image, once the described action "
+                "is done: same place, same camera, same framing, same light; the same people and the same objects "
+                "at the same places, except what the action changes (what appears during the shot is there, what "
+                "leaves is gone, each one in the pose and at the place of the end). ")
 
 
 def texte_fin(plan: dict) -> str:
@@ -4135,7 +4141,7 @@ def texte_fin(plan: dict) -> str:
     texte = sans_paroles(plan.get("image_paroles") or "").strip()
     if not restes:
         return PREFIXE_FIN + texte
-    return PREFIXE_FIN + texte + " À la fin : " + " ".join(f"{e['nom']} : {e['fin']}." for e in restes)
+    return PREFIXE_FIN + texte + " At the end: " + " ".join(f"{e['nom']} : {e['fin']}." for e in restes)
 
 
 def elements_a_la_fin(elements) -> list:
@@ -7350,8 +7356,8 @@ function lireFichier(f){
 const IMAGES = {premiere: null, derniere: null};
 const RETOUCHEE = {premiere: false, derniere: false};
 const PREFIXE = {
-  premiere: "Photo réaliste, cadrage paysage 16:9, image nette, début de la scène : ",
-  derniere: "Photo réaliste, cadrage paysage 16:9, image nette, même personnage et même décor, fin de la scène : "};
+  premiere: "Realistic photo, 16:9 landscape framing, sharp image, start of the scene: ",
+  derniere: "Realistic photo, 16:9 landscape framing, sharp image, same character and same setting, end of the scene: "};
 
 function sansParoles(t){
   // La description de l'image n'a que faire des répliques entre guillemets.

@@ -77,8 +77,13 @@ planche, photo et vues de tenue, plaque et vue d'un décor), pour le juge et pou
 - **Animal** : un animal est une fiche « objet » à vues, sans champ à part. Sa planche dit, sous condition : « If the
   object is an animal: exactly four views of the same animal, each whole from ears to hooves, the second a strict
   side profile of its whole flank. »
-- **Pas encore fait** : les images de départ, de coupe et de fin d'un film (`demande_image`) sont encore en
-  français. Elles sont prévues au lot 9, avant tout plan H3.
+- **Images d'un film (lot 9)** : les images de départ, de coupe et de fin (`demande_image`, `PREFIXE_DEPART`,
+  `PREFIXE_FIN`, `CONSIGNE_COUPE`, `CONSIGNE_LIEU`, `CONSIGNE_RETOUCHE`, `CONSIGNE_FIN`…) sont en anglais, ainsi que
+  le préfixe de la page. Les lecteurs (`_CONSIGNE_DE_L_IMAGE`, `_AMELIORATIONS`, `reformuler_depart`,
+  `retouche_qwen._JOINTE`) lisent les deux langues : un scénario d'avant le lot, avec son préfixe français et ses
+  « images jointes 1 à 2 », se lit encore (`test_lot9_un_scenario_d_avant_le_lot_se_lit_encore`).
+- **Encore en français** : la demande d'image de `tour360.py` (« Ajoute à cette photo de %s une seule personne… »),
+  hors du lot 9.
 
 ## Plaque d'un lieu refusée ou non jugée
 

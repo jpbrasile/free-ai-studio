@@ -7535,7 +7535,7 @@ async def _photo_de_tenue(fid: str, tenue: str, ou: str = None, faites: list = N
         demande, _ = video_h3.demande_image(video_h3.texte_photo_tenue(tenue), [], [fid])
         image = await _image_du_studio(demande)
     else:
-        # Pas demande_image : elle présente la fiche par son nom (« Hermione est la personne de l'image jointe 1 »),
+        # Pas demande_image : elle présente la fiche par son nom (« Hermione is the person in attached image 1 »),
         # contre la règle h3-syntaxe (un personnage ne se nomme pas dans la demande d'image). Le portrait seul,
         # en pied cadrée en hauteur comme les vues.
         portrait = video_h3.fiche_image_data_url(fid, video_h3.ANGLE_DEPART)

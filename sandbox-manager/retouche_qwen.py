@@ -195,7 +195,9 @@ def masque_rectangle(largeur: int, hauteur: int, boite) -> bytes:
 # de l'image du Studio.
 TOILE = ("<image1> is an empty canvas that only gives the size of the picture: paint a complete new photograph "
          "over the whole of it, nothing of the canvas remains. ")
-_JOINTE = re.compile(r"(l'|L')?(images?) jointes? (\d+)(?: à (\d+))?")
+# Lot 9 (20/10) : la demande est en anglais (« attached image 3 », « attached images 1 to 2 ») ; une demande gardée
+# d'avant le lot reste en français (« l'image jointe 3 », « images jointes 1 à 2 »). Les deux se lisent.
+_JOINTE = re.compile(r"(?:(?:l'|L')?images? jointes?|[Aa]ttached images?) (\d+)(?:( à | to )(\d+))?")
 
 
 def _png_uni(largeur: int, hauteur: int, gris: int = 24) -> bytes:
@@ -227,8 +229,8 @@ def depuis_demande_image(demande: dict, lieu=None, taille=None) -> tuple:
         raise ValueError("Trop de photos pour Qwen (%d au plus)." % REFERENCES_MAX)
 
     def nommer(m):
-        debut = "<image%d>" % rang(int(m.group(3)))
-        return debut + (" à <image%d>" % rang(int(m.group(4))) if m.group(4) else "")
+        debut = "<image%d>" % rang(int(m.group(1)))
+        return debut + (m.group(2) + "<image%d>" % rang(int(m.group(3))) if m.group(3) else "")
     return base, refs, tete + _JOINTE.sub(nommer, str(demande.get("prompt") or ""))
 
 

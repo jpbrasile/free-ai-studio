@@ -907,7 +907,7 @@ def test_l_image_du_studio_passe_par_le_routeur(h3, monkeypatch):
     assert vu["url"].endswith("/v1/images/generations")
     # Les figurants restent loin : le modèle vidéo perd ce qui est proche (28/09).
     assert vu["json"] == {"prompt": "une rue mouillée " + h3.video_h3.FIGURANTS_IMAGE, "n": 1, "size": "1664x960"}
-    assert "jamais au premier plan" in h3.video_h3.FIGURANTS_IMAGE
+    assert "never in the foreground" in h3.video_h3.FIGURANTS_IMAGE
     assert r.json()["texte"] == "une rue mouillée"
     assert vu["headers"]["Authorization"] == "Bearer cle-routeur-de-test"
 
@@ -1058,7 +1058,7 @@ def test_le_refus_des_regles_du_maitre_rend_ses_images_de_depart(h3, monkeypatch
 def test_le_client_fait_refaire_l_image_en_disant_ce_qui_change(h3, monkeypatch):
     v = h3.video_h3
     assert v.texte_image(" une rue ", [" plus  de pluie ", "", "un nom lisible"]) == (
-        "une rue Améliorations demandées : plus de pluie ; un nom lisible.")
+        "une rue Requested changes: plus de pluie; un nom lisible.")
     with pytest.raises(ValueError):
         v.texte_image("x", "pas une liste")
     with pytest.raises(ValueError, match="Dix"):
@@ -1069,7 +1069,7 @@ def test_le_client_fait_refaire_l_image_en_disant_ce_qui_change(h3, monkeypatch)
                         _FauxRouteur(200, {"data": [{"url": "data:image/png;base64," + PNG}]}, vu))
     r = client(h3).post("/video-h3/image", headers=CLE, json={"texte": "une rue", "ameliorations": ["la nuit"]})
     assert r.status_code == 200
-    assert r.json()["texte"] == "une rue Améliorations demandées : la nuit."
+    assert r.json()["texte"] == "une rue Requested changes: la nuit."
     assert vu["json"]["prompt"] == r.json()["texte"] + " " + h3.video_h3.FIGURANTS_IMAGE
     html = client(h3).get("/video-h3").text
     for nom in ("premiere", "derniere"):
@@ -2778,19 +2778,19 @@ def test_le_film_se_simule_en_images_debut_et_fin_sans_rien_tourner(h3, monkeypa
     assert len(demandes) == 7 and not any("Pousse" in d for d in demandes)
     assert sum(v.CONSIGNE_FIN.split("%d")[1][:40] in d for d in demandes) == 4
     assert v.CONSIGNE_COUPE % 2 in demandes[4] and v.CONSIGNE_COUPE % 2 in demandes[5]
-    assert "fin de la scène" in demandes[3] and "a crystal sprout : at the centre, grown." in demandes[3]
+    assert "end of the scene" in demandes[3] and "a crystal sprout : at the centre, grown." in demandes[3]
     # 03/10, propriétaire : l'image de fin a aussi les photos des fiches présentes à la fin
     # (Mila, l'objet clef), jamais celles des absents (Mila n'est pas au plan 2).
-    assert "Mila est la personne" in demandes[1] and "the pot est l'objet" in demandes[1]
-    assert "Mila" not in demandes[3].split(".")[0] and "the pot est l'objet" in demandes[3]
+    assert "Mila is the person" in demandes[1] and "the pot is the object" in demandes[1]
+    assert "Mila" not in demandes[3].split(".")[0] and "the pot is the object" in demandes[3]
     # Point 5 (09/10) : la pousse, nommée et hors champ au début du plan 2, a sa carte, jointe à la fin du plan 2.
-    assert photos[1] >= 3 and photos[3] >= 3 and "a crystal sprout est l'objet" in demandes[3]
+    assert photos[1] >= 3 and photos[3] >= 3 and "a crystal sprout is the object" in demandes[3]
     # 03/10, quatrième story-board : le redessin reçoit les fautes du juge, pas le premier dessin ;
     # la description de l'image (celle qui passe à H3 et au juge) n'en garde rien.
     assert v.CONSIGNE_A_EVITER % "une autre bibliothèque" in demandes[2]
     assert v.CONSIGNE_A_EVITER % "le pot a changé de forme" in demandes[5]
-    assert not any("à ne pas refaire" in demandes[k] for k in (0, 1, 3, 4, 6))
-    assert not any("à ne pas refaire" in (x.get("description_fin", "") + x.get("description_depart", ""))
+    assert not any("do not repeat them" in demandes[k] for k in (0, 1, 3, 4, 6))
+    assert not any("do not repeat them" in (x.get("description_fin", "") + x.get("description_depart", ""))
                    for x in lignes)
     # Le juge de la fin compare au décor quand il y en a un ; un gros plan n'est pas un manque.
     assert "Image 3 is the empty set" in v.consigne_controle_fin("x", avec_decor=True)
@@ -3184,7 +3184,7 @@ def test_la_description_de_depart_suit_le_tableau_sans_les_repliques(h3):
     assert v.texte_depart(capsule) == (v.PREFIXE_DEPART + "Wide shot, night. In the garden. "
                                        "Leila : in the center foreground, standing, facing the camera.")
     demande, _ = v.demande_image("x", decor=v.depart_poser(PNG), coupe=True)
-    assert v.CONSIGNE_COUPE % 1 in demande["prompt"] and "dernière image du plan précédent" in demande["prompt"]
+    assert v.CONSIGNE_COUPE % 1 in demande["prompt"] and "last image of the previous shot" in demande["prompt"]
 
 
 def test_une_coupe_apres_un_plan_tourne_part_de_sa_derniere_image(h3, monkeypatch, tmp_path, sans_regles):
@@ -4476,8 +4476,8 @@ def test_1_l_image_du_studio_joint_toutes_les_photos_des_personnages(h3, monkeyp
     r = client(h3).post("/video-h3/image", headers=CLE, json={
         "texte": "Un café bondé", "ameliorations": ["le nom du café lisible"], "fiches": [lea, james]})
     assert r.status_code == 200, r.text
-    assert vu["json"]["prompt"].startswith("Léa est la personne des images jointes 1 à 2; James est la "
-                                           "personne de l'image jointe 3 (mêmes visage")
+    assert vu["json"]["prompt"].startswith("Léa is the person in attached images 1 to 2; James is the "
+                                           "person in attached image 3 (same face")
     assert len(vu["json"]["image_reference"]) == 3
     # La description rendue (celle qui passe à H3) ne présente pas les photos.
     assert r.json()["texte"].startswith("Un café bondé") and "jointe" not in r.json()["texte"]
@@ -4700,7 +4700,7 @@ def test_le_depliage_retouche_l_image_du_maitre_d_apres_les_fiches(h3, monkeypat
     assert len(demandes) == 2 and len(qwen) == 2
     assert ret["3"].startswith("aucun personnage")
     # La remarque du juge du maître est à éviter dès le premier dessin ; celle du contrôle, au suivant.
-    assert "image à reprendre" in demandes[0]["prompt"] and "Leila en double" in demandes[0]["prompt"]
+    assert "image to redo" in demandes[0]["prompt"] and "Leila en double" in demandes[0]["prompt"]
     refs, texte = qwen[0]
     assert "Pixel est cubique" in texte and "Leila en double" not in texte
     assert texte.startswith("Leila is the character of <image2>.") and len(refs) == 1   # sa photo, pas de planche
@@ -4823,7 +4823,7 @@ def test_la_retouche_donne_au_personnage_la_taille_et_la_forme_de_ses_photos(h3)
     """« Le robot perdu », 04/10, plan 6 : Pixel (petit robot rond) était un grand humanoïde dans le maître ;
     « à la même taille » l'a gardé humanoïde en trois dessins, et le clip a suivi son image de départ."""
     v = h3.video_h3
-    assert "même taille" not in v.CONSIGNE_RETOUCHE and "SA taille" in v.CONSIGNE_RETOUCHE
+    assert "same size" not in v.CONSIGNE_RETOUCHE and "ITS OWN size" in v.CONSIGNE_RETOUCHE
     assert "same size" not in h3.retouche_qwen.consigne([("Pixel", 1)])
     assert "ITS OWN size and shape" in h3.retouche_qwen.consigne([("Pixel", 1)])
     # Le juge de la retouche ne compte plus ce changement comme une faute.
@@ -5185,8 +5185,8 @@ def test_4_l_image_de_depart_se_garde_sur_le_studio(h3, monkeypatch):
     r = c.post("/video-h3/depart", headers=CLE, json={"texte": "Plan moyen", "fiches": [lea], "decor": did})
     assert r.status_code == 200, r.text
     assert vu["json"]["image_reference"][2] == "data:image/png;base64," + PNG
-    assert "L'image jointe 3 est le plan précédent : garder le même univers" in vu["json"]["prompt"]
-    assert "l'endroit précis, le cadrage et la place des personnes suivent la description" in vu["json"]["prompt"]
+    assert "Attached image 3 is the previous shot: keep the same world" in vu["json"]["prompt"]
+    assert "the precise place, the framing and the people's places follow the description" in vu["json"]["prompt"]
     assert "précédent" not in r.json()["texte"]
     r = c.post("/video-h3/depart", headers=CLE, json={"texte": "x", "decor": "f" * 24})
     assert r.status_code == 400 and "introuvable" in r.json()["detail"]
@@ -5459,7 +5459,7 @@ def test_la_planche_de_personnage_se_cree_sert_aux_images_et_se_supprime(h3, mon
     # Jointe aux images que le Studio crée avec ce personnage, jamais aux références de H3.
     demande, _ = v.demande_image("Tom dans un parc", fiches=[fid])
     assert len(demande["image_reference"]) == 3 and demande["image_reference"][2].startswith("data:image/jpeg")
-    assert demande["prompt"].startswith("Tom est la personne des images jointes 1 à 3")
+    assert demande["prompt"].startswith("Tom is the person in attached images 1 to 3")
     assert len(v.fiche_images(fid)) == 2
     f = c.delete(f"/video-h3/fiches/{fid}/planche", headers=CLE).json()
     assert f["planche"] is None and not (v.DOSSIER_FICHES / fid / "planche.jpg").exists()
@@ -5636,7 +5636,7 @@ def test_l_image_de_depart_prend_la_tenue_de_son_plan(h3, monkeypatch):
     assert r.status_code == 200, r.text
     refs = demandes[0]["image_reference"]
     assert refs == ["data:image/png;base64," + PNG, "data:image/png;base64," + ROBE]
-    assert "vêtue exactement comme sur l'image jointe 2" in demandes[0]["prompt"]
+    assert "dressed exactly as in attached image 2" in demandes[0]["prompt"]
 
 
 def test_un_personnage_hors_champ_au_debut_n_est_pas_joint_a_l_image(h3, monkeypatch):
@@ -5658,7 +5658,7 @@ def test_un_personnage_hors_champ_au_debut_n_est_pas_joint_a_l_image(h3, monkeyp
     r = client(h3).post("/video-h3/depart", headers=CLE, json={
         "texte": "Leila lit une carte", "fiches": [leila, tyler], "elements": elements})
     assert r.status_code == 200, r.text
-    assert "Leila est la personne" in demandes[0]["prompt"] and "Tyler" not in demandes[0]["prompt"]
+    assert "Leila is the person" in demandes[0]["prompt"] and "Tyler" not in demandes[0]["prompt"]
     assert len(demandes[0]["image_reference"]) == 1
     # Sans tableau, rien ne change : les deux fiches partent.
     assert v.fiches_au_depart([leila, tyler], None) == [leila, tyler]
@@ -7825,7 +7825,7 @@ def test_le_decor_a_sa_fiche_et_ne_part_pas_a_h3(h3):
     assert v.CONSIGNE_LIEU % 1 in demande["prompt"] and v.CONSIGNE_COUPE_LIEU in demande["prompt"]
     assert v.CONSIGNE_COUPE % 1 not in demande["prompt"]   # pas la dernière image : le lieu vient de la fiche
     # 03/10, « le fauteuil se balade » : les meubles du décor sont nommés et ne bougent pas.
-    assert "MEUBLES (canapé, fauteuil" in v.CONSIGNE_LIEU and "déplacé ni remplacé" in v.CONSIGNE_LIEU
+    assert "FURNITURE (sofa, armchair" in v.CONSIGNE_LIEU and "moved or replaced" in v.CONSIGNE_LIEU
     # Une image antérieure du film tient aussi les meubles, sans imposer ses objets.
     avant = v.depart_poser(PNG)
     avec, _ = v.demande_image("Wide shot. Leila sits.", lieu=lieu["id"], coupe=True, meubles=avant)
@@ -8053,8 +8053,8 @@ def test_la_fiche_du_decor_se_fait_d_apres_le_film(h3, monkeypatch):
     # la caméra reste du côté du décor (règle des 180°).
     v.fiche_poser_planche(f["id"], PNG)
     demande, _ = v.demande_image("Wide shot of the square.", lieu=f["id"], coupe=True)
-    assert len(demande["image_reference"]) == 1 and "règle des 180°" in demande["prompt"]
-    assert "un autre angle du même côté" in v.CONSIGNE_COUPE_LIEU
+    assert len(demande["image_reference"]) == 1 and "180-degree rule" in demande["prompt"]
+    assert "another angle from the same side" in v.CONSIGNE_COUPE_LIEU
     # Rien de tourné : refus.
     monkeypatch.setattr(h3, "_fins_images", lambda sc: [])
     assert client(h3).post("/video-h3/scenario/" + "a" * 32 + "/decor", headers=CLE, json={}).status_code == 409
@@ -12664,3 +12664,78 @@ def test_lot8_la_planche_d_un_objet_dit_les_vues_d_un_animal(h3):
     assert ("If the object is an animal: exactly four views of the same animal, each whole from ears to hooves, the "
             "second a strict side profile of its whole flank.") in prompt
     assert prompt.startswith(v.CONSIGNE_OBJET_VUES) and prompt.endswith("The object: a black horse.")
+
+
+# --- Lot 9 (dsh3-09, 20/10) : les images de départ, de coupe et de fin d'un film en anglais ---
+
+_PLAN_LOT9 = {"image_paroles": "Medium shot: Tom stands by the lighthouse door and says « Bonjour ! »",
+              "elements": [{"nom": "Tom", "debut": "standing by the door", "fin": "sitting on the step"}]}
+
+
+def test_lot9_les_demandes_d_image_du_film_sont_en_anglais(h3):
+    """demande_image sous toutes ses formes (fiches personne, objet et pose, tenue, lieu, coupe, meubles, plan
+    précédent, retouche, fin, fautes à éviter, améliorations), le texte de départ et de fin, et le texte de la retouche :
+    aucun mot français. Les améliorations et les descriptions viennent de l'utilisateur : ici en anglais."""
+    v = h3.video_h3
+    png = "data:image/png;base64," + PNG
+    tom = v.fiche_creer("Tom", "A young man with short brown hair", "personne")["id"]
+    v.fiche_poser_image(tom, v.ANGLE_DEPART, png)
+    ballon = v.fiche_creer("ball", "an orange ball", "objet")["id"]
+    v.fiche_poser_image(ballon, v.ANGLE_DEPART, png)
+    prise = v.fiche_creer("grip", "right hand under the ball", "pose")["id"]
+    v.fiche_poser_image(prise, v.ANGLE_DEPART, png)
+    lieu = v.fiche_creer("the old tower", "A stone tower room", "decor")["id"]
+    v.fiche_poser_image(lieu, v.ANGLE_DEPART, png)
+    did = v.depart_poser(png)
+    depart, fin = v.texte_depart(_PLAN_LOT9), v.texte_fin(_PLAN_LOT9)
+    assert depart.startswith(v.PREFIXE_DEPART) and fin.startswith(v.PREFIXE_FIN) and " At the end: " in fin
+    demandes = {
+        "depart, coupe dans le lieu": v.demande_image(depart, ["make the sky darker"], [tom, ballon, prise],
+                                                      lieu=lieu, decor=did, coupe=True,
+                                                      a_eviter=["A man stands by the stairs."]),
+        "meubles": v.demande_image(depart, [], [tom], lieu=lieu, meubles=did),
+        "plan precedent": v.demande_image(depart, [], [tom], decor=did),
+        "coupe": v.demande_image(depart, [], [tom], decor=did, coupe=True),
+        "tenue": v.demande_image(depart, [], [tom], tenues={tom: PNG}),
+        "fin": v.demande_image(fin, [], [tom], fin_de=did),
+        "retouche": v.demande_image(v.TEXTE_RETOUCHE % "Tom" + v.ETATS_RETOUCHE % v.etats_au_debut(_PLAN_LOT9),
+                                    [], [tom], retouche=did),
+    }
+    fautes = {nom: _francais_dans(d["prompt"]) for nom, (d, _desc) in demandes.items() if _francais_dans(d["prompt"])}
+    assert not fautes, " | ".join("%s : %s" % (nom, " ".join(mots[:6])) for nom, mots in sorted(fautes.items()))
+    prompt = demandes["depart, coupe dans le lieu"][0]["prompt"]
+    assert "Tom is the person in attached image 1; ball is the object in attached image 2" in prompt
+    assert "Attached image 4 is the SETTING of the film" in prompt and "Attached image 5 is the last image" in prompt
+    assert "do not repeat them: A man stands by the stairs. " in prompt and "Requested changes: make the sky" in prompt
+    # Qwen lit les numéros anglais : la plaque du lieu passe en <image1>.
+    _base, _refs, texte = h3.retouche_qwen.depuis_demande_image(demandes["depart, coupe dans le lieu"][0], 4)
+    assert "Tom is the person in <image2>; ball is the object in <image3>" in texte
+    assert "<image1> is the SETTING" in texte and "<image5> is the last image" in texte and "attached" not in texte
+
+
+def test_lot9_un_scenario_d_avant_le_lot_se_lit_encore(h3):
+    """Un scénario gardé avant le lot 9 a ses textes en français : le préfixe de départ ou de fin (Studio et page),
+    « Améliorations demandées », « images jointes 1 à 2 ». Ils sortent du texte donné à H3, la reformulation garde
+    l'ancien préfixe, et Qwen convertit les anciens numéros, comme les nouveaux."""
+    v, q = h3.video_h3, h3.retouche_qwen
+    ancien_depart = (v.PREFIXE_DEPART_AVANT_LOT9 + "A lighthouse at dusk. Améliorations demandées : plus sombre.")
+    ancien_fin = ("Photo réaliste, cadrage paysage 16:9, image nette, même personnage et même décor, fin de la "
+                  "scène : The lamp is lit.")
+    t = v.description_aux_images("The keeper climbs.", ancien_depart, ancien_fin)
+    assert "A lighthouse at dusk." in t and "The lamp is lit." in t
+    assert "Photo réaliste" not in t and "Améliorations" not in t and "plus sombre" not in t
+    nouveau = v.texte_image(v.PREFIXE_DEPART + "A lighthouse at dusk.", ["darker"])
+    t = v.description_aux_images("The keeper climbs.", nouveau, v.PREFIXE_FIN + "The lamp is lit.")
+    assert "A lighthouse at dusk." in t and "The lamp is lit." in t
+    assert "Realistic photo" not in t and "Requested changes" not in t and "darker" not in t
+    assert (v.reformuler_depart(v.PREFIXE_DEPART_AVANT_LOT9 + "A lighthouse.", "A calm lighthouse.")
+            == v.PREFIXE_DEPART_AVANT_LOT9 + "A calm lighthouse.")
+    assert v.reformuler_depart(v.PREFIXE_DEPART + "A lighthouse.", "A calm lighthouse.") == (v.PREFIXE_DEPART
+                                                                                           + "A calm lighthouse.")
+    url = "data:image/png;base64," + base64.b64encode(b"a").decode()
+    for prompt, attendu in (("Leila est la personne des images jointes 1 à 2. L'image jointe 3 est le DÉCOR.",
+                             "Leila est la personne des <image2> à <image3>. <image1> est le DÉCOR."),
+                            ("Leila is the person in attached images 1 to 2. Attached image 3 is the SETTING.",
+                             "Leila is the person in <image2> to <image3>. <image1> is the SETTING.")):
+        _b, _r, texte = q.depuis_demande_image({"prompt": prompt, "image_reference": [url] * 3}, 3)
+        assert texte == attendu
