@@ -508,9 +508,11 @@ class Film:
                                "description": deja.get("description") or g["description"], "reprise": True})
                 continue
             f = self.route("POST", "/video-h3/fiches", g)
-            # `ou` exigé depuis le 20/10 (lot A) : le film auto garde l'image du routeur
-            self.route("POST", "/video-h3/fiches/%s/images/face" % f["id"], {"ou": "routeur"})
-            self.route("POST", "/video-h3/fiches/%s/planche" % f["id"], {"ou": "routeur"})
+            # `ou` exigé depuis le 20/10 (lot A) ; la carte d'ici par défaut (lot 3 : l'image Gemini rend 402), le
+            # routeur au choix (`reglages["ou_fiches"]`), sans repli de l'un sur l'autre
+            ou = (self.etat.get("reglages") or {}).get("ou_fiches") or "maison"
+            self.route("POST", "/video-h3/fiches/%s/images/face" % f["id"], {"ou": ou})
+            self.route("POST", "/video-h3/fiches/%s/planche" % f["id"], {"ou": ou})
             fiches.append({"id": f["id"], "nom": g["nom"], "description": g["description"]})
         self.etat["fiches"] = fiches
         self.noter("personnages", fiches=[f["id"] for f in fiches])

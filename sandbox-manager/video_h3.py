@@ -1664,9 +1664,13 @@ def fiche_son_lieu(fid):
         return None
 
 
-def fiche_creer(nom: str, description: str, genre: str = "personne") -> dict:
+def fiche_creer(nom: str, description: str, genre: str = "personne", vues: bool = False) -> dict:
+    """`vues` (20/10, lot 2) : un objet dont l'image est la planche à vues (CONSIGNE_OBJET_VUES), comme un objet clef ;
+    la jument et le cheval du château blanc, jugés de profil."""
     if genre not in GENRES_FICHE:
         raise ValueError("Une fiche est une personne, un objet, une pose ou un décor.")
+    if vues and genre != "objet":
+        raise ValueError("Seule une fiche objet a des vues (planche à vues).")
     nom, description = " ".join(str(nom or "").split()), " ".join(str(description or "").split())
     if not nom or len(nom) > FICHE_NOM_MAX:
         raise ValueError(f"Donnez un nom à la fiche ({FICHE_NOM_MAX} caractères au plus).")
@@ -1681,6 +1685,8 @@ def fiche_creer(nom: str, description: str, genre: str = "personne") -> dict:
              "cree_le": time.strftime("%Y-%m-%d %H:%M:%S"), "images": {}}  # date-machine
     if genre != "personne":
         fiche["genre"] = genre
+    if vues:
+        fiche["vues"] = True
     _fiche_ecrire(fiche)
     return fiche
 
@@ -1830,34 +1836,111 @@ def consigne_plaque(description: str, dedans: str = "") -> str:
             % (e, " ".join(str(description or "").split())))
 
 
-def consigne_image_fiche(genre: str, attendu: dict) -> str:
-    """Pour le juge (20/10, lot D) : une image de fiche, la même consigne quel que soit le moteur qui l'a dessinée.
-    Lue par lire_raccord. `attendu` : description ; pour une personne, `tenue`, `cadre`, `portrait` (le portrait de
-    face joint en 2e image), `planche` ; pour un objet, `vues` (planche à plusieurs vues). Un animal est une fiche
-    « objet » (pas de genre « animal ») : jugé seul, entier, de profil lisible, robe conforme ; jamais « une seule
-    personne »."""
-    if genre == "personne":
-        points = ["one same person shown in several views, no other person or silhouette" if attendu.get("planche")
-                  else "exactly one person, no second person or silhouette"]
-        if attendu.get("portrait"):
-            points.append("the same face as the second attached image (same features, eyes, nose, mouth, face shape)")
-        if attendu.get("tenue"):
-            points.append("the clothing as described: %s" % " ".join(str(attendu["tenue"]).split()))
-        if attendu.get("cadre"):
-            points.append("the framing: %s" % attendu["cadre"])
-        points.append("no text, logo or caption")
-    else:
-        points = ["the subject described below, alone and whole, nothing of it cut off by the frame, no person"
-                  + ("; several views of the same single subject side by side are expected, the same model in each"
-                     if attendu.get("vues") else ""),
-                  "it matches the description: shape, colours, material",
-                  "if it is an animal: the whole animal, with at least one readable side profile, its coat, mane and "
-                  "harness as described",
-                  "no text, logo or brand"]
-    return ("This image is a reference picture for a film. Check only: %s. Answer JSON only: {\"ok\": true or false, "
-            "\"fautes\": [\"one short sentence per fault\"]}.\n\nThe description: %s"
-            % ("; ".join("(%s) %s" % (chr(97 + k), p) for k, p in enumerate(points)),
-               " ".join(str(attendu.get("description") or "").split())))
+# Le juge des images de fiche à QUESTIONS FERMÉES (20/10, lot 3 ; même juge pour les deux moteurs). Avant (lot D),
+# le modèle rendait lui-même « ok » : banc du 20/10 sur Groq (qwen/qwen3.8-27b, 7 images de la tenue d'Hermione, avis
+# de dsh3-4a) 5/7, une vue de face prise pour un 3/4 et un gros plan refusé à tort. Ici le modèle répond vrai ou faux
+# à chaque question et le code décide (7/7 au même banc, config/pilote_fiches/juge_banc_groq_reduit.jsonl).
+# {clé: (question, faute dite quand la réponse n'est pas celle attendue)} ; « text » est attendu faux.
+QUESTIONS_JUGE_FICHE = {
+    "one_person": ("exactly one person, no second person or silhouette.", "pas exactement une personne"),
+    "one_same_person": ("one same person shown in several views, no other person or silhouette.",
+                        "pas une seule et même personne"),
+    "same_face": ("the same face as the second image (features, eyes, nose, mouth, face shape).",
+                  "pas le même visage"),
+    "clothing": ("the person wears: %s.", "tenue non conforme"),
+    "head_turned": ("the head is clearly turned away from the camera, about 30 to 60 degrees (a three-quarter view): "
+                    "the far ear is hidden, the far cheek is foreshortened, the nose points towards the far cheek "
+                    "line. False for a frontal or nearly frontal face; false for a full side profile.", None),
+    "side_profile": ("the head and the body are seen in full side profile.", "pas de profil"),
+    "head_and_shoulders_only": ("the frame shows only the head and the shoulders, cut at the top of the chest at "
+                                "the lowest; false if the waist or the belt is visible.",
+                                "pas un gros plan tête et épaules"),
+    "whole_body": ("the whole body is visible, from the top of the head down to the feet.", "corps pas entier"),
+    "alone_whole": ("the subject described below is alone and whole, nothing of it is cut off by the frame, "
+                    "no person.", "sujet pas seul ou pas entier"),
+    "same_subject": ("several views of the same single subject side by side, the same model in each.",
+                     "pas plusieurs vues d'un même sujet"),
+    "matches": ("it matches the description: shape, colours, material.", "ne correspond pas à la description"),
+    "animal": ("if it is an animal: the whole animal with at least one readable side profile, its coat, mane and "
+               "harness as described; true if it is not an animal.", "animal incomplet ou non conforme"),
+    "text": ("there is text, a logo, a caption or a brand.", "texte sur l'image"),
+}
+# Le cadre attendu de chaque vue : (« visage », « pied » ou None, tête tournée attendue : True, False, ou « profil »).
+# Les vues d'une tenue (VUES_TENUE), sa photo en pied, puis les angles de la fiche (ANGLES).
+CADRES_JUGE_FICHE = {
+    "visage_face": ("visage", False), "visage_trois_quarts": ("visage", True),
+    "pied_face": ("pied", False), "pied_trois_quarts": ("pied", True), "photo": ("pied", False),
+    "face": ("visage", False), "trois_quarts": (None, True), "pied": ("pied", False), "profil": (None, "profil"),
+}
+
+
+def cles_juge_fiche(genre: str, attendu: dict) -> dict:
+    """{clé: réponse attendue} des questions posées. `attendu` : description ; pour une personne `tenue`, `portrait`
+    (le portrait de face joint en 2e image), `planche`, `vue` (CADRES_JUGE_FICHE) ; pour un objet `vues`. Un animal
+    est une fiche « objet » : jamais de question de personne."""
+    if genre != "personne":
+        cles = {"alone_whole": True}
+        if attendu.get("vues"):
+            cles["same_subject"] = True
+        return dict(cles, matches=True, animal=True, text=False)
+    cles = {"one_same_person" if attendu.get("planche") else "one_person": True}
+    if attendu.get("portrait"):
+        cles["same_face"] = True
+    if attendu.get("tenue"):
+        cles["clothing"] = True
+    cadre, tete = CADRES_JUGE_FICHE.get(attendu.get("vue") or "", (None, None))
+    if tete == "profil":
+        cles["side_profile"] = True
+    elif tete is not None:
+        cles["head_turned"] = tete
+    if cadre:
+        cles["head_and_shoulders_only" if cadre == "visage" else "whole_body"] = True
+    cles["text"] = False
+    return cles
+
+
+def consigne_juge_fiche(genre: str, attendu: dict) -> str:
+    """La consigne du juge d'une image de fiche : une question fermée par clé (cles_juge_fiche), lue par
+    lire_juge_fiche."""
+    cles = cles_juge_fiche(genre, attendu)
+    lignes = []
+    for cle in cles:
+        question = QUESTIONS_JUGE_FICHE[cle][0]
+        if cle == "clothing":
+            question %= " ".join(str(attendu["tenue"]).split())
+        lignes.append("%s: %s" % (cle, question))
+    tete = ("This image is a reference picture for a film; the second attached image is the reference portrait of "
+            "the same person. " if attendu.get("portrait") else "This image is a reference picture for a film. ")
+    return (tete + "Look at the FIRST image and answer each question strictly, true or false:\n" + "\n".join(lignes)
+            + "\nAnswer JSON only: {%s, \"fautes\": [\"one short sentence per fault\"]}.\n\nThe description: %s"
+            % (", ".join("\"%s\": …" % c for c in cles), " ".join(str(attendu.get("description") or "").split())))
+
+
+def lire_juge_fiche(reponse: str, genre: str, attendu: dict) -> tuple:
+    """(fautes, réponses) : le code décide d'après les réponses aux questions posées ; [] si l'image est conforme.
+    ValueError si la réponse est illisible ou qu'une réponse manque (juge muet : rien n'est posé)."""
+    t = str(reponse or "")
+    debut, fin = t.find("{"), t.rfind("}")
+    try:
+        d = json.loads(t[debut:fin + 1]) if debut >= 0 else None
+    except ValueError:
+        d = None
+    cles = cles_juge_fiche(genre, attendu)
+    if not isinstance(d, dict) or any(not isinstance(d.get(c), bool) for c in cles):
+        raise ValueError("réponse du juge illisible pour l'image de fiche")
+    fautes = []
+    for cle, voulu in cles.items():
+        if d[cle] is not voulu:
+            phrase = QUESTIONS_JUGE_FICHE[cle][1] or (
+                "tête de face au lieu de 3/4" if voulu else "tête tournée au lieu de face")
+            fautes.append(phrase)
+    return fautes, {c: d[c] for c in cles}
+
+
+def fiche_noter_verdict(fid, ligne: dict) -> None:
+    """Le journal des verdicts du juge (lot 3) : une ligne JSON par essai, dans juge.jsonl de la fiche."""
+    with (_dossier_fiche(fid) / "juge.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(dict(ligne, le=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False) + "\n")
 
 
 def lire_decor_du_texte(reponse: str):
@@ -2916,6 +2999,27 @@ def fiche_poser_tenue_vue(fid, tenue: str, vue: str, image: str) -> dict:
     nom = variante["image"].rsplit(".", 1)[0] + "_" + vue + ext
     (_dossier_fiche(fid) / nom).write_bytes(octets)
     variante.setdefault("vues", {})[vue] = nom
+    _fiche_ecrire(fiche)
+    return fiche
+
+
+def fiche_retirer_tenue_vue(fid, tenue: str, vue: str) -> dict:
+    """Retire une vue de la tenue, ou sa photo en pied (`vue` = « photo ») avec toutes ses vues (lot 3, 20/10)."""
+    if vue != "photo" and vue not in VUES_TENUE:
+        raise ValueError("Vue de tenue inconnue.")
+    fiche = fiche_lire(fid)
+    cle = _cle_tenue(tenue)
+    variante = (fiche.get("tenues") or {}).get(cle)
+    if not variante:
+        raise ValueError("Cette tenue n'est pas sur la fiche.")
+    dossier = _dossier_fiche(fid)
+    noms = list((variante.get("vues") or {}).values()) + [variante["image"]] if vue == "photo" else \
+        [(variante.get("vues") or {}).pop(vue, None)]
+    for nom in noms:
+        if nom:
+            (dossier / nom).unlink(missing_ok=True)
+    if vue == "photo":
+        del fiche["tenues"][cle]
     _fiche_ecrire(fiche)
     return fiche
 
@@ -6835,6 +6939,11 @@ PAGE_HTML = r"""<!doctype html>
   <input type="text" id="fiche_nom" maxlength="60">
   <label for="fiche_description" id="fiche_description_titre">Description (âge, visage, coiffure, tenue)</label>
   <textarea id="fiche_description" maxlength="800"></textarea>
+  <label for="fiche_ou">Images dessinées par</label>
+  <select id="fiche_ou">
+    <option value="maison" selected>cette carte (Qwen-Image 2.1, gratuit)</option>
+    <option value="routeur">le routeur (Gemini, payant sur ce projet)</option>
+  </select>
   <button id="fiche_creer">Créer la fiche et ses images</button>
   <button id="fiche_supprimer" hidden>Supprimer la fiche</button>
   <p class="note" id="fiche_etat"></p>
@@ -8065,6 +8174,12 @@ function objetsDuScenario(){
   return [...document.querySelectorAll("#scenario_objets input:checked")].map(c => c.value);
 }
 
+// Le moteur des images de fiche (lot 3, 20/10) : la carte d'ici d'abord, l'image Gemini n'est pas gratuite (402) ;
+// le routeur reste au choix, sans repli de l'un sur l'autre.
+function ouFiche(){
+  return document.getElementById("fiche_ou").value;
+}
+
 function ficheEtat(t, refus){
   const e = document.getElementById("fiche_etat");
   e.className = refus ? "refus" : "note";
@@ -8586,7 +8701,7 @@ function dessinerPlanche(f){
   if (angles) zone.append(bouton(f.planche ? "Refaire la planche" : "Créer la planche de personnage", async () => {
     ficheEtat("Planche de personnage en cours (10 à 40 s)…");
     const r = await fetch("/video-h3/fiches/" + f.id + "/planche", {method: "POST", headers: H,
-      body: JSON.stringify({ou: "routeur"})});
+      body: JSON.stringify({ou: ouFiche()})});
     const d = await r.json();
     if (!r.ok){ ficheEtat(typeof d.detail === "string" ? d.detail : "Refusé.", true); return; }
     ficheEtat("");
@@ -8612,7 +8727,7 @@ async function poserPhoto(id, angle, image, visage){
 async function faireImage(id, angle){
   ficheEtat("Image « " + ANGLES[angle] + " » en cours (10 à 30 s)…");
   const r = await fetch("/video-h3/fiches/" + id + "/images/" + angle, {method: "POST", headers: H,
-    body: JSON.stringify({ou: "routeur"})});
+    body: JSON.stringify({ou: ouFiche()})});
   const d = await r.json();
   if (!r.ok){ ficheEtat(typeof d.detail === "string" ? d.detail : "Refusé.", true); return false; }
   ficheEtat("");

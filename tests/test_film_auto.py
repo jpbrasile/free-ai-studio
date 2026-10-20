@@ -432,6 +432,20 @@ def test_une_reprise_au_decoupage_recalcule_les_lieux_au_maitre_les_garde(fa, tm
     assert fa.reprendre_de(etat, "deplier")["lieux"] == ["phare", "phare"]
 
 
+def test_lot3_les_images_de_fiche_du_film_auto_passent_par_maison_par_defaut(fa, tmp_path):
+    """Lot 3 (20/10) : l'image Gemini n'est pas gratuite (402) ; le film auto demande les images de fiche à la carte
+    d'ici (« maison ») par défaut, le routeur reste au choix (`reglages["ou_fiches"]`), sans repli."""
+    for reglage, attendu in ((None, "maison"), ("routeur", "routeur")):
+        studio = FauxStudio()
+        etat = fa.nouvel_etat("Oscar allume le phare. Un bateau rentre au port.", essai=True)
+        if reglage:
+            etat["reglages"]["ou_fiches"] = reglage
+        fa.Film(etat, tmp_path / attendu, studio, chat, dormir=lambda s: None).derouler()
+        assert etat["statut"] == "fini", etat["erreur"]
+        corps = [x for m, c, x in studio.appels if m == "POST" and c.endswith(("/images/face", "/planche"))]
+        assert corps == [{"ou": attendu}, {"ou": attendu}]
+
+
 def test_l_essai_a_blanc_va_du_texte_au_film_par_les_routes_du_studio(fa, tmp_path):
     studio = FauxStudio()
     etat = fa.nouvel_etat("Oscar allume le phare. Un bateau rentre au port.", essai=True)

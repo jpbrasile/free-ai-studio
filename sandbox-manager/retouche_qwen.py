@@ -40,6 +40,15 @@ ADOUCIR_RECOLLAGE = 6  # px de l'image d'origine : bord du masque fondu au recol
 CLASSES = ("UNETLoader", "CLIPLoader", "VAELoader", "LoadImage", "TextEncodeQwenImage21", "KSampler",
            "VAEDecode", "SaveImage")
 
+# Les vues de 3/4 d'une tenue (20/10, lot 3, « La princesse du château blanc ») : la photo de tenue reprise par la LoRA
+# Multiple-Angles v2 (akhaliq/Qwen-Image-2.1-Multiple-Angles-LoRA, Apache-2.0), à poser dans poids/loras/ de la carte
+# d'ici. Banc des angles du 20/10 (scripts/atelier/banc_angles.py) : 60° à 0,9 tourne (30° ne tourne pas) ; la LoRA
+# garde le cadre de l'image de départ, d'où le buste recadré pour le visage ; la graine décide plus que l'étiquette,
+# d'où 3 essais jugés. 40 pas, comme au banc. Empreinte relevée le 20/10 sur le fichier téléchargé.
+LORA_ANGLES = {"nom": "multiple_angles_v2_step1500.safetensors", "force": 0.9, "pas": 40,
+               "sha256": "548c57977c3f1c09c2c9e5f4e83e930cbc6f719c878a576ab8666ce29fef39b6"}
+INVITE_TROIS_QUARTS = "<mva> front-right quarter view, eye-level shot"   # étiquettes de la carte du modèle (60°)
+
 GARDER = ("Keep everything else in <image1> exactly as it is: the framing and the camera, the place, the light, "
           "every object (nothing is added, moved or removed), and every character's place, size, pose (lying, "
           "sitting or standing), the side they face and the direction they look. ")
@@ -121,14 +130,19 @@ def recadrage(boite, largeur: int, hauteur: int, part: float = PART_MASQUE, cote
 
 
 def demande(image: bytes, refs: list, texte: str, graine: int = GRAINE, masque: bytes = None,
-            maison: bool = False, recadre: dict = None, toile_seule: bool = False) -> dict:
+            maison: bool = False, recadre: dict = None, toile_seule: bool = False, lora: dict = None,
+            buste: bool = False) -> dict:
     """`refs` : les photos des fiches (octets), dans l'ordre que `consigne` a nommé. `masque` (PNG, blanc = à
     repeindre) : seule cette zone de `image` est repeinte. `maison` : la carte de cet ordinateur, poids à plat
     sur /poids. `recadre` (`recadrage`, avec un masque) : seul ce cadre, agrandi, est repeint, puis recollé dans
     l'image sous le masque adouci ; la sortie a la taille de `image`. `toile_seule` : un dessin sans photo, la
-    toile seule en <image1> (la plaque vide d'un lieu, 1 bis : banc A du 15/10, refusée ici faute de photo)."""
+    toile seule en <image1> (la plaque vide d'un lieu, 1 bis : banc A du 15/10, refusée ici faute de photo).
+    `lora` (LORA_ANGLES) : chargée entre le modèle et l'échantillonneur, empreinte vérifiée sur la carte, maison
+    seulement. `buste` : <image1> recadrée en buste sur la carte (recadrer_buste) avant le dessin."""
     if not refs and not toile_seule:
         raise ValueError("Aucune photo de fiche pour la retouche Qwen.")
+    if lora and not maison:
+        raise ValueError("La LoRA des angles n'est posée que sur la carte d'ici (poids/loras), pas chez Modal.")
     refs = list(refs)[:REFERENCES_MAX]
     noms = ["ref_%02d.png" % k for k in range(len(refs))]
     g, classes = graphe("base.png", noms, texte, graine), list(CLASSES)
@@ -138,15 +152,23 @@ def demande(image: bytes, refs: list, texte: str, graine: int = GRAINE, masque: 
         fichiers["masque.png"] = base64.b64encode(masque).decode()
     elif recadre is not None:
         raise ValueError("Un recadrage sans masque ne recolle rien.")
+    if lora:
+        g["5"] = {"class_type": "LoraLoaderModelOnly",
+                  "inputs": {"model": ["1", 0], "lora_name": lora["nom"], "strength_model": lora["force"]}}
+        g["41"]["inputs"].update(model=["5", 0], steps=lora["pas"])
+        classes.append("LoraLoaderModelOnly")
     return {"base": base64.b64encode(image).decode(), "refs": fichiers, "graphe": g, "classes": classes,
             "comfy": video_h3.DOSSIER_COMFY, "base_poids": "/poids" if maison else DOSSIER_POIDS, "depot": HF,
             "revision": HF_REVISION, "fichiers": list(FICHIERS), "delai_s": DUREE_MAX_S,
+            "loras": {lora["nom"]: lora["sha256"]} if lora else {}, "buste": bool(buste),
             **({"recadrage": dict(recadre, adoucir=ADOUCIR_RECOLLAGE)} if recadre else {})}
 
 
 def construire_script(image: bytes, refs: list, texte: str, graine: int = GRAINE, masque: bytes = None,
-                      maison: bool = False, recadre: dict = None, toile_seule: bool = False) -> str:
-    return video_h3._emballer(_SCRIPT, demande(image, refs, texte, graine, masque, maison, recadre, toile_seule))
+                      maison: bool = False, recadre: dict = None, toile_seule: bool = False, lora: dict = None,
+                      buste: bool = False) -> str:
+    return video_h3._emballer(_SCRIPT, demande(image, refs, texte, graine, masque, maison, recadre, toile_seule,
+                                               lora, buste))
 
 
 def masque_rectangle(largeur: int, hauteur: int, boite) -> bytes:
@@ -214,6 +236,8 @@ def phrase_d_echec(stderr: str) -> str:
     s = stderr or ""
     for mot, phrase in (
             ("POIDS_ABSENTS", "Les poids de Qwen-Image 2.1 n'ont pas pu être posés sur le disque Modal."),
+            ("LORA_ALTEREE", "La LoRA des angles est absente de poids/loras ou n'a pas l'empreinte sha256 attendue : "
+                             "rien n'est dessiné."),
             ("NOEUD_ABSENT", "Ce ComfyUI n'a pas les nœuds de Qwen-Image 2.1."),
             ("GRAPHE_REFUSE", "ComfyUI a refusé le graphe de la retouche Qwen."),
             ("COMFY_ARRETE", "ComfyUI s'est arrêté pendant la retouche Qwen (mémoire ?)."),
@@ -225,6 +249,39 @@ def phrase_d_echec(stderr: str) -> str:
 
 
 # --- Le script envoyé sur la machine louée -----------------------------------------
+
+# Deux outils du script, exécutés aussi ici pour les tests (lot 3, 20/10) : une seule source, recopiée dans _SCRIPT.
+_OUTILS = r'''
+def verifier_loras(base, loras):
+    """Les LoRA de `loras` ({nom: sha256}) absentes de <base>/loras ou d'une autre empreinte ; [] si toutes sont
+    justes."""
+    import hashlib
+    from pathlib import Path
+    fausses = []
+    for nom, attendue in loras.items():
+        h = hashlib.sha256()
+        try:
+            with open(Path(base) / "loras" / nom, "rb") as f:
+                for bloc in iter(lambda: f.read(1 << 20), b""):
+                    h.update(bloc)
+        except OSError:
+            fausses.append(nom)
+            continue
+        if h.hexdigest() != attendue:
+            fausses.append(nom)
+    return fausses
+
+
+def recadrer_buste(chemin):
+    """Tête, épaules et haut de la poitrine d'une photo en pied cadrée en hauteur (banc du 20/10) : carré de côté la
+    moitié de la largeur, centré, à partir de 3 % de la hauteur, agrandi en 1024 x 1024, écrit à la place."""
+    from PIL import Image
+    im = Image.open(chemin).convert("RGB")
+    largeur, hauteur = im.size
+    c, x, y = largeur // 2, largeur // 4, round(hauteur * 0.03)
+    im.crop((x, y, x + c, y + c)).resize((1024, 1024), Image.LANCZOS).save(chemin)
+'''
+exec(_OUTILS)
 
 _SCRIPT = r'''
 # Retouche Qwen-Image 2.1 du Free AI Studio : lance ComfyUI (service à part, GPL-3.0) et lui
@@ -252,10 +309,18 @@ if manque:
 poids_s = round(time.time() - t0, 1)
 
 Path("/tmp/chemins.yaml").write_text("qwen:\n  base_path: " + str(BASE) + "\n  diffusion_models: "
-                                     "diffusion_models\n  text_encoders: text_encoders\n  vae: vae\n")
+                                     "diffusion_models\n  text_encoders: text_encoders\n  vae: vae\n  loras: loras\n")
+# __OUTILS__
+if D.get("loras"):
+    fausses = verifier_loras(BASE, D["loras"])
+    if fausses:
+        print("LORA_ALTEREE " + " ".join(fausses), file=sys.stderr)
+        sys.exit(9)
 entree = COMFY / "input"
 entree.mkdir(exist_ok=True)
 (entree / "base.png").write_bytes(base64.b64decode(D["base"]))
+if D.get("buste"):
+    recadrer_buste(entree / "base.png")
 for nom, b64 in D["refs"].items():
     (entree / nom).write_bytes(base64.b64decode(b64))
 R = D.get("recadrage")
@@ -346,3 +411,4 @@ if R:
 resume = {"poids_s": poids_s, "dessin_s": round(time.time() - t, 1), "total_s": round(time.time() - t0, 1)}
 print("RETOUCHE " + json.dumps(resume), flush=True)
 '''
+_SCRIPT = _SCRIPT.replace("# __OUTILS__\n", _OUTILS.lstrip("\n") + "\n\n")

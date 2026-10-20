@@ -67,6 +67,11 @@ services:
       # routeur en porte deja un, avec son volume de modeles. Sans cette ligne le
       # nettoyage se contente de ne pas avoir lieu -- il ne casse aucun rendu.
       FREE_TIER_MANAGER_KEY: ${FREE_TIER_MANAGER_KEY:-}
+      # Le juge des images de fiche (lot 3, 20/10) voit par Groq en direct : le
+      # routeur refuse le choix d'un modele precis, et le chat Gemini rend 402.
+      # Sans cle, une image de fiche a juger s'arrete en 503 : rien n'est pose.
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_VISION_MODEL: ${GROQ_VISION_MODEL:-qwen/qwen3.8-27b}
       SANDBOX_TIMEOUT_SECONDS: ${SANDBOX_TIMEOUT_SECONDS:-120}
       SANDBOX_MAX_CODE_BYTES: ${SANDBOX_MAX_CODE_BYTES:-500000}
       SANDBOX_MAX_ARTIFACT_BYTES: ${SANDBOX_MAX_ARTIFACT_BYTES:-104857600}

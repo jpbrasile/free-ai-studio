@@ -4836,16 +4836,21 @@ async def _image_de_depart(demande: dict) -> tuple:
     return await _image_du_studio(demande), "Gemini (routeur)"
 
 
-async def _qwen_image(base: bytes, refs: list, texte: str, toile_seule: bool = False) -> bytes:
+async def _qwen_image(base: bytes, refs: list, texte: str, toile_seule: bool = False, graine: int = None,
+                      lora: dict = None, buste: bool = False) -> bytes:
     """Un dessin Qwen-Image 2.1 sur une carte Modal (le script de retouche_qwen), compté sur « video » ; sur la
-    carte d'ici pour un film tourné ici (_QWEN_OU). `toile_seule` : sans photo (la plaque d'un lieu)."""
+    carte d'ici pour un film tourné ici (_QWEN_OU). `toile_seule` : sans photo (la plaque d'un lieu). `graine` :
+    tirée au hasard si absente. `lora`, `buste` (lot 3, vues de 3/4 d'une tenue) : la carte d'ici seulement."""
+    if graine is None:
+        graine = int.from_bytes(os.urandom(4), "big")
     if _QWEN_OU.get() == "maison":
-        return await _qwen_ici(retouche_qwen.construire_script(base, refs, texte, int.from_bytes(os.urandom(4), "big"),
-                                                               maison=True, toile_seule=toile_seule),
+        return await _qwen_ici(retouche_qwen.construire_script(base, refs, texte, graine, maison=True,
+                                                               toile_seule=toile_seule, lora=lora, buste=buste),
                                "L'image de départ Qwen")
+    if lora or buste:
+        raise HTTPException(400, "La LoRA des angles ne tourne que sur la carte d'ici, jamais chez Modal.")
     jid = "depart-" + uuid.uuid4().hex[:12]
-    code = retouche_qwen.construire_script(base, refs, texte, int.from_bytes(os.urandom(4), "big"),
-                                           toile_seule=toile_seule)
+    code = retouche_qwen.construire_script(base, refs, texte, graine, toile_seule=toile_seule)
     try:
         budget_modal.verifier("video", retouche_qwen.GPU, retouche_qwen.DUREE_MAX_S, retouche_qwen.MEMOIRE_MB,
                               quoi="L'image de départ Qwen", coeurs=retouche_qwen.COEURS)
@@ -7375,6 +7380,48 @@ async def _tenue_de_base(fid: str):
 # Avant : toutes passaient par le routeur (Gemini) seul, sans juge. Le moteur se choisit (`ou`), un seul par fiche
 # (celui du portrait de face, lot C), et un juge commun aux deux moteurs relit chaque image (lot D).
 FICHE_ESSAIS = 2   # dessins d'une image de fiche au plus, le juge entre chacun (comme PLAQUE_ESSAIS)
+# Lot 3 (20/10) : une vue de 3/4 par la LoRA des angles tourne selon la graine (banc des angles : 1 graine sur 2) ;
+# 3 essais, une graine neuve à chacun.
+FICHE_ESSAIS_TROIS_QUARTS = 3
+
+# Le juge des images de fiche voit par Groq (lot 3, 20/10 : l'image et le chat Gemini rendent 402, « prepayment
+# credits are depleted »). Un seul modèle vision chez Groq le 20/10 ; 7 000 jetons d'entrée par minute, ~4 300 par
+# jugement (deux images) : un appel toutes les 65 s au plus. Un 429 arrête net, sans nouvel essai.
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+JUGE_CADENCE_S = 65.0
+_JUGE_PROCHAIN = [0.0]   # l'heure (monotone) avant laquelle aucun appel du juge ne part
+
+
+async def _juge_vision(consigne: str, images: list, quoi: str) -> str:
+    """La réponse du juge vision (Groq, GROQ_VISION_MODEL, clé GROQ_API_KEY lue dans l'environnement) ; HTTPException
+    sinon : 503 sans clé, 429 sur un quota (arrêt net), 502 pour le reste. Deux appels sont espacés de
+    JUGE_CADENCE_S au moins."""
+    cle = os.getenv("GROQ_API_KEY", "").strip()
+    if not cle:
+        raise HTTPException(503, "Le juge des images (Groq) n'a pas de clé : GROQ_API_KEY manque à ce service, %s "
+                                 "est impossible." % quoi)
+    maintenant = time.monotonic()
+    depart = max(maintenant, _JUGE_PROCHAIN[0])
+    _JUGE_PROCHAIN[0] = depart + JUGE_CADENCE_S   # réservé avant d'attendre : deux juges ne partent jamais ensemble
+    if depart > maintenant:
+        await asyncio.sleep(depart - maintenant)
+    contenu = [{"type": "text", "text": consigne}] + [{"type": "image_url", "image_url": {"url": u}} for u in images]
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(CHAT_DU_STUDIO_S, connect=15.0)) as client:
+            r = await client.post(GROQ_CHAT_URL, headers={"Authorization": "Bearer " + cle},
+                                  json={"model": os.getenv("GROQ_VISION_MODEL", "").strip() or "qwen/qwen3.8-27b",
+                                        "stream": False, "temperature": 1.0, "reasoning_format": "hidden",
+                                        "messages": [{"role": "user", "content": contenu}]})
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Le juge (Groq) ne répond pas (%s)." % type(exc).__name__) from exc
+    if r.status_code == 429:
+        raise HTTPException(429, "Groq a refusé le juge pour quota (HTTP 429) : arrêt, sans nouvel essai.")
+    if r.status_code >= 400:
+        raise HTTPException(502, "Le juge (Groq) a refusé %s (HTTP %d)." % (quoi, r.status_code))
+    try:
+        return ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    except ValueError as exc:
+        raise HTTPException(502, "Le juge (Groq) a rendu une réponse illisible.") from exc
 
 
 def _ou_fiche(corps) -> str:
@@ -7396,48 +7443,81 @@ def _moteur_de_la_fiche(fiche: dict, ou: str) -> None:
                             % (fiche["nom"], video_h3.MOTEURS_FICHE.get(deja, deja)))
 
 
-async def _dessin_de_fiche(demande: dict, ou: str) -> str:
+async def _dessin_de_fiche(demande: dict, ou: str, graine: int = None, reprise: dict = None) -> str:
     """Un dessin (data-URI) par le moteur `ou`, sans repli de l'un sur l'autre. Un 429 de Google : HTTPException 429,
-    à ne jamais redemander (remarque 3 : arrêt net)."""
+    à ne jamais redemander (remarque 3 : arrêt net). Un 402 (20/10 : l'image Gemini n'est pas gratuite sur ce
+    projet) arrête net de même, en 402. `reprise` (maison, lot 3) : {base, texte, buste} — la photo de tenue reprise
+    par Qwen avec la LoRA des angles au lieu de la demande ; `graine` : celle de Qwen (le routeur n'en a pas)."""
     if ou == "maison":
         _QWEN_OU.set("maison")
+        if reprise:
+            png = await _qwen_image(reprise["base"], [], reprise["texte"], toile_seule=True, graine=graine,
+                                    lora=retouche_qwen.LORA_ANGLES, buste=reprise["buste"])
+            return "data:image/png;base64," + base64.b64encode(png).decode()
         try:
             base, refs, texte = retouche_qwen.depuis_demande_image(demande, taille=demande.get("size"))
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        png = await _qwen_image(base, refs, texte, toile_seule=not refs)
+        png = await _qwen_image(base, refs, texte, toile_seule=not refs, graine=graine)
         return "data:image/png;base64," + base64.b64encode(png).decode()
     try:
         return await _image_du_studio(demande)
     except HTTPException as exc:
-        # le routeur rend le 429 de Google en 502 « … (HTTP 429). »
+        # le routeur rend le 429 (et le 402) de Google en 502 « … (HTTP 429). »
         if exc.status_code == 429 or "(HTTP 429)" in str(exc.detail):
             raise HTTPException(429, "Google a refusé l'image pour quota (HTTP 429) : arrêt, sans repli ni nouvel "
                                      "essai.") from exc
+        if exc.status_code == 402 or "(HTTP 402)" in str(exc.detail):
+            raise HTTPException(402, "Google a refusé l'image : image Gemini non gratuite sur ce projet (HTTP 402) : "
+                                     "arrêt, sans repli ni nouvel essai.") from exc
         raise
 
 
-async def _image_de_fiche(demande: dict, ou: str, genre: str, attendu: dict, portrait: str = None) -> tuple:
-    """(data-URI, contrôle) : une image de fiche dessinée par `ou` puis jugée (video_h3.consigne_image_fiche, le même
-    juge pour les deux moteurs ; `portrait` : le portrait de face, joint au juge en 2e image). Refusée FICHE_ESSAIS
-    fois : 422, fautes dites ; juge muet : l'image est gardée, et c'est dit. Une pose ou un décor n'a pas de juge."""
+async def _image_de_fiche(demande: dict, ou: str, genre: str, attendu: dict, portrait: str = None, fid: str = None,
+                          vue: str = None, reprise: dict = None) -> tuple:
+    """(data-URI, contrôle) : une image de fiche dessinée par `ou` puis jugée (video_h3.consigne_juge_fiche, le même
+    juge pour les deux moteurs, par Groq ; `portrait` : le portrait de face, joint au juge en 2e image). `vue` : le
+    cadre attendu (video_h3.CADRES_JUGE_FICHE) ; une vue de 3/4 a FICHE_ESSAIS_TROIS_QUARTS essais, les autres
+    FICHE_ESSAIS, une graine neuve à chacun. Chaque verdict va au journal de la fiche `fid`. Refusée à chaque
+    essai : 422, fautes dites par essai ; juge muet ou en erreur (lot 3) : arrêt, son statut gardé, rien n'est posé.
+    Une pose ou un décor n'a pas de juge. `reprise` : _dessin_de_fiche."""
     controle = {"moteur": video_h3.MOTEURS_FICHE[ou], "fautes": []}
-    for _n in range(FICHE_ESSAIS):
-        image = await _dessin_de_fiche(demande, ou)
+    attendu = dict(attendu, vue=vue)
+    essais = FICHE_ESSAIS_TROIS_QUARTS if video_h3.CADRES_JUGE_FICHE.get(vue or "", (None, None))[1] is True \
+        else FICHE_ESSAIS
+    graines = []
+    while len(graines) < essais:   # distinctes : une vue de 3/4 tourne ou non selon la graine
+        g = int.from_bytes(os.urandom(4), "big") >> 1
+        if g not in graines:
+            graines.append(g)
+    quoi = "le contrôle de l'image de fiche (%s)" % (vue or "fiche")
+    refus = []
+    for n, graine in enumerate(graines, 1):
+        image = await _dessin_de_fiche(demande, ou, graine, reprise)
+        graine = graine if ou == "maison" else None
         if genre not in ("personne", "objet"):
             return image, dict(controle, sans_juge=True)
+        ligne = {"vue": vue or "fiche", "essai": n, "graine": graine, "moteur": ou}
         try:
-            fautes = video_h3.lire_raccord(await _chat_du_studio(
-                video_h3.consigne_image_fiche(genre, attendu), "le contrôle de l'image de fiche",
-                images=[image] + ([portrait] if portrait else []), modele=video_h3.MODELE_JUGE))
+            fautes, reponses = video_h3.lire_juge_fiche(await _juge_vision(
+                video_h3.consigne_juge_fiche(genre, attendu), [image] + ([portrait] if portrait else []), quoi),
+                genre, attendu)
         except (HTTPException, ValueError) as exc:
-            log.warning("contrôle de l'image de fiche muet : %s", getattr(exc, "detail", exc))
-            return image, dict(controle, juge_muet=True)
+            detail = getattr(exc, "detail", None) or str(exc)
+            log.warning("contrôle de l'image de fiche muet : %s", detail)
+            if fid:
+                video_h3.fiche_noter_verdict(fid, dict(ligne, muet=detail, ok=False))
+            raise HTTPException(getattr(exc, "status_code", 502),
+                                "Juge muet à l'essai %d (%s) : rien n'est posé." % (n, detail)) from exc
+        if fid:
+            video_h3.fiche_noter_verdict(fid, dict(ligne, reponses=reponses, fautes=fautes, ok=not fautes))
         controle["fautes"].append(fautes)
         if not fautes:
             return image, controle
+        refus.append("essai %d%s : %s" % (n, " (graine %d)" % graine if graine is not None else "",
+                                          " ; ".join(fautes)))
     raise HTTPException(422, "Image refusée %d fois par le juge (%s) : %s" % (
-        FICHE_ESSAIS, controle["moteur"], " | ".join(" ; ".join(f) for f in controle["fautes"])))
+        essais, controle["moteur"], " | ".join(refus)))
 
 
 async def _photo_de_tenue(fid: str, tenue: str, ou: str = None, faites: list = None) -> tuple:
@@ -7459,8 +7539,8 @@ async def _photo_de_tenue(fid: str, tenue: str, ou: str = None, faites: list = N
                    "size": video_h3.taille_vue_tenue("pied_face"), "image_reference": [portrait]}
         image, controle = await _image_de_fiche(
             demande, ou, "personne", {"description": video_h3.fiche_lire(fid)["description"], "tenue": tenue,
-                                      "cadre": "en pied, debout, de face, tout le corps visible", "portrait": True},
-            portrait)
+                                      "portrait": True},
+            portrait, fid, "photo")
         faites.append(("photo", controle))
     video_h3.fiche_poser_tenue(fid, tenue, image)
     return image.split(",", 1)[1], False
@@ -7470,7 +7550,8 @@ async def _vues_de_tenue(fid: str, tenue: str, photo: str, ou: str = None, faite
     """{vue: base64} : les vues de la personne dans cette tenue (video_h3.VUES_TENUE : gros plans du visage coiffe
     comprise, photos en pied cadrées en hauteur), chacune gardée sur la fiche, sinon faite par l'image du Studio
     depuis le portrait de face et la photo en pied de la tenue (`photo`), puis gardée (07/10). `ou`, `faites` :
-    comme _photo_de_tenue."""
+    comme _photo_de_tenue. Lot 3 (20/10) : en maison, une vue de 3/4 est la photo de la tenue reprise par Qwen avec
+    la LoRA des angles (une demande de 3/4 à Qwen rendait une vue de face) ; le visage part du buste recadré."""
     visage = video_h3.fiche_images(fid, visage_seul=True)[:1]
     vues = {}
     for vue in video_h3.VUES_TENUE:
@@ -7483,13 +7564,15 @@ async def _vues_de_tenue(fid: str, tenue: str, photo: str, ou: str = None, faite
             if ou is None:
                 image = await _image_du_studio(demande)
             else:
-                gros_plan, angle, _taille = video_h3.VUES_TENUE[vue]
-                cadre = ("gros plan tête et épaules, coiffe comprise, " if gros_plan else
-                         "en pied, cadrée en hauteur, de la tête aux pieds, ") + angle
+                gros_plan = video_h3.VUES_TENUE[vue][0]
+                reprise = None
+                if ou == "maison" and video_h3.CADRES_JUGE_FICHE[vue][1] is True:
+                    reprise = {"base": base64.b64decode(photo), "buste": gros_plan,
+                               "texte": retouche_qwen.INVITE_TROIS_QUARTS + (" close-up" if gros_plan else "")}
                 image, controle = await _image_de_fiche(
                     demande, ou, "personne", {"description": video_h3.fiche_lire(fid)["description"], "tenue": tenue,
-                                              "cadre": cadre, "portrait": bool(visage)},
-                    demande["image_reference"][0] if visage else None)
+                                              "portrait": bool(visage)},
+                    demande["image_reference"][0] if visage else None, fid, vue, reprise)
                 faites.append((vue, controle))
             video_h3.fiche_poser_tenue_vue(fid, tenue, vue, image)
             b64 = image.split(",", 1)[1]
@@ -10523,6 +10606,9 @@ def _fiche_publique(fiche: dict, avec_images: bool = True) -> dict:
                    for a in video_h3.ANGLES if a in fiche.get("images", {})}
     d["planche"] = (video_h3.fiche_planche_data_url(fiche["id"]) if avec_images else True) \
         if fiche.get("planche") else None
+    # Les tenues gardées et leurs vues (lot 3, 20/10), dans l'ordre de VUES_TENUE.
+    d["tenues"] = [{"tenue": t["tenue"], "vues": [v for v in video_h3.VUES_TENUE if v in (t.get("vues") or {})]}
+                   for t in (fiche.get("tenues") or {}).values()]
     d["voix"] = None
     son = video_h3.fiche_voix(fiche["id"]) if fiche.get("voix") else None
     if son:
@@ -10555,12 +10641,13 @@ def video_h3_fiches(authorization: Optional[str] = Header(default=None)):
 
 @app.post("/video-h3/fiches")
 async def video_h3_fiche_creer(request: Request, authorization: Optional[str] = Header(default=None)):
-    """Une fiche vide ; la page fabrique ensuite ses images, angle par angle."""
+    """Une fiche vide ; la page fabrique ensuite ses images, angle par angle. `vues: true` (fiche objet seulement,
+    lot 2 du 20/10) : son image sera la planche à vues."""
     _h3_ou_404()
     auth(authorization)
     corps = await request.json()
     fiche = _fiche_ou_400(lambda: video_h3.fiche_creer(corps.get("nom", ""), corps.get("description", ""),
-                                                       corps.get("genre") or "personne"))
+                                                       corps.get("genre") or "personne", corps.get("vues") is True))
     return _fiche_publique(fiche)
 
 
@@ -10602,8 +10689,8 @@ async def video_h3_fiche_image(fid: str, angle: str, request: Request,
         portrait = (video_h3.fiche_image_data_url(fid, video_h3.ANGLE_DEPART)
                     if genre == "personne" and angle != video_h3.ANGLE_DEPART else None)
         image, controle = await _image_de_fiche(demande, ou, genre, {
-            "description": fiche["description"], "portrait": bool(portrait), "vues": bool(fiche.get("vues")),
-            "cadre": video_h3.ANGLES[angle][1] if genre == "personne" else ""}, portrait)
+            "description": fiche["description"], "portrait": bool(portrait), "vues": bool(fiche.get("vues"))},
+            portrait, fid, angle)
     elif corps.get("visage"):
         # « Recadrer sur le visage » (essai du 28/09) : une photo où le
         # visage est petit ne donne pas la ressemblance.
@@ -10659,6 +10746,46 @@ async def video_h3_fiche_tenue(fid: str, request: Request, authorization: Option
         raise HTTPException(exc.status_code, "%s %s" % (exc.detail, bilan)) from exc
     return {"fiche": _fiche_publique(video_h3.fiche_lire(fid)), "tenue": tenue, "faites": len(faites),
             "vues": list(vues), "controle": dict(faites)}
+
+
+def _vue_de_tenue_400(vue: str) -> None:
+    if vue != "photo" and vue not in video_h3.VUES_TENUE:
+        raise HTTPException(400, "Vue de tenue inconnue : « photo » ou %s." % ", ".join(video_h3.VUES_TENUE))
+
+
+@app.post("/video-h3/fiches/{fid}/tenue/{vue}")
+async def video_h3_fiche_tenue_poser(fid: str, vue: str, request: Request,
+                                     authorization: Optional[str] = Header(default=None)):
+    """{tenue, image} → pose un fichier choisi comme photo en pied de la tenue (`vue` = « photo ») ou comme une de
+    ses vues (video_h3.VUES_TENUE), comme images/{angle} pose un fichier téléversé : ni moteur ni juge (lot 3,
+    20/10 : les vues de 3/4 retenues par le propriétaire au banc des angles)."""
+    _h3_ou_404()
+    auth(authorization)
+    _vue_de_tenue_400(vue)
+    try:
+        corps = await request.json()
+    except ValueError:
+        corps = {}
+    corps = corps if isinstance(corps, dict) else {}
+    tenue = " ".join(str(corps.get("tenue") or "").split())
+    image = corps.get("image")
+    if not tenue or not image:
+        raise HTTPException(400, "Dites la tenue (« tenue ») et joignez l'image (« image »).")
+    if video_h3.fiche_est_objet(_fiche_ou_400(lambda: video_h3.fiche_lire(fid))):
+        raise HTTPException(400, "Une tenue est celle d'une personne.")
+    if vue == "photo":
+        return _fiche_publique(_fiche_ou_400(lambda: video_h3.fiche_poser_tenue(fid, tenue, image)))
+    return _fiche_publique(_fiche_ou_400(lambda: video_h3.fiche_poser_tenue_vue(fid, tenue, vue, image)))
+
+
+@app.delete("/video-h3/fiches/{fid}/tenue/{vue}")
+def video_h3_fiche_tenue_retirer(fid: str, vue: str, tenue: str = "",
+                                 authorization: Optional[str] = Header(default=None)):
+    """Retire une vue de la tenue `?tenue=…`, ou sa photo (« photo ») avec toutes ses vues (lot 3, 20/10)."""
+    _h3_ou_404()
+    auth(authorization)
+    _vue_de_tenue_400(vue)
+    return _fiche_publique(_fiche_ou_400(lambda: video_h3.fiche_retirer_tenue_vue(fid, tenue, vue)))
 
 
 @app.post("/video-h3/fiches/{fid}/voix")
@@ -10882,7 +11009,7 @@ async def video_h3_fiche_planche(fid: str, request: Request, authorization: Opti
     demande = _fiche_ou_400(lambda: video_h3.fiche_demande_planche(fiche))
     genre = fiche.get("genre") or "personne"
     image, controle = await _image_de_fiche(demande, ou, genre, {
-        "description": fiche["description"], "planche": True, "vues": True})
+        "description": fiche["description"], "planche": True, "vues": True}, fid=fid, vue="planche")
     return dict(_fiche_publique(_fiche_ou_400(lambda: video_h3.fiche_poser_planche(fid, image))), controle=controle)
 
 

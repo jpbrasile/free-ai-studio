@@ -1685,9 +1685,9 @@ def test_une_fiche_se_cree_image_par_image_se_rejoue_et_se_supprime(h3, monkeypa
     monkeypatch.setattr(h3.httpx, "AsyncClient",
                         _FauxRouteur(200, {"data": [{"url": "data:image/png;base64," + PNG}]}, vu))
 
-    async def juge(*a, **k):   # le juge des images de fiche (lot D, 20/10), hors du faux routeur
-        return _OUI
-    monkeypatch.setattr(h3, "_chat_du_studio", juge)
+    async def juge(consigne, images, quoi):   # le juge des images de fiche (lot 3 : Groq), hors du faux routeur
+        return _vu(quoi.endswith("trois_quarts)"))
+    monkeypatch.setattr(h3, "_juge_vision", juge)
     f = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "routeur"}).json()
     assert "Femme de 35 ans, manteau rouge" in vu["json"]["prompt"] and "image_reference" not in vu["json"]
     assert f["images"]["face"] == "data:image/png;base64," + PNG
@@ -1700,7 +1700,7 @@ def test_une_fiche_se_cree_image_par_image_se_rejoue_et_se_supprime(h3, monkeypa
     f = c.post(f"/video-h3/fiches/{fid}/images/trois_quarts", headers=CLE, json={"image": JPG}).json()
     assert vu == {} and f["images"]["trois_quarts"].startswith("data:image/jpeg;base64,")
     assert sorted(p.name for p in (h3.video_h3.DOSSIER_FICHES / fid).iterdir()) == \
-        ["face.png", "fiche.json", "trois_quarts.jpg"]
+        ["face.png", "fiche.json", "juge.jsonl", "trois_quarts.jpg"]   # juge.jsonl : les verdicts (lot 3)
 
     liste = c.get("/video-h3/fiches", headers=CLE).json()
     assert [x["angles"] for x in liste["fiches"]] == [["face", "trois_quarts"]]
@@ -5441,9 +5441,9 @@ def test_la_planche_de_personnage_se_cree_sert_aux_images_et_se_supprime(h3, mon
     monkeypatch.setattr(h3.httpx, "AsyncClient",
                         _FauxRouteur(200, {"data": [{"url": "data:image/png;base64," + PNG}]}, vu))
 
-    async def juge(*a, **k):   # le juge des images de fiche (lot D, 20/10), hors du faux routeur
-        return _OUI
-    monkeypatch.setattr(h3, "_chat_du_studio", juge)
+    async def juge(consigne, images, quoi):   # le juge des images de fiche (lot 3 : Groq), hors du faux routeur
+        return _vu()
+    monkeypatch.setattr(h3, "_juge_vision", juge)
     f = c.post(f"/video-h3/fiches/{fid}/planche", headers=CLE, json={"ou": "routeur"}).json()
     # Toutes les photos de la fiche, la consigne générique et la description.
     assert vu["json"]["image_reference"] == ["data:image/jpeg;base64," + JPG, "data:image/png;base64," + PNG]
@@ -5455,7 +5455,7 @@ def test_la_planche_de_personnage_se_cree_sert_aux_images_et_se_supprime(h3, mon
     f = c.post(f"/video-h3/fiches/{fid}/planche", headers=CLE, json={"image": JPG}).json()
     assert vu == {} and f["planche"].startswith("data:image/jpeg;base64,")
     assert sorted(p.name for p in (v.DOSSIER_FICHES / fid).iterdir()) == \
-        ["face.jpg", "fiche.json", "pied.png", "planche.jpg"]
+        ["face.jpg", "fiche.json", "juge.jsonl", "pied.png", "planche.jpg"]   # juge.jsonl : les verdicts (lot 3)
     # Jointe aux images que le Studio crée avec ce personnage, jamais aux références de H3.
     demande, _ = v.demande_image("Tom dans un parc", fiches=[fid])
     assert len(demande["image_reference"]) == 3 and demande["image_reference"][2].startswith("data:image/jpeg")
@@ -11851,8 +11851,9 @@ def test_1bis_le_depart_du_plan_recoit_le_lieu_et_le_dedans(h3, monkeypatch, tmp
 # --- Lot A–F, « La princesse du château blanc » (dsh3-09, 20/10) : les images de fiche par un moteur choisi ---
 
 def _moteurs_prets(h3, monkeypatch, juges=(), routeur_panne=None):
-    """Routeur, Qwen et juge simulés. Rend (appels, jugés) : appels = [(moteur, demande ou texte, refs)],
-    jugés = [(consigne, nombre d'images)]. `juges` : réponses du juge dans l'ordre ; vide = juge muet."""
+    """Routeur, Qwen et juge simulés. Rend (appels, jugés) : appels = [(moteur, demande ou texte, refs, …)],
+    jugés = [(consigne, nombre d'images, quoi)]. `juges` : réponses du juge dans l'ordre ; vide = juge muet ; une
+    HTTPException est levée ; `_OUI` = une image conforme (lot 3 : tête tournée attendue pour une vue de 3/4)."""
     appels, juges_vus, juges = [], [], list(juges)
 
     async def routeur(demande):
@@ -11862,18 +11863,21 @@ def _moteurs_prets(h3, monkeypatch, juges=(), routeur_panne=None):
         appels.append(("routeur", demande, None))
         return "data:image/png;base64," + PNG
 
-    async def qwen(base, refs, texte, toile_seule=False):
-        appels.append(("maison", texte, list(refs), toile_seule, h3._QWEN_OU.get(), base))
+    async def qwen(base, refs, texte, toile_seule=False, **k):
+        appels.append(("maison", texte, list(refs), toile_seule, h3._QWEN_OU.get(), base, k))
         return base64.b64decode(PNG)
 
-    async def chat(consigne, quoi="", images=None, modele=None):
+    async def juge(consigne, images, quoi):
         juges_vus.append((consigne, len(images or []), quoi))
         if not juges:
-            raise h3.HTTPException(503, "Le chat du Studio ne répond pas.")
-        return juges.pop(0)
+            raise h3.HTTPException(503, "Le juge (Groq) ne répond pas.")
+        j = juges.pop(0)
+        if isinstance(j, Exception):
+            raise j
+        return _vu(quoi.endswith("trois_quarts)")) if j == _OUI else j
     monkeypatch.setattr(h3, "_image_du_studio", routeur)
     monkeypatch.setattr(h3, "_qwen_image", qwen)
-    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    monkeypatch.setattr(h3, "_juge_vision", juge)
     return appels, juges_vus
 
 
@@ -11894,13 +11898,13 @@ def test_a_une_image_de_fiche_dit_son_moteur_routeur_ou_maison_sans_repli(h3, mo
     r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"})
     assert r.status_code == 200, r.text
     assert [a[0] for a in appels] == ["maison"]
-    _m, texte, refs, toile, ou, _base = appels[0]
+    _m, texte, refs, toile, ou, _base, _k = appels[0]
     assert refs == [] and toile is True and ou == "maison" and HERMIONE in texte
     assert v.fiche_lire(fid)["moteur"] == "maison" and r.json()["controle"]["moteur"] == "Qwen-Image 2.1"
     # la vue suivante part du portrait, sur le même moteur : le portrait est joint à Qwen, à la taille de la vue
     r = c.post(f"/video-h3/fiches/{fid}/images/pied", headers=CLE, json={"ou": "maison"})
     assert r.status_code == 200, r.text
-    _m, texte, refs, toile, ou, _base = appels[1]
+    _m, texte, refs, toile, ou, _base, _k = appels[1]
     assert len(refs) == 1 and toile is False and texte.startswith(h3.retouche_qwen.TOILE)
     # routeur : une autre fiche, Gemini seul
     tom = v.fiche_creer("le prince", "a young man of about twenty-five")["id"]
@@ -11948,41 +11952,41 @@ def test_d_le_juge_d_une_personne_et_celui_d_un_animal(h3, monkeypatch):
     """D : une consigne par genre, la même pour les deux moteurs. Remarque 1 : un animal (fiche « objet ») est
     jugé seul, entier, de profil lisible, robe conforme ; jamais « une seule personne »."""
     v = h3.video_h3
-    p = v.consigne_image_fiche("personne", {"description": HERMIONE, "tenue": ROBE, "portrait": True,
-                                            "cadre": "gros plan tête et épaules, coiffe comprise"})
-    assert "exactly one person" in p and "same face as the second attached image" in p
-    assert ROBE in p and "gros plan tête et épaules, coiffe comprise" in p and "no text" in p
-    assert "\"ok\"" in p and HERMIONE in p
+    p = v.consigne_juge_fiche("personne", {"description": HERMIONE, "tenue": ROBE, "portrait": True,
+                                           "vue": "visage_face"})
+    assert "exactly one person" in p and "same face as the second image" in p
+    assert ROBE in p and "head_and_shoulders_only:" in p and "text:" in p and HERMIONE in p
     jument = "a white mare with a long silver mane, a light brown leather saddle"
-    o = v.consigne_image_fiche("objet", {"description": jument, "vues": True})
+    o = v.consigne_juge_fiche("objet", {"description": jument, "vues": True})
     assert "person" not in o.replace("no person", "")
     assert "alone" in o and "whole" in o and "side profile" in o and "coat" in o and jument in o
     assert "same single subject" in o   # la planche à vues : plusieurs vues du même sujet, attendues
-    assert "second attached image" not in v.consigne_image_fiche("personne", {"description": HERMIONE})
+    assert "second image" not in v.consigne_juge_fiche("personne", {"description": HERMIONE})
 
 
 def test_d_deux_essais_fautes_rendues_et_juge_muet(h3, monkeypatch):
     v, c = h3.video_h3, client(h3)
     fid = v.fiche_creer("Hermione", HERMIONE)["id"]
-    appels, jugés = _moteurs_prets(h3, monkeypatch, [_non("Two women."), _OUI])
+    appels, jugés = _moteurs_prets(h3, monkeypatch, [_vu(one_person=False), _OUI])
     r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "routeur"})
     assert r.status_code == 200, r.text
-    assert len(appels) == 2 and r.json()["controle"]["fautes"] == [["Two women."], []]
-    assert jugés[0][1] == 1 and jugés[0][2] == "le contrôle de l'image de fiche"
+    assert len(appels) == 2 and r.json()["controle"]["fautes"] == [["pas exactement une personne"], []]
+    assert jugés[0][1] == 1 and jugés[0][2] == "le contrôle de l'image de fiche (face)"
     # une vue d'après le portrait : le juge voit l'image puis le portrait
     _moteurs_prets(h3, monkeypatch, [_OUI])
     c.post(f"/video-h3/fiches/{fid}/images/profil", headers=CLE, json={"ou": "routeur"})
     # refusée deux fois : rien n'est posé, les fautes sont dites
-    appels, jugés = _moteurs_prets(h3, monkeypatch, [_non("Not the same face."), _non("Cropped head.")])
+    appels, jugés = _moteurs_prets(h3, monkeypatch, [_vu(same_face=False), _vu(whole_body=False)])
     avant = v.fiche_lire(fid)["images"].get("pied")
     r = c.post(f"/video-h3/fiches/{fid}/images/pied", headers=CLE, json={"ou": "routeur"})
-    assert r.status_code == 422 and "Cropped head." in r.json()["detail"] and len(appels) == 2
+    assert r.status_code == 422 and "corps pas entier" in r.json()["detail"] and len(appels) == 2
     assert jugés[0][1] == 2 and "same face" in jugés[0][0]
     assert v.fiche_lire(fid)["images"].get("pied") == avant
-    # juge muet : l'image est gardée, et c'est dit
+    # juge muet (lot 3) : arrêt, rien n'est posé, et c'est dit
     appels, _j = _moteurs_prets(h3, monkeypatch, [])
     r = c.post(f"/video-h3/fiches/{fid}/images/pied", headers=CLE, json={"ou": "routeur"})
-    assert r.status_code == 200 and r.json()["controle"]["juge_muet"] is True and len(appels) == 1
+    assert r.status_code == 503 and "rien n'est posé" in r.json()["detail"] and len(appels) == 1
+    assert v.fiche_lire(fid)["images"].get("pied") == avant
 
 
 def test_d_un_animal_n_est_jamais_juge_comme_une_personne(h3, monkeypatch):
@@ -12065,3 +12069,294 @@ def test_f_la_plaque_ne_lit_que_le_premier_plan_du_lieu(h3, monkeypatch):
     assert client(h3).post("/video-h3/lieu", headers=CLE, json=dict(corps, plans=plans[:1])).json()["fiche"]
     assert vus[0][1] == v.consigne_decor_du_texte([plans[0]["image_paroles"]], DEDANS_PHARE)
     assert "nothing the camera reveals later" not in vus[0][1]
+
+
+# --- Lot 2 (dsh3-09, 20/10) : une fiche objet à vues par la route ; un 402 de Google arrête net ---
+
+def test_lot2_une_fiche_objet_se_cree_avec_ses_vues(h3, monkeypatch):
+    """`vues: true` à la création d'une fiche objet : son image est la planche à vues (CONSIGNE_OBJET_VUES), jugée
+    comme plusieurs vues d'un même sujet. Pour un autre genre : 400, rien n'est créé."""
+    v, c = h3.video_h3, client(h3)
+    jument = "a white mare with a long silver mane, a light brown leather saddle"
+    r = c.post("/video-h3/fiches", headers=CLE, json={"nom": "la jument blanche", "description": jument,
+                                                      "genre": "objet", "vues": True})
+    assert r.status_code == 200, r.text
+    fid = r.json()["id"]
+    assert v.fiche_lire(fid)["vues"] is True
+    appels, jugés = _moteurs_prets(h3, monkeypatch, [_OUI])
+    assert c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "routeur"}).status_code == 200
+    assert appels[0][1]["prompt"].startswith(v.CONSIGNE_OBJET_VUES) and jument in appels[0][1]["prompt"]
+    assert "same single subject" in jugés[0][0] and "side profile" in jugés[0][0]
+    avant = len(v.fiches_liste())
+    for genre in ("personne", "decor", "pose"):
+        r = c.post("/video-h3/fiches", headers=CLE, json={"nom": "x", "description": "y", "genre": genre,
+                                                          "vues": True})
+        assert r.status_code == 400 and "objet" in r.json()["detail"], r.text
+    assert len(v.fiches_liste()) == avant
+    sans = c.post("/video-h3/fiches", headers=CLE, json={"nom": "la fiole", "description": "a vial",
+                                                         "genre": "objet"}).json()
+    assert "vues" not in v.fiche_lire(sans["id"])
+
+
+def test_lot2_un_402_de_google_arrete_net_comme_un_429(h3, monkeypatch):
+    """Le 402 du 20/10 (image Gemini non gratuite sur ce projet) : arrêt net comme un 429, sans repli sur Qwen ni
+    nouvel essai, le message dit pourquoi ; le portrait refusé ne note pas de moteur (la fiche peut passer à
+    ou=maison) ; sur /tenue, le bilan des images faites et restantes suit."""
+    v, c = h3.video_h3, client(h3)
+    panne = h3.HTTPException(502, "L'image du Studio a refusé : Google a refuse la demande d'image (HTTP 402).")
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    appels, _j = _moteurs_prets(h3, monkeypatch, [_OUI] * 10, routeur_panne=(0, panne))
+    r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "routeur"})
+    assert r.status_code == 402, r.text
+    assert "image Gemini non gratuite sur ce projet (HTTP 402)" in r.json()["detail"]
+    assert [a[0] for a in appels] == ["routeur"] and "moteur" not in v.fiche_lire(fid)
+    # /tenue : le 402 à la 3e image, après le portrait de face
+    appels, _j = _moteurs_prets(h3, monkeypatch, [_OUI] * 10, routeur_panne=(3, panne))
+    assert c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "routeur"}).status_code == 200
+    r = c.post(f"/video-h3/fiches/{fid}/tenue", headers=CLE, json={"tenue": ROBE, "ou": "routeur"})
+    assert r.status_code == 402 and len(appels) == 4, r.text
+    assert "image Gemini non gratuite sur ce projet (HTTP 402)" in r.json()["detail"]
+    assert "2 images faites, 3 restent" in r.json()["detail"]
+    # la planche, une fois le portrait fait
+    _moteurs_prets(h3, monkeypatch, [_OUI], routeur_panne=(0, panne))
+    r = c.post(f"/video-h3/fiches/{fid}/planche", headers=CLE, json={"ou": "routeur"})
+    assert r.status_code == 402 and "HTTP 402" in r.json()["detail"], r.text
+
+
+# --- Lot 3 (dsh3-09, 20/10) : vues de tenue posées par la route, juge à questions fermées par Groq, 3/4 par la LoRA ---
+
+def _vu(trois_quarts=False, **change):
+    """Une réponse du juge à questions fermées pour une image conforme (`change` : les réponses fausses)."""
+    d = {"one_person": True, "one_same_person": True, "same_face": True, "clothing": True,
+         "head_turned": trois_quarts, "side_profile": True, "head_and_shoulders_only": True, "whole_body": True,
+         "alone_whole": True, "same_subject": True, "matches": True, "animal": True, "text": False,
+         "fautes": []}
+    d.update(change)
+    return json.dumps(d)
+
+
+def test_lot3_la_route_pose_et_retire_la_photo_et_les_vues_d_une_tenue(h3, monkeypatch):
+    """a : POST /tenue/{vue} pose un fichier téléversé (« photo » ou une vue de VUES_TENUE), comme images/{angle},
+    sans moteur ni juge ; DELETE /tenue/{vue}?tenue=… la retire (la photo emporte ses vues)."""
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    appels, jugés = _moteurs_prets(h3, monkeypatch)
+    url = f"/video-h3/fiches/{fid}/tenue/"
+    image = "data:image/png;base64," + PNG
+    assert c.post(url + "visage_trois_quarts", headers=CLE, json={"tenue": ROBE, "image": image}).status_code == 400
+    assert c.post(url + "dos", headers=CLE, json={"tenue": ROBE, "image": image}).status_code == 400
+    assert c.post(url + "photo", headers=CLE, json={"image": image}).status_code == 400   # la tenue est dite
+    assert c.post(url + "photo", headers=CLE, json={"tenue": ROBE}).status_code == 400    # et l'image jointe
+    r = c.post(url + "photo", headers=CLE, json={"tenue": ROBE, "image": image})
+    assert r.status_code == 200, r.text
+    assert r.json()["tenues"][0]["tenue"] == ROBE and r.json()["tenues"][0]["vues"] == []
+    for vue in ("visage_trois_quarts", "pied_trois_quarts"):
+        assert c.post(url + vue, headers=CLE, json={"tenue": ROBE, "image": image}).status_code == 200
+    assert v.fiche_tenue_image(fid, ROBE) and v.fiche_tenue_vue(fid, ROBE, "pied_trois_quarts")
+    assert appels == [] and jugés == []   # un fichier choisi par le propriétaire : ni dessin ni juge
+    r = c.delete(url + "visage_trois_quarts", headers=CLE, params={"tenue": ROBE})
+    assert r.status_code == 200 and r.json()["tenues"][0]["vues"] == ["pied_trois_quarts"], r.text
+    assert not v.fiche_tenue_vue(fid, ROBE, "visage_trois_quarts")
+    assert c.delete(url + "visage_trois_quarts", headers=CLE, params={"tenue": "a red cloak"}).status_code == 400
+    dossier = v.DOSSIER_FICHES / fid
+    r = c.delete(url + "photo", headers=CLE, params={"tenue": ROBE})
+    assert r.status_code == 200 and r.json()["tenues"] == []
+    assert not v.fiche_tenue_image(fid, ROBE) and not list(dossier.glob("tenue_*"))
+
+
+def test_lot3_le_juge_pose_des_questions_fermees_et_le_code_decide(h3):
+    """b : les questions du banc du 20/10 (juge « proposé », 7/7 sur Groq) ; le code lit les réponses et décide.
+    Une réponse sans une des clés demandées est illisible : ValueError (juge muet)."""
+    v = h3.video_h3
+    attendu = {"description": HERMIONE, "tenue": ROBE, "portrait": True, "vue": "visage_trois_quarts"}
+    q = v.consigne_juge_fiche("personne", attendu)
+    for cle in ("one_person:", "same_face:", "clothing:", "head_turned:", "head_and_shoulders_only:", "text:"):
+        assert cle in q
+    assert ROBE in q and HERMIONE in q and "whole_body:" not in q and "true or false" in q
+    fautes, reponses = v.lire_juge_fiche(_vu(True), "personne", attendu)
+    assert fautes == [] and set(reponses) == set(v.cles_juge_fiche("personne", attendu))
+    assert "whole_body" not in reponses   # seules les réponses aux questions posées sont gardées
+    fautes, reponses = v.lire_juge_fiche(_vu(False), "personne", attendu)
+    assert fautes == ["tête de face au lieu de 3/4"] and reponses["head_turned"] is False
+    fautes, _r = v.lire_juge_fiche(_vu(True, text=True, same_face=False), "personne", attendu)
+    assert fautes == ["pas le même visage", "texte sur l'image"]
+    # en pied de face : la tête de face est attendue, le corps entier aussi
+    pied = dict(attendu, vue="pied_face")
+    assert "whole_body:" in v.consigne_juge_fiche("personne", pied)
+    assert v.lire_juge_fiche(_vu(whole_body=False), "personne", pied)[0] == ["corps pas entier"]
+    assert v.lire_juge_fiche(_vu(True), "personne", pied)[0] == ["tête tournée au lieu de face"]
+    with pytest.raises(ValueError):
+        v.lire_juge_fiche(json.dumps({"one_person": True}), "personne", attendu)
+    with pytest.raises(ValueError):
+        v.lire_juge_fiche("je ne sais pas", "personne", attendu)
+    # un objet (ou un animal) : jamais de question de personne ; la planche à vues : un même sujet
+    o = v.consigne_juge_fiche("objet", {"description": "a white mare", "vues": True})
+    assert "one_person" not in o and "same_face" not in o and "same_subject:" in o and "animal:" in o
+    assert v.lire_juge_fiche(_vu(matches=False), "objet", {"description": "a white mare"})[0] \
+        == ["ne correspond pas à la description"]
+
+
+class _FauxGroq(_FauxRouteur):
+    """Groq simulé : rend les statuts de `statuts` l'un après l'autre (200 = une réponse du juge)."""
+
+    def __init__(self, statuts, vus):
+        super().__init__(200, None, {})
+        self.statuts, self.vus = list(statuts), vus
+
+    async def post(self, url, headers=None, json=None, files=None, data=None):
+        self.vus.append((url, headers, json))
+        self.statut = self.statuts.pop(0)
+        self.corps = {"choices": [{"message": {"content": _vu()}}]} if self.statut == 200 else {"error": "x"}
+        return await super().post(url, headers, json)
+
+
+def test_lot3_le_juge_vision_passe_par_groq_a_cadence_et_s_arrete_net_sur_un_429(h3, monkeypatch):
+    """b : clé GROQ_API_KEY lue dans l'environnement, modèle GROQ_VISION_MODEL (qwen/qwen3.8-27b par défaut),
+    65 s au moins entre deux appels, 429 = arrêt net (HTTPException 429) ; sans clé : 503, rien n'est appelé."""
+    vus, attentes = [], []
+
+    async def dormir(s):
+        attentes.append(s)
+    monkeypatch.setattr(h3.asyncio, "sleep", dormir)
+    monkeypatch.setattr(h3.httpx, "AsyncClient", _FauxGroq([200, 200, 429], vus))
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    with pytest.raises(h3.HTTPException) as e:
+        asyncio.run(h3._juge_vision("q", ["data:image/png;base64," + PNG], "le contrôle"))
+    assert e.value.status_code == 503 and "GROQ_API_KEY" in e.value.detail and vus == []
+    monkeypatch.setenv("GROQ_API_KEY", "cle-groq-de-test")
+    monkeypatch.delenv("GROQ_VISION_MODEL", raising=False)
+    monkeypatch.setattr(h3, "_JUGE_PROCHAIN", [0.0])
+    assert json.loads(asyncio.run(h3._juge_vision("q", ["data:image/png;base64," + PNG], "le contrôle")))
+    url, entetes, corps = vus[0]
+    assert url == "https://api.groq.com/openai/v1/chat/completions"
+    assert entetes["Authorization"] == "Bearer cle-groq-de-test"
+    assert corps["model"] == "qwen/qwen3.8-27b" and corps["temperature"] == 1.0
+    assert corps["messages"][0]["content"][1]["image_url"]["url"].startswith("data:image/png")
+    assert not [a for a in attentes if a > 0]
+    monkeypatch.setenv("GROQ_VISION_MODEL", "autre/modele")
+    asyncio.run(h3._juge_vision("q", [], "le contrôle"))
+    assert vus[1][2]["model"] == "autre/modele"
+    assert attentes and 60 < max(attentes) <= h3.JUGE_CADENCE_S and h3.JUGE_CADENCE_S >= 65
+    with pytest.raises(h3.HTTPException) as e:
+        asyncio.run(h3._juge_vision("q", [], "le contrôle"))
+    assert e.value.status_code == 429 and "arrêt" in e.value.detail
+
+
+def test_lot3_juge_muet_ou_en_erreur_arrete_et_rien_n_est_pose(h3, monkeypatch):
+    """b : fin de « juge muet = image gardée » : rien n'est posé, le message le dit ; un 429 de Groq garde son 429."""
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    appels, _j = _moteurs_prets(h3, monkeypatch, [])
+    r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"})
+    assert r.status_code == 503 and "rien n'est posé" in r.json()["detail"], r.text
+    assert len(appels) == 1 and "face" not in v.fiche_lire(fid)["images"]
+    _moteurs_prets(h3, monkeypatch, [h3.HTTPException(429, "Groq a refusé le juge pour quota (HTTP 429).")])
+    r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"})
+    assert r.status_code == 429 and "rien n'est posé" in r.json()["detail"]
+    assert "face" not in v.fiche_lire(fid)["images"]
+
+
+def test_lot3_journal_des_verdicts_et_422_detaille_par_essai(h3, monkeypatch):
+    """c : une ligne JSON par essai (vue, graine, réponses, ok) dans juge.jsonl de la fiche ; le 422 dit les fautes
+    de chaque essai. d : une vue de 3/4 a 3 essais (FICHE_ESSAIS_TROIS_QUARTS), une graine différente à chacun."""
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    _moteurs_prets(h3, monkeypatch, [_vu()])
+    assert c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"}).status_code == 200
+    v.fiche_poser_tenue(fid, ROBE, PNG)
+    for vue in ("visage_face", "pied_face", "pied_trois_quarts"):
+        v.fiche_poser_tenue_vue(fid, ROBE, vue, PNG)
+    appels, _j = _moteurs_prets(h3, monkeypatch, [_vu(False), _vu(False, same_face=False), _vu(False)])
+    r = c.post(f"/video-h3/fiches/{fid}/tenue", headers=CLE, json={"tenue": ROBE, "ou": "maison"})
+    assert r.status_code == 422 and h3.FICHE_ESSAIS_TROIS_QUARTS == 3 and len(appels) == 3, r.text
+    detail = r.json()["detail"]
+    graines = [a[6]["graine"] for a in appels]
+    assert len(set(graines)) == 3 and all(isinstance(g, int) for g in graines)
+    for k, g in enumerate(graines, 1):
+        assert "essai %d (graine %d)" % (k, g) in detail
+    assert detail.count("tête de face au lieu de 3/4") == 3 and "pas le même visage" in detail
+    assert not v.fiche_tenue_vue(fid, ROBE, "visage_trois_quarts")
+    lignes = [json.loads(x) for x in (v.DOSSIER_FICHES / fid / "juge.jsonl").read_text("utf-8").splitlines()]
+    assert lignes[0]["vue"] == "face" and lignes[0]["ok"] is True
+    essais = [x for x in lignes if x["vue"] == "visage_trois_quarts"]
+    assert [x["graine"] for x in essais] == graines and [x["ok"] for x in essais] == [False] * 3
+    assert essais[1]["reponses"]["same_face"] is False and essais[1]["moteur"] == "maison"
+    assert all({"le", "essai", "fautes"} <= set(x) for x in essais)
+
+
+def test_lot3_les_vues_de_trois_quarts_maison_reprennent_la_photo_par_la_lora(h3, monkeypatch):
+    """d : ou=maison, une vue de 3/4 = la photo de tenue reprise par Qwen avec la LoRA multiple_angles v2 à 0,9 et
+    « <mva> front-right quarter view, eye-level shot » ; le visage part du buste recadré, « close-up » en plus.
+    Les vues de face gardent le chemin d'avant (portrait + photo jointes) ; le routeur ne prend jamais la LoRA."""
+    v, c, rq = h3.video_h3, client(h3), h3.retouche_qwen
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    _moteurs_prets(h3, monkeypatch, [_vu()])
+    c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"})
+    photo = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"photo-de-tenue" + b"\0" * 50).decode()
+    v.fiche_poser_tenue(fid, ROBE, photo)
+    appels, jugés = _moteurs_prets(h3, monkeypatch, [_vu(), _vu(True), _vu(), _vu(True)])
+    r = c.post(f"/video-h3/fiches/{fid}/tenue", headers=CLE, json={"tenue": ROBE, "ou": "maison"})
+    assert r.status_code == 200, r.text
+    par_vue = dict(zip(v.VUES_TENUE, appels))
+    for vue, buste, fin in (("visage_trois_quarts", True, " close-up"), ("pied_trois_quarts", False, "")):
+        _m, texte, refs, _toile, ou, base, k = par_vue[vue]
+        assert texte == "<mva> front-right quarter view, eye-level shot" + fin and refs == [] and ou == "maison"
+        assert base == base64.b64decode(photo) and k["lora"] == rq.LORA_ANGLES and k["buste"] is buste
+    assert rq.LORA_ANGLES["nom"] == "multiple_angles_v2_step1500.safetensors" and rq.LORA_ANGLES["force"] == 0.9
+    assert rq.LORA_ANGLES["sha256"] == "548c57977c3f1c09c2c9e5f4e83e930cbc6f719c878a576ab8666ce29fef39b6"
+    _m, texte, refs, _t, _o, _b, k = par_vue["visage_face"]
+    assert len(refs) == 2 and not k.get("lora") and texte.startswith(rq.TOILE)
+    # le juge d'une vue de 3/4 attend la tête tournée
+    assert "head_turned:" in jugés[1][0] and jugés[1][2].endswith("(visage_trois_quarts)")
+
+
+def test_lot3_le_script_qwen_charge_la_lora_et_verifie_son_empreinte(h3):
+    """d : `loras:` dans les chemins du script, LoraLoaderModelOnly entre le modèle et l'échantillonneur, empreinte
+    sha256 vérifiée avant ComfyUI (LORA_ALTEREE sinon) ; le buste recadré sur la carte ; jamais chez Modal."""
+    rq = h3.retouche_qwen
+    d = rq.demande(base64.b64decode(PNG), [], "<mva> x", 7, maison=True, toile_seule=True, lora=rq.LORA_ANGLES,
+                   buste=True)
+    g = d["graphe"]
+    assert g["5"] == {"class_type": "LoraLoaderModelOnly",
+                      "inputs": {"model": ["1", 0], "lora_name": rq.LORA_ANGLES["nom"], "strength_model": 0.9}}
+    assert g["41"]["inputs"]["model"] == ["5", 0] and g["41"]["inputs"]["seed"] == 7
+    assert "LoraLoaderModelOnly" in d["classes"] and d["buste"] is True
+    assert d["loras"] == {rq.LORA_ANGLES["nom"]: rq.LORA_ANGLES["sha256"]}
+    sans = rq.demande(base64.b64decode(PNG), [], "x", 7, maison=True, toile_seule=True)
+    assert "5" not in sans["graphe"] and sans["graphe"]["41"]["inputs"]["model"] == ["1", 0] and not sans["loras"]
+    with pytest.raises(ValueError):
+        rq.demande(base64.b64decode(PNG), [], "x", 7, toile_seule=True, lora=rq.LORA_ANGLES)   # Modal : non
+    assert "loras: loras" in rq._SCRIPT and "hashlib.sha256" in rq._SCRIPT and "LORA_ALTEREE" in rq._SCRIPT
+    assert "LoRA" in rq.phrase_d_echec("LORA_ALTEREE multiple_angles_v2_step1500.safetensors")
+    script = rq.construire_script(base64.b64decode(PNG), [], "x", 7, maison=True, toile_seule=True,
+                                  lora=rq.LORA_ANGLES, buste=True)
+    ast.parse(script)
+
+
+def test_lot3_le_buste_et_l_empreinte_dans_le_script_s_executent(h3, tmp_path):
+    """Le morceau du script qui vérifie l'empreinte et recadre le buste, exécuté pour de vrai (sans ComfyUI)."""
+    pytest.importorskip("PIL")
+    from PIL import Image
+    rq = h3.retouche_qwen
+    loras = tmp_path / "loras"
+    loras.mkdir()
+    (loras / "a.safetensors").write_bytes(b"poids")
+    juste = __import__("hashlib").sha256(b"poids").hexdigest()
+    entree = tmp_path / "base.png"
+    Image.new("RGB", (768, 1344), "white").save(entree)
+    assert rq.verifier_loras(tmp_path, {"a.safetensors": juste}) == []
+    assert rq.verifier_loras(tmp_path, {"a.safetensors": "0" * 64}) == ["a.safetensors"]
+    assert rq.verifier_loras(tmp_path, {"b.safetensors": juste}) == ["b.safetensors"]
+    rq.recadrer_buste(entree)
+    assert Image.open(entree).size == (1024, 1024)
+    assert "def verifier_loras" in rq._SCRIPT and "def recadrer_buste" in rq._SCRIPT
+
+
+def test_lot3_la_page_propose_maison_par_defaut_pour_les_images_de_fiche(h3):
+    """e : les images Gemini ne sont pas gratuites (402, 20/10) : la page propose « maison » d'abord, le routeur
+    reste au choix ; plus aucun `ou: "routeur"` écrit en dur."""
+    page = h3.video_h3.PAGE_HTML
+    choix = page[page.index('<select id="fiche_ou"'):]
+    choix = choix[:choix.index("</select>")]
+    assert choix.index('value="maison"') < choix.index('value="routeur"') and "selected" in choix.split("</option>")[0]
+    assert '{ou: "routeur"}' not in page and "ouFiche(" in page
