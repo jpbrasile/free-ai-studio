@@ -12739,3 +12739,41 @@ def test_lot9_un_scenario_d_avant_le_lot_se_lit_encore(h3):
                              "Leila is the person in <image2> to <image3>. <image1> is the SETTING.")):
         _b, _r, texte = q.depuis_demande_image({"prompt": prompt, "image_reference": [url] * 3}, 3)
         assert texte == attendu
+
+
+# Lot 10 (propriétaire, 20/10) : la plaque d'un lieu n'est plus refusée pour le NOMBRE d'éléments répétés. Château de la
+# princesse, essai 2 : refusé pour « 18 pointed-arch windows in two rows of nine, not 12 in two rows of six », fenêtres
+# que la description du chat avait elle-même comptées ; retenu par le propriétaire.
+def test_lot10_la_plaque_n_est_plus_refusee_pour_un_nombre_de_fenetres(h3, monkeypatch):
+    v = h3.video_h3
+    _autoriser(h3)
+    fenetres = "The central hall has 18 pointed-arch windows in two rows of nine, not 12 in two rows of six."
+    vus, dessins = _plaque_prete(h3, monkeypatch, [_non(fenetres)])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json={"plans": PLANS_PHARE, "ou": "maison"}).json()
+    assert d["fiche"] and len(dessins) == 1 and d["plaques"] == [[]] and d["comptes"] == [fenetres]
+    assert v.fiche_refusees(d["fiche"]) == []
+    # La consigne le dit au juge ; elle refuse toujours une personne, un élément nommé qui manque, un élément en trop.
+    c = v.consigne_plaque(PLAQUE_PHARE)
+    assert "never a fault" in c and "windows" in c and "crenellations" in c
+    assert "nobody is in it" in c and "is visible" in c and "does not name" in c
+    # Le code ne laisse passer que les comptes d'éléments répétés.
+    comptes = ["The windows are fourteen (eight in the top row, six in the bottom row) instead of twelve arranged "
+               "in two rows of six.", "Only 20 steps instead of 24.", "Three columns instead of four.",
+               "An extra tree on the left.", "The ramparts have fewer crenellations than described."]
+    graves = ["Only the two front towers have conical spires, whereas the description states that each of the four "
+              "towers carries one.", "Two people stand at the door.", "No windows are visible.",
+              "A horse grazes on the hill.", "Two trees stand in front of the castle, not named in the description.",
+              "The staircase is missing.", "The windows are square instead of pointed arches.",
+              "One window is boarded up.", "The towers have more modern windows than described."]
+    assert v.fautes_sans_compte(comptes + graves) == (graves, comptes)
+
+
+def test_lot10_une_plaque_refusee_garde_la_description_du_chat(h3, monkeypatch):
+    """Château de la princesse (20/10) : l'essai 2, refusé puis retenu, n'avait plus le texte qui l'a décrit ; sa fiche
+    a dû prendre le texte du plan. La description va dans juge.jsonl et dans la réponse sans fiche."""
+    _autoriser(h3)
+    _plaque_prete(h3, monkeypatch, [_non("A man stands by the stairs."), _non("The sky shows.")])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json={"plans": PLANS_PHARE, "ou": "maison"}).json()
+    assert d["fiche"] is None and d["description"] == PLAQUE_PHARE and d["nom"] == "the old tower"
+    journal = [json.loads(x) for x in (Path(d["refusees"]) / "juge.jsonl").read_text("utf-8").splitlines()]
+    assert len(journal) == 2 and all(x["description"] == PLAQUE_PHARE for x in journal)

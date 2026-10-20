@@ -1833,13 +1833,43 @@ def consigne_decor_du_texte(textes: list, dedans: str = "", debut_seul: bool = F
 def consigne_plaque(description: str, dedans: str = "") -> str:
     """Pour le juge : la plaque d'un lieu (1 bis, 15/10), une seule image, contre sa description. Lue par
     lire_raccord."""
-    e = (" (c) the place is indoors (%s): walls and ceiling, no sky, never the outside of a building; a sky or an "
+    e = (" (d) the place is indoors (%s): walls and ceiling, no sky, never the outside of a building; a sky or an "
          "outside wall is a fault, written \"outdoors instead of inside\"." % dedans) if dedans else ""
     return ("This image is the empty set of a film, described below. Check only: (a) nobody is in it, no person, "
             "animal or silhouette; (b) each fixed element the description names (stairs, doors, windows, lamps, "
-            "furniture) is visible, with the shape it gives.%s Answer JSON only: {\"ok\": true or false, \"fautes\": "
-            "[\"one short sentence per fault, naming the element\"]}.\n\nThe set: %s"
+            "furniture) is visible, with the shape it gives; (c) no large element that the description does not name "
+            "stands in it.%s Never count: the number of a repeated element (windows, crenellations, steps, columns, "
+            "trees) is never a fault, even if the description gives one. Answer JSON only: {\"ok\": true or false, "
+            "\"fautes\": [\"one short sentence per fault, naming the element\"]}.\n\nThe set: %s"
             % (e, " ".join(str(description or "").split())))
+
+
+# Lot 10 (propriétaire, 20/10) : château de la princesse, essai 2 refusé pour « 18 pointed-arch windows in two rows of
+# nine, not 12 in two rows of six », un compte que la description du chat avait elle-même inventé ; l'image a été
+# retenue. Le juge compte quand même : une faute qui ne dit qu'un NOMBRE d'éléments répétés est écartée par le code.
+# Une personne, un animal, un élément manquant ou non nommé restent des fautes.
+_REPETES = re.compile(r"\b(?:windows?|panes?|crenell?ations?|merlons?|battlements?|embrasures?|steps?|stairs|"
+                      r"columns?|pillars?|pilasters?|trees?)\b", re.I)
+# Jamais « one », « more » ni « instead of » seuls : « One window is boarded up », « square instead of pointed arches »
+# sont des fautes de forme (règle b), pas des comptes.
+_NOMBRE = re.compile(r"\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
+                     r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|dozens?|extra|additional|fewer|"
+                     r"too many|too few|more \w+ than)\b", re.I)
+_PAS_UN_COMPTE = re.compile(r"\b(?:person|people|man|men|woman|women|child|children|figure|silhouette|animal|horse|"
+                            r"dog|cat|bird|missing|absent|no \w+ (?:is |are )?visible|not visible|none|"
+                            r"not (?:named|described|mentioned))\b|\bno (?:windows?|steps?|stairs|columns?|trees?)\b",
+                            re.I)
+
+
+def fautes_sans_compte(fautes: list) -> tuple:
+    """(fautes gardées, comptes écartés) : une faute qui ne reproche que le nombre d'un élément répété (fenêtres,
+    créneaux, marches, colonnes, arbres) est écartée ; jamais une personne, un animal, un manque ni un élément non
+    nommé."""
+    gardees, comptes = [], []
+    for f in fautes:
+        compte = _REPETES.search(f) and _NOMBRE.search(f) and not _PAS_UN_COMPTE.search(f)
+        (comptes if compte else gardees).append(f)
+    return gardees, comptes
 
 
 # Le juge des images de fiche à QUESTIONS FERMÉES (20/10, lot 3 ; même juge pour les deux moteurs). Avant (lot D),
@@ -3937,10 +3967,11 @@ def phrase_dedans(plan: dict) -> str:
     return LIEU_DEDANS % dedans if dedans else ""
 
 
-def plaques_refusees_garder(nom: str, essais: list) -> Path:
+def plaques_refusees_garder(nom: str, essais: list, description: str = "") -> Path:
     """Lot 8 (20/10) : les plaques d'un lieu sans fiche (refusées à chaque essai, ou Qwen arrêté après un refus)
     gardées dans un dossier daté de h3-plaques-refusees/, à côté des fiches, avec leur journal juge.jsonl.
-    `essais` : [{essai, image, fautes | muet}]. Rend le dossier."""
+    `essais` : [{essai, image, fautes | muet}]. `description` (lot 10) : celle que le chat a écrite pour ces plaques,
+    pour qu'une plaque retenue plus tard ait son texte. Rend le dossier."""
     dossier = DOSSIER_FICHES.parent / "h3-plaques-refusees" / (
         time.strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(2).hex())   # date-machine
     dossier.mkdir(parents=True)
@@ -3951,8 +3982,8 @@ def plaques_refusees_garder(nom: str, essais: list) -> Path:
         (dossier / fichier).write_bytes(octets)
         ligne = {k: e[k] for k in ("essai", "fautes", "muet") if k in e}
         with (dossier / "juge.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps(dict(ligne, vue="plaque", nom=nom, refusee=fichier, ok=False,
-                                    le=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False) + "\n")
+            f.write(json.dumps(dict(ligne, vue="plaque", nom=nom, description=description, refusee=fichier,
+                                    ok=False, le=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False) + "\n")
     return dossier
 
 

@@ -10005,7 +10005,7 @@ async def _decor_du_texte(plans: list, dedans: str = "", qwen: bool = False, deb
     tower », le nom que les plans écrivent ; jamais un alias). Les plaques refusées ou non jugées sont gardées (lot 8,
     20/10) : dans refusees/ de la fiche, ou, sans fiche, dans un dossier daté que la réponse nomme (`refusees`)."""
     essais = []   # les plaques refusées ou non jugées, gardées même si la suite échoue
-    nom = ""
+    nom = description = ""
     try:
         lu = video_h3.lire_decor_du_texte(await _chat_du_studio(
             video_h3.consigne_decor_du_texte([p["image_paroles"] for p in plans], dedans, debut_seul),
@@ -10014,18 +10014,20 @@ async def _decor_du_texte(plans: list, dedans: str = "", qwen: bool = False, deb
         if lu is None:
             return {"fiche": None, "pourquoi": "le scénario change de lieu"}
         nom = re.sub(r"^inside\s+", "", dedans)[:video_h3.FICHE_NOM_MAX] if dedans else lu["nom"]
+        description = lu["description"]
         note = {}
         if qwen:
             vue, note = await _plaque_qwen(lu["description"], dedans, essais)
             if vue is None:
-                return dict({"fiche": None}, **note, **_plaques_sans_fiche(nom, essais))
+                return dict({"fiche": None}, **note, **_plaques_sans_fiche(nom, essais, description))
         else:
             # La vue d'ensemble seule (03/10 : les vues d'autres côtés étaient fausses, règle des 180°).
             vue = await _image_redemandee(video_h3.demandes_decor_du_texte(lu["description"]))
         fiche = video_h3.fiche_creer(nom, lu["description"], "decor")
         video_h3.fiche_poser_image(fiche["id"], video_h3.ANGLE_DEPART, vue)
     except (ValueError, HTTPException) as exc:
-        return dict({"fiche": None, "pourquoi": str(getattr(exc, "detail", exc))}, **_plaques_sans_fiche(nom, essais))
+        return dict({"fiche": None, "pourquoi": str(getattr(exc, "detail", exc))},
+                    **_plaques_sans_fiche(nom, essais, description))
     for e in essais:
         ligne = {"vue": "plaque", "essai": e["essai"], "graine": None, "moteur": "maison"}
         ligne["refusee"] = video_h3.fiche_garder_refusee(fiche["id"], "plaque", e["essai"], None, e["image"],
@@ -10035,9 +10037,13 @@ async def _decor_du_texte(plans: list, dedans: str = "", qwen: bool = False, deb
     return dict({"fiche": fiche["id"], "nom": nom}, **note)
 
 
-def _plaques_sans_fiche(nom: str, essais: list) -> dict:
-    """Lot 8 : {refusees: dossier} quand des plaques ont été dessinées sans qu'une fiche les reçoive ; {} sinon."""
-    return {"refusees": str(video_h3.plaques_refusees_garder(nom, essais))} if essais else {}
+def _plaques_sans_fiche(nom: str, essais: list, description: str = "") -> dict:
+    """Lot 8 : {refusees: dossier} quand des plaques ont été dessinées sans qu'une fiche les reçoive ; {} sinon.
+    Lot 10 : avec le nom et la description que le chat a écrits, pour poser plus tard une plaque retenue."""
+    if not essais:
+        return {}
+    return {"refusees": str(video_h3.plaques_refusees_garder(nom, essais, description)), "nom": nom,
+            "description": description}
 
 
 async def _plaque_qwen(description: str, dedans: str, essais: list = None) -> tuple:
@@ -10047,26 +10053,27 @@ async def _plaque_qwen(description: str, dedans: str, essais: list = None) -> tu
     plaque refusée {essai, image, fautes} ou non jugée {essai, image, muet}, pour qu'elle soit gardée."""
     essais = [] if essais is None else essais
     base, refs, texte = retouche_qwen.depuis_demande_image(video_h3.demandes_decor_du_texte(description))
-    plaques = []
+    plaques, comptes = [], []   # comptes : les fautes écartées parce qu'elles ne disent qu'un nombre (lot 10)
     for n in range(1, PLAQUE_ESSAIS + 1):
         vue = "data:image/png;base64," + base64.b64encode(
             await _qwen_image(base, refs, texte, toile_seule=True)).decode()
         try:
-            fautes = video_h3.lire_raccord(await _chat_du_studio(
+            fautes, ecartees = video_h3.fautes_sans_compte(video_h3.lire_raccord(await _chat_du_studio(
                 video_h3.consigne_plaque(description, dedans), "le contrôle de la plaque", images=[vue],
-                modele=video_h3.MODELE_JUGE))
+                modele=video_h3.MODELE_JUGE)))
         except (HTTPException, ValueError) as exc:
             detail = str(getattr(exc, "detail", None) or exc)
             log.warning("contrôle de la plaque muet : %s", detail)
             essais.append({"essai": n, "image": vue, "muet": detail})
-            return vue, {"plaques": plaques, "juge_muet": True}
+            return vue, dict({"plaques": plaques, "juge_muet": True}, **({"comptes": comptes} if comptes else {}))
         plaques.append(fautes)
+        comptes += ecartees
         if fautes:
             essais.append({"essai": n, "image": vue, "fautes": fautes})
         if not fautes:
-            return vue, {"plaques": plaques}
-    return None, {"plaques": plaques, "pourquoi": "plaque refusée %d fois par le juge : %s"
-                  % (PLAQUE_ESSAIS, " ; ".join(plaques[-1]))}
+            return vue, dict({"plaques": plaques}, **({"comptes": comptes} if comptes else {}))
+    return None, dict({"plaques": plaques, "pourquoi": "plaque refusée %d fois par le juge : %s"
+                       % (PLAQUE_ESSAIS, " ; ".join(plaques[-1]))}, **({"comptes": comptes} if comptes else {}))
 
 
 @app.post("/video-h3/lieu")

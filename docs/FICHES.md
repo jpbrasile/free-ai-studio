@@ -94,5 +94,12 @@ jamais perdue :
   et sa ligne dans `juge.jsonl` (fautes, ou motif du juge muet).
 - **Sans fiche** (refusée à chaque essai, ou arrêt) : elle va dans un dossier daté,
   `config/h3-plaques-refusees/<date>-<hex>/`, avec son propre `juge.jsonl`. La réponse nomme ce dossier dans
-  `refusees`.
+  `refusees`. Depuis le lot 10, la réponse et chaque ligne de `juge.jsonl` portent aussi le `nom` et la
+  `description` que le chat a écrits. Une plaque retenue plus tard se pose avec son texte : `POST /video-h3/fiches`
+  (genre `decor`, ce nom, cette description), puis `POST /video-h3/fiches/<id>/images/face {image}`.
 - La fiche du lieu garde le nom anglais que le chat lui donne (décision du propriétaire, 20/10).
+- **Pas de refus pour un nombre (lot 10)** : le juge de la plaque ne compte pas les éléments répétés (fenêtres,
+  créneaux, marches, colonnes, arbres). La consigne le lui dit, et `video_h3.fautes_sans_compte` écarte une faute qui
+  ne reproche qu'un nombre ; la réponse liste ces fautes dans `comptes`. Une personne, un animal, un élément nommé qui
+  manque ou un grand élément non nommé restent des fautes. Le juge des images de fiche ne compte pas : ses questions
+  sont fermées (forme, couleurs, matière, personne).
