@@ -1678,17 +1678,21 @@ def test_une_fiche_se_cree_image_par_image_se_rejoue_et_se_supprime(h3, monkeypa
                json={"nom": "Léa", "description": "Femme de 35 ans, manteau rouge"}).json()
     fid = f["id"]
     # Les autres angles partent du portrait de face : sans lui, refus.
-    r = c.post(f"/video-h3/fiches/{fid}/images/profil", headers=CLE, json={})
+    r = c.post(f"/video-h3/fiches/{fid}/images/profil", headers=CLE, json={"ou": "routeur"})
     assert r.status_code == 400 and "portrait de face" in r.json()["detail"]
 
     vu = {}
     monkeypatch.setattr(h3.httpx, "AsyncClient",
                         _FauxRouteur(200, {"data": [{"url": "data:image/png;base64," + PNG}]}, vu))
-    f = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={}).json()
+
+    async def juge(*a, **k):   # le juge des images de fiche (lot D, 20/10), hors du faux routeur
+        return _OUI
+    monkeypatch.setattr(h3, "_chat_du_studio", juge)
+    f = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "routeur"}).json()
     assert "Femme de 35 ans, manteau rouge" in vu["json"]["prompt"] and "image_reference" not in vu["json"]
     assert f["images"]["face"] == "data:image/png;base64," + PNG
 
-    f = c.post(f"/video-h3/fiches/{fid}/images/trois_quarts", headers=CLE, json={}).json()
+    f = c.post(f"/video-h3/fiches/{fid}/images/trois_quarts", headers=CLE, json={"ou": "routeur"}).json()
     assert vu["json"]["image_reference"] == "data:image/png;base64," + PNG   # le visage suit
     assert "même personne" in vu["json"]["prompt"]
     # Rejouer = redemander le même angle ; un téléversement remplace sans appeler Google.
@@ -5429,14 +5433,18 @@ def test_la_planche_de_personnage_se_cree_sert_aux_images_et_se_supprime(h3, mon
     monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-routeur-de-test")
     v, c = h3.video_h3, client(h3)
     fid = v.fiche_creer("Tom", "un homme, veste verte")["id"]
-    r = c.post(f"/video-h3/fiches/{fid}/planche", headers=CLE, json={})
+    r = c.post(f"/video-h3/fiches/{fid}/planche", headers=CLE, json={"ou": "routeur"})
     assert r.status_code == 400 and "aucune image" in r.json()["detail"]
     v.fiche_poser_image(fid, "face", JPG)
     v.fiche_poser_image(fid, "pied", PNG)
     vu = {}
     monkeypatch.setattr(h3.httpx, "AsyncClient",
                         _FauxRouteur(200, {"data": [{"url": "data:image/png;base64," + PNG}]}, vu))
-    f = c.post(f"/video-h3/fiches/{fid}/planche", headers=CLE, json={}).json()
+
+    async def juge(*a, **k):   # le juge des images de fiche (lot D, 20/10), hors du faux routeur
+        return _OUI
+    monkeypatch.setattr(h3, "_chat_du_studio", juge)
+    f = c.post(f"/video-h3/fiches/{fid}/planche", headers=CLE, json={"ou": "routeur"}).json()
     # Toutes les photos de la fiche, la consigne générique et la description.
     assert vu["json"]["image_reference"] == ["data:image/jpeg;base64," + JPG, "data:image/png;base64," + PNG]
     assert vu["json"]["prompt"].startswith("Planche de référence d'un personnage")
@@ -11838,3 +11846,222 @@ def test_1bis_le_depart_du_plan_recoit_le_lieu_et_le_dedans(h3, monkeypatch, tmp
     sans.pop("lieu"), sans.pop("dedans")
     assert client(h3).post("/video-h3/plan", headers=CLE, json=sans).status_code == 200
     assert dessins[-1]["lieu"] is None and "The scene is" not in dessins[-1]["texte"]
+
+
+# --- Lot A–F, « La princesse du château blanc » (dsh3-09, 20/10) : les images de fiche par un moteur choisi ---
+
+def _moteurs_prets(h3, monkeypatch, juges=(), routeur_panne=None):
+    """Routeur, Qwen et juge simulés. Rend (appels, jugés) : appels = [(moteur, demande ou texte, refs)],
+    jugés = [(consigne, nombre d'images)]. `juges` : réponses du juge dans l'ordre ; vide = juge muet."""
+    appels, juges_vus, juges = [], [], list(juges)
+
+    async def routeur(demande):
+        if routeur_panne and len([a for a in appels if a[0] == "routeur"]) >= routeur_panne[0]:
+            appels.append(("routeur", demande, None))
+            raise routeur_panne[1]
+        appels.append(("routeur", demande, None))
+        return "data:image/png;base64," + PNG
+
+    async def qwen(base, refs, texte, toile_seule=False):
+        appels.append(("maison", texte, list(refs), toile_seule, h3._QWEN_OU.get(), base))
+        return base64.b64decode(PNG)
+
+    async def chat(consigne, quoi="", images=None, modele=None):
+        juges_vus.append((consigne, len(images or []), quoi))
+        if not juges:
+            raise h3.HTTPException(503, "Le chat du Studio ne répond pas.")
+        return juges.pop(0)
+    monkeypatch.setattr(h3, "_image_du_studio", routeur)
+    monkeypatch.setattr(h3, "_qwen_image", qwen)
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    return appels, juges_vus
+
+
+HERMIONE = ("a young woman of about twenty, long wavy chestnut hair, green eyes, fair skin, slender")
+ROBE = "a long ivory silk gown with gold embroidery at the neckline, a thin gold circlet on her head"
+
+
+def test_a_une_image_de_fiche_dit_son_moteur_routeur_ou_maison_sans_repli(h3, monkeypatch):
+    """A : `ou` exigé (routeur ou maison ; modal refusé) ; routeur = Gemini seul, maison = Qwen sur la carte d'ici,
+    toile seule pour le portrait de face ; jamais l'un en repli de l'autre."""
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    appels, _j = _moteurs_prets(h3, monkeypatch, [_OUI] * 4)
+    for corps in ({}, {"ou": "modal"}, {"ou": "ailleurs"}):
+        r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json=corps)
+        assert r.status_code == 400, r.text
+    assert appels == []
+    r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"})
+    assert r.status_code == 200, r.text
+    assert [a[0] for a in appels] == ["maison"]
+    _m, texte, refs, toile, ou, _base = appels[0]
+    assert refs == [] and toile is True and ou == "maison" and HERMIONE in texte
+    assert v.fiche_lire(fid)["moteur"] == "maison" and r.json()["controle"]["moteur"] == "Qwen-Image 2.1"
+    # la vue suivante part du portrait, sur le même moteur : le portrait est joint à Qwen, à la taille de la vue
+    r = c.post(f"/video-h3/fiches/{fid}/images/pied", headers=CLE, json={"ou": "maison"})
+    assert r.status_code == 200, r.text
+    _m, texte, refs, toile, ou, _base = appels[1]
+    assert len(refs) == 1 and toile is False and texte.startswith(h3.retouche_qwen.TOILE)
+    # routeur : une autre fiche, Gemini seul
+    tom = v.fiche_creer("le prince", "a young man of about twenty-five")["id"]
+    r = c.post(f"/video-h3/fiches/{tom}/images/face", headers=CLE, json={"ou": "routeur"})
+    assert r.status_code == 200, r.text
+    assert appels[-1][0] == "routeur" and v.fiche_lire(tom)["moteur"] == "routeur"
+    assert r.json()["controle"]["moteur"] == "Gemini (routeur)"
+    # la planche aussi exige `ou`
+    assert c.post(f"/video-h3/fiches/{tom}/planche", headers=CLE, json={}).status_code == 400
+
+
+def test_a_la_vue_qwen_garde_la_taille_demandee(h3):
+    """Une photo en pied (768x1344) dessinée par Qwen reste en hauteur : la toile prend la taille de la demande."""
+    rq = h3.retouche_qwen
+    base, _refs, _t = rq.depuis_demande_image({"prompt": "x", "size": "768x1344"}, taille="768x1344")
+    assert base[16:24] == (768).to_bytes(4, "big") + (1344).to_bytes(4, "big")
+    base, _refs, _t = rq.depuis_demande_image({"prompt": "x"})
+    largeur, hauteur = (int(x) for x in h3.video_h3.TAILLE_IMAGE_DEMANDEE.split("x"))
+    assert base[16:24] == largeur.to_bytes(4, "big") + hauteur.to_bytes(4, "big")
+
+
+def test_c_un_seul_moteur_par_fiche_409_qui_nomme_le_moteur_deja_pose(h3, monkeypatch):
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    appels, _j = _moteurs_prets(h3, monkeypatch, [_OUI] * 6)
+    assert c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "routeur"}).status_code == 200
+    n = len(appels)
+    for chemin, corps in ((f"/video-h3/fiches/{fid}/images/pied", {"ou": "maison"}),
+                          (f"/video-h3/fiches/{fid}/images/face", {"ou": "maison"}),
+                          (f"/video-h3/fiches/{fid}/planche", {"ou": "maison"}),
+                          (f"/video-h3/fiches/{fid}/tenue", {"ou": "maison", "tenue": ROBE})):
+        r = c.post(chemin, headers=CLE, json=corps)
+        assert r.status_code == 409, (chemin, r.text)
+        assert "Gemini (routeur)" in r.json()["detail"]   # remarque 2 : le moteur déjà sur la fiche
+    assert len(appels) == n
+    # un portrait téléversé, ou retiré, libère la fiche
+    v.fiche_poser_image(fid, "face", PNG)
+    assert "moteur" not in v.fiche_lire(fid)
+    assert c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"}).status_code == 200
+    v.fiche_retirer_image(fid, "face")
+    assert "moteur" not in v.fiche_lire(fid)
+
+
+def test_d_le_juge_d_une_personne_et_celui_d_un_animal(h3, monkeypatch):
+    """D : une consigne par genre, la même pour les deux moteurs. Remarque 1 : un animal (fiche « objet ») est
+    jugé seul, entier, de profil lisible, robe conforme ; jamais « une seule personne »."""
+    v = h3.video_h3
+    p = v.consigne_image_fiche("personne", {"description": HERMIONE, "tenue": ROBE, "portrait": True,
+                                            "cadre": "gros plan tête et épaules, coiffe comprise"})
+    assert "exactly one person" in p and "same face as the second attached image" in p
+    assert ROBE in p and "gros plan tête et épaules, coiffe comprise" in p and "no text" in p
+    assert "\"ok\"" in p and HERMIONE in p
+    jument = "a white mare with a long silver mane, a light brown leather saddle"
+    o = v.consigne_image_fiche("objet", {"description": jument, "vues": True})
+    assert "person" not in o.replace("no person", "")
+    assert "alone" in o and "whole" in o and "side profile" in o and "coat" in o and jument in o
+    assert "same single subject" in o   # la planche à vues : plusieurs vues du même sujet, attendues
+    assert "second attached image" not in v.consigne_image_fiche("personne", {"description": HERMIONE})
+
+
+def test_d_deux_essais_fautes_rendues_et_juge_muet(h3, monkeypatch):
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    appels, jugés = _moteurs_prets(h3, monkeypatch, [_non("Two women."), _OUI])
+    r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "routeur"})
+    assert r.status_code == 200, r.text
+    assert len(appels) == 2 and r.json()["controle"]["fautes"] == [["Two women."], []]
+    assert jugés[0][1] == 1 and jugés[0][2] == "le contrôle de l'image de fiche"
+    # une vue d'après le portrait : le juge voit l'image puis le portrait
+    _moteurs_prets(h3, monkeypatch, [_OUI])
+    c.post(f"/video-h3/fiches/{fid}/images/profil", headers=CLE, json={"ou": "routeur"})
+    # refusée deux fois : rien n'est posé, les fautes sont dites
+    appels, jugés = _moteurs_prets(h3, monkeypatch, [_non("Not the same face."), _non("Cropped head.")])
+    avant = v.fiche_lire(fid)["images"].get("pied")
+    r = c.post(f"/video-h3/fiches/{fid}/images/pied", headers=CLE, json={"ou": "routeur"})
+    assert r.status_code == 422 and "Cropped head." in r.json()["detail"] and len(appels) == 2
+    assert jugés[0][1] == 2 and "same face" in jugés[0][0]
+    assert v.fiche_lire(fid)["images"].get("pied") == avant
+    # juge muet : l'image est gardée, et c'est dit
+    appels, _j = _moteurs_prets(h3, monkeypatch, [])
+    r = c.post(f"/video-h3/fiches/{fid}/images/pied", headers=CLE, json={"ou": "routeur"})
+    assert r.status_code == 200 and r.json()["controle"]["juge_muet"] is True and len(appels) == 1
+
+
+def test_d_un_animal_n_est_jamais_juge_comme_une_personne(h3, monkeypatch):
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("la jument blanche", "a white mare with a long silver mane", "objet")["id"]
+    _appels, jugés = _moteurs_prets(h3, monkeypatch, [_OUI])
+    r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"})
+    assert r.status_code == 200, r.text
+    assert "exactly one person" not in jugés[0][0] and "side profile" in jugés[0][0]
+
+
+def test_b_la_tenue_fait_photo_et_quatre_vues_et_s_arrete_net_sur_un_429(h3, monkeypatch):
+    """B : POST /tenue → photo en pied + 4 vues, gardées. Remarque 3 : un 429 de Google = arrêt net, sans repli ni
+    nouvel essai ; le détail et le journal disent combien d'images sont faites et combien restent."""
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    appels, _j = _moteurs_prets(h3, monkeypatch, [_OUI] * 10)
+    assert c.post(f"/video-h3/fiches/{fid}/tenue", headers=CLE, json={"tenue": ROBE}).status_code == 400
+    assert c.post(f"/video-h3/fiches/{fid}/tenue", headers=CLE,
+                  json={"tenue": ROBE, "ou": "routeur"}).status_code == 400   # portrait de face d'abord
+    c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "routeur"})
+    r = c.post(f"/video-h3/fiches/{fid}/tenue", headers=CLE, json={"tenue": ROBE, "ou": "routeur"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["faites"] == 1 + len(v.VUES_TENUE) and list(d["vues"]) == list(v.VUES_TENUE)
+    assert v.fiche_tenue_image(fid, ROBE) and all(v.fiche_tenue_vue(fid, ROBE, x) for x in v.VUES_TENUE)
+    assert "Hermione" not in appels[1][1]["prompt"]   # E : la photo de tenue ne nomme personne
+    n = len(appels)
+    assert c.post(f"/video-h3/fiches/{fid}/tenue", headers=CLE,
+                  json={"tenue": ROBE, "ou": "routeur"}).json()["faites"] == 0 and len(appels) == n
+    # 429 de Google à la 3e image d'une autre tenue
+    autre = "a dark green travelling cloak"
+    panne = h3.HTTPException(502, "L'image du Studio a refusé : Google a refuse la demande d'image (HTTP 429).")
+    appels, _j = _moteurs_prets(h3, monkeypatch, [_OUI] * 10, routeur_panne=(2, panne))
+    journal = []
+    monkeypatch.setattr(h3.log, "warning", lambda *a: journal.append(a[0] % a[1:] if len(a) > 1 else a[0]))
+    r = c.post(f"/video-h3/fiches/{fid}/tenue", headers=CLE, json={"tenue": autre, "ou": "routeur"})
+    assert r.status_code == 429 and len(appels) == 3, r.text
+    assert "2 images faites, 3 restent" in r.json()["detail"]
+    assert any("2 images faites, 3 restent" in x for x in journal)
+    assert v.fiche_tenue_image(fid, autre) and v.fiche_tenue_vue(fid, autre, "visage_face")
+
+
+def test_e_la_photo_de_tenue_ne_nomme_pas_la_personne(h3):
+    t = h3.video_h3.texte_photo_tenue(ROBE)
+    assert ROBE in t and "photos jointes" in t and "Hermione" not in t
+
+
+def _lieu_pret(h3, monkeypatch):
+    vus = []
+
+    async def chat(consigne, quoi="", images=None, modele=None):
+        vus.append((quoi, consigne))
+        if quoi == "la description du décor":
+            return json.dumps({"un_seul_lieu": True, "nom": "the old tower", "description": PLAQUE_PHARE})
+        return _OUI
+
+    async def qwen(base, refs, texte, toile_seule=False):
+        return base64.b64decode(PNG)
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    monkeypatch.setattr(h3, "_qwen_image", qwen)
+    return vus
+
+
+def test_f_la_plaque_ne_lit_que_le_premier_plan_du_lieu(h3, monkeypatch):
+    """F : deux plans dont le 2e nomme un objet absent du 1er ; la consigne n'en dit rien, et dit « only what is in
+    view at the start of the shot ». Remarque 4 : un lieu à un seul plan garde la consigne d'avant."""
+    v = h3.video_h3
+    _autoriser(h3)
+    vus = _lieu_pret(h3, monkeypatch)
+    plans = [{"image_paroles": "Wide shot. Oscar stands at the foot of the spiral staircase.", "enchainement": "coupe"},
+             {"image_paroles": "Medium shot. Oscar lights a brass telescope by the window.", "enchainement": "coupe"}]
+    corps = {"plans": plans, "dedans": DEDANS_PHARE, "ou": "maison"}
+    assert client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()["fiche"]
+    consigne = vus[0][1]
+    assert "spiral staircase" in consigne and "telescope" not in consigne and "[Shot 2]" not in consigne
+    assert "only what is in view at the start of the shot; nothing the camera reveals later, nothing brought in " \
+           "later" in consigne
+    vus.clear()
+    assert client(h3).post("/video-h3/lieu", headers=CLE, json=dict(corps, plans=plans[:1])).json()["fiche"]
+    assert vus[0][1] == v.consigne_decor_du_texte([plans[0]["image_paroles"]], DEDANS_PHARE)
+    assert "nothing the camera reveals later" not in vus[0][1]

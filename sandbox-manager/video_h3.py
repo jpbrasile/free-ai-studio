@@ -1788,9 +1788,15 @@ LIEU_INTERIEUR = ("The place is INDOORS: %s. An interior: walls and ceiling all 
                   "the windows).\n")
 
 
-def consigne_decor_du_texte(textes: list, dedans: str = "") -> str:
+DEBUT_DU_PLAN = ("Describe only what is in view at the start of the shot; nothing the camera reveals later, nothing "
+                 "brought in later. ")
+
+
+def consigne_decor_du_texte(textes: list, dedans: str = "", debut_seul: bool = False) -> str:
     """`dedans` (1 bis, 15/10) : le lieu d'intérieur des plans (« inside the lighthouse tower ») ; sans lui, une
-    plaque du phare dessinait la tour vue de dehors."""
+    plaque du phare dessinait la tour vue de dehors. `debut_seul` (20/10, lot F) : `textes` n'est que le premier
+    plan d'un lieu qui en a d'autres (la lampe du plan 2 dans la plaque du phare) ; un lieu à un seul plan garde
+    la consigne d'avant."""
     plans = " ".join("[Shot %d] %s" % (k + 1, " ".join(str(t).split())) for k, t in enumerate(textes))
     return ("Here is the script of a short film, shot by shot: %s\n%s"
             "Does the whole film happen in ONE single place (the camera may move inside it)? If so, describe "
@@ -1806,9 +1812,10 @@ def consigne_decor_du_texte(textes: list, dedans: str = "") -> str:
             "held, nor the props the characters use or that the story is about (they have their own pictures "
             "and would be drawn twice). Describe the place as it is at the START of the film: nothing the story later makes appear, "
             "grow, break or transform (it would be there before its time); a container stays as it starts "
-            "(an empty pot stays empty). Answer JSON only: {\"un_seul_lieu\": true or false, \"nom\": \"a short English name of the "
+            "(an empty pot stays empty). %sAnswer JSON only: {\"un_seul_lieu\": true or false, \"nom\": \"a short English name of the "
             "place, 2-5 words\", \"description\": \"the place in English, one paragraph, %d characters at most\"}."
-            % (plans, LIEU_INTERIEUR % dedans if dedans else "", COTES_DU_LIEU, DECOR_DESCRIPTION_MAX - 50))
+            % (plans, LIEU_INTERIEUR % dedans if dedans else "", COTES_DU_LIEU, DEBUT_DU_PLAN if debut_seul else "",
+               DECOR_DESCRIPTION_MAX - 50))
 
 
 def consigne_plaque(description: str, dedans: str = "") -> str:
@@ -1821,6 +1828,36 @@ def consigne_plaque(description: str, dedans: str = "") -> str:
             "furniture) is visible, with the shape it gives.%s Answer JSON only: {\"ok\": true or false, \"fautes\": "
             "[\"one short sentence per fault, naming the element\"]}.\n\nThe set: %s"
             % (e, " ".join(str(description or "").split())))
+
+
+def consigne_image_fiche(genre: str, attendu: dict) -> str:
+    """Pour le juge (20/10, lot D) : une image de fiche, la même consigne quel que soit le moteur qui l'a dessinée.
+    Lue par lire_raccord. `attendu` : description ; pour une personne, `tenue`, `cadre`, `portrait` (le portrait de
+    face joint en 2e image), `planche` ; pour un objet, `vues` (planche à plusieurs vues). Un animal est une fiche
+    « objet » (pas de genre « animal ») : jugé seul, entier, de profil lisible, robe conforme ; jamais « une seule
+    personne »."""
+    if genre == "personne":
+        points = ["one same person shown in several views, no other person or silhouette" if attendu.get("planche")
+                  else "exactly one person, no second person or silhouette"]
+        if attendu.get("portrait"):
+            points.append("the same face as the second attached image (same features, eyes, nose, mouth, face shape)")
+        if attendu.get("tenue"):
+            points.append("the clothing as described: %s" % " ".join(str(attendu["tenue"]).split()))
+        if attendu.get("cadre"):
+            points.append("the framing: %s" % attendu["cadre"])
+        points.append("no text, logo or caption")
+    else:
+        points = ["the subject described below, alone and whole, nothing of it cut off by the frame, no person"
+                  + ("; several views of the same single subject side by side are expected, the same model in each"
+                     if attendu.get("vues") else ""),
+                  "it matches the description: shape, colours, material",
+                  "if it is an animal: the whole animal, with at least one readable side profile, its coat, mane and "
+                  "harness as described",
+                  "no text, logo or brand"]
+    return ("This image is a reference picture for a film. Check only: %s. Answer JSON only: {\"ok\": true or false, "
+            "\"fautes\": [\"one short sentence per fault\"]}.\n\nThe description: %s"
+            % ("; ".join("(%s) %s" % (chr(97 + k), p) for k, p in enumerate(points)),
+               " ".join(str(attendu.get("description") or "").split())))
 
 
 def lire_decor_du_texte(reponse: str):
@@ -2241,6 +2278,20 @@ def fiche_poser_image(fid, angle: str, image: str) -> dict:
     fiche["images"][angle] = angle + ext
     (dossier / (angle + ext)).write_bytes(octets)
     fiche.pop("etiquette_h3", None)   # écrite d'après les photos : à refaire
+    if angle == ANGLE_DEPART:
+        fiche.pop("moteur", None)   # un nouveau portrait : son moteur est noté par qui l'a dessiné (fiche_noter_moteur)
+    _fiche_ecrire(fiche)
+    return fiche
+
+
+# Un seul moteur par personnage (20/10, lot C, « La princesse du château blanc ») : le moteur qui a dessiné le portrait
+# de face dessine toutes les autres images de la fiche, sinon le visage dérive d'un moteur à l'autre. {ou: nom dit}.
+MOTEURS_FICHE = {"routeur": "Gemini (routeur)", "maison": "Qwen-Image 2.1"}
+
+
+def fiche_noter_moteur(fid, ou: str) -> dict:
+    fiche = fiche_lire(fid)
+    fiche["moteur"] = ou
     _fiche_ecrire(fiche)
     return fiche
 
@@ -2250,6 +2301,8 @@ def fiche_retirer_image(fid, angle: str) -> dict:
     nom = fiche["images"].pop(_angle(angle), None)
     if nom:
         (_dossier_fiche(fid) / nom).unlink(missing_ok=True)
+    if angle == ANGLE_DEPART:
+        fiche.pop("moteur", None)
     fiche.pop("etiquette_h3", None)
     _fiche_ecrire(fiche)
     return fiche
@@ -5061,9 +5114,10 @@ def lire_tenues(reponse: str, noms: list, nombre: int = 0) -> dict:
     return tenues
 
 
-def texte_photo_tenue(nom: str, tenue: str) -> str:
-    return (f"Photo en pied de {nom}, debout, de face, sur un fond neutre et clair, vêtue de : {tenue}. "
-            "Même visage et même coiffure que sur ses photos ; seule la tenue change.")
+def texte_photo_tenue(tenue: str) -> str:
+    """Sans le prénom (20/10, lot E, comme texte_vue_tenue : « Photo en pied de Hermione » nommait la personne)."""
+    return (f"Photo en pied de la personne des photos jointes, debout, de face, sur un fond neutre et clair, vêtue "
+            f"de : {tenue}. Même visage et même coiffure que sur ses photos ; seule la tenue change.")
 
 
 DEJA_FILMES = (
@@ -8531,7 +8585,8 @@ function dessinerPlanche(f){
   const angles = Object.keys(f.images || {}).length;
   if (angles) zone.append(bouton(f.planche ? "Refaire la planche" : "Créer la planche de personnage", async () => {
     ficheEtat("Planche de personnage en cours (10 à 40 s)…");
-    const r = await fetch("/video-h3/fiches/" + f.id + "/planche", {method: "POST", headers: H, body: "{}"});
+    const r = await fetch("/video-h3/fiches/" + f.id + "/planche", {method: "POST", headers: H,
+      body: JSON.stringify({ou: "routeur"})});
     const d = await r.json();
     if (!r.ok){ ficheEtat(typeof d.detail === "string" ? d.detail : "Refusé.", true); return; }
     ficheEtat("");
@@ -8556,7 +8611,8 @@ async function poserPhoto(id, angle, image, visage){
 
 async function faireImage(id, angle){
   ficheEtat("Image « " + ANGLES[angle] + " » en cours (10 à 30 s)…");
-  const r = await fetch("/video-h3/fiches/" + id + "/images/" + angle, {method: "POST", headers: H, body: "{}"});
+  const r = await fetch("/video-h3/fiches/" + id + "/images/" + angle, {method: "POST", headers: H,
+    body: JSON.stringify({ou: "routeur"})});
   const d = await r.json();
   if (!r.ok){ ficheEtat(typeof d.detail === "string" ? d.detail : "Refusé.", true); return false; }
   ficheEtat("");

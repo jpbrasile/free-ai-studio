@@ -186,10 +186,12 @@ def _png_uni(largeur: int, hauteur: int, gris: int = 24) -> bytes:
             + bloc(b"IDAT", zlib.compress(ligne * hauteur, 9)) + bloc(b"IEND", b""))
 
 
-def depuis_demande_image(demande: dict, lieu=None) -> tuple:
+def depuis_demande_image(demande: dict, lieu=None, taille=None) -> tuple:
     """(image1, références, texte) pour Qwen depuis la demande du routeur. `lieu` : le rang (1…) de la
-    plaque du lieu parmi les images jointes, qui passe alors en <image1>."""
-    photos = [base64.b64decode(str(u).split(",", 1)[1]) for u in demande.get("image_reference") or []]
+    plaque du lieu parmi les images jointes, qui passe alors en <image1>. `taille` (« 768x1344 ») : celle de la
+    toile, sinon TAILLE_IMAGE_DEMANDEE (20/10 : une vue en pied d'une fiche reste cadrée en hauteur)."""
+    jointes = demande.get("image_reference") or []
+    photos = [base64.b64decode(str(u).split(",", 1)[1]) for u in ([jointes] if isinstance(jointes, str) else jointes)]
     if lieu and not 1 <= int(lieu) <= len(photos):
         raise ValueError("Plaque du lieu introuvable parmi les images jointes.")
     if lieu:
@@ -197,7 +199,7 @@ def depuis_demande_image(demande: dict, lieu=None) -> tuple:
         rang = lambda i: 1 if i == lieu else (i + 1 if i < lieu else i)  # noqa: E731
         tete = ""
     else:
-        largeur, hauteur = (int(x) for x in str(video_h3.TAILLE_IMAGE_DEMANDEE).split("x"))
+        largeur, hauteur = (int(x) for x in str(taille or video_h3.TAILLE_IMAGE_DEMANDEE).split("x"))
         base, refs, rang, tete = _png_uni(largeur, hauteur), photos, (lambda i: i + 1), TOILE
     if len(refs) > REFERENCES_MAX:
         raise ValueError("Trop de photos pour Qwen (%d au plus)." % REFERENCES_MAX)

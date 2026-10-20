@@ -1711,10 +1711,11 @@ def test_un_plan_repris_ne_compte_pas_les_essais_d_avant_l_arret(fa, tmp_path):
 # --- SPEC W (dsh3-14, 12/10) ---
 
 def _corps_ou(studio) -> dict:
-    """{route: {ou des corps}} des appels qui disent où tourner (la chanson à part)."""
+    """{route: {ou des corps}} des appels qui disent où tourner (la chanson à part). Les images de fiche ont leur
+    propre `ou`, le moteur d'image (routeur, 20/10, lot A) : pas un lieu de calcul, laissées de côté."""
     vus = {}
     for _m, c, x in studio.appels:
-        if isinstance(x, dict) and "ou" in x:
+        if isinstance(x, dict) and "ou" in x and not c.startswith("/video-h3/fiches/"):
             route = "deplier" if c.endswith("/deplier") else c
             vus.setdefault(route, set()).add(x["ou"])
     return vus

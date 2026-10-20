@@ -508,8 +508,9 @@ class Film:
                                "description": deja.get("description") or g["description"], "reprise": True})
                 continue
             f = self.route("POST", "/video-h3/fiches", g)
-            self.route("POST", "/video-h3/fiches/%s/images/face" % f["id"], {})
-            self.route("POST", "/video-h3/fiches/%s/planche" % f["id"], {})
+            # `ou` exigé depuis le 20/10 (lot A) : le film auto garde l'image du routeur
+            self.route("POST", "/video-h3/fiches/%s/images/face" % f["id"], {"ou": "routeur"})
+            self.route("POST", "/video-h3/fiches/%s/planche" % f["id"], {"ou": "routeur"})
             fiches.append({"id": f["id"], "nom": g["nom"], "description": g["description"]})
         self.etat["fiches"] = fiches
         self.noter("personnages", fiches=[f["id"] for f in fiches])
