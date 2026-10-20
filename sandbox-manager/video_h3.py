@@ -1956,6 +1956,40 @@ def fiche_garder_refusee(fid, vue: str, essai: int, graine, image: str) -> str:
     return "refusees/" + nom
 
 
+_NOM_REFUSEE = re.compile(r"[A-Za-z0-9_-]+\.(png|jpg|webp)")
+
+
+def fiche_refusees(fid) -> list:
+    """Lot 5 (20/10) : les fichiers de refusees/, par nom, chacun avec la ligne de juge.jsonl qui l'a refusé (vue,
+    essai, graine, moteur, fautes, le) ; un fichier sans ligne garde des fautes inconnues (None)."""
+    dossier = _dossier_fiche(fid)
+    fiche_lire(fid)
+    lignes = {}
+    journal = dossier / "juge.jsonl"
+    for texte in journal.read_text(encoding="utf-8").splitlines() if journal.is_file() else []:
+        try:
+            ligne = json.loads(texte)
+        except ValueError:
+            continue
+        if ligne.get("refusee"):
+            lignes[ligne["refusee"]] = ligne
+    refusees = []
+    for f in sorted((dossier / "refusees").iterdir()) if (dossier / "refusees").is_dir() else []:
+        if not _NOM_REFUSEE.fullmatch(f.name):
+            continue
+        ligne = lignes.get("refusees/" + f.name, {})
+        refusees.append({"nom": f.name, "fautes": ligne.get("fautes"),
+                         **{k: ligne.get(k) for k in ("vue", "essai", "graine", "moteur", "le")}})
+    return refusees
+
+
+def fiche_refusee_fichier(fid, nom: str) -> Path:
+    chemin = _dossier_fiche(fid) / "refusees" / str(nom or "")
+    if not _NOM_REFUSEE.fullmatch(str(nom or "")) or not chemin.is_file():
+        raise ValueError("Image refusée inconnue.")
+    return chemin
+
+
 def fiche_noter_verdict(fid, ligne: dict) -> None:
     """Le journal des verdicts du juge (lot 3) : une ligne JSON par essai, dans juge.jsonl de la fiche."""
     with (_dossier_fiche(fid) / "juge.jsonl").open("a", encoding="utf-8") as f:
@@ -3002,6 +3036,17 @@ def fiche_tenue_vue(fid, tenue: str, vue: str):
     nom = (variante.get("vues") or {}).get(vue)
     chemin = _dossier_fiche(fid) / nom if nom else None
     return base64.b64encode(chemin.read_bytes()).decode() if chemin and chemin.is_file() else None
+
+
+def fiche_tenue_fichier(fid, tenue: str, vue: str) -> Path:
+    """Lot 5 (20/10) : le fichier de la photo en pied (`vue` = « photo ») ou d'une vue de la tenue, servi tel quel à
+    la page ; ValueError (« inconnue ») s'il n'est pas sur la fiche."""
+    variante = (fiche_lire(fid).get("tenues") or {}).get(_cle_tenue(tenue)) or {}
+    nom = variante.get("image") if vue == "photo" else (variante.get("vues") or {}).get(vue)
+    chemin = _dossier_fiche(fid) / nom if nom else None
+    if not chemin or not chemin.is_file():
+        raise ValueError("Image de tenue inconnue.")
+    return chemin
 
 
 def fiche_poser_tenue_vue(fid, tenue: str, vue: str, image: str) -> dict:
@@ -6965,6 +7010,8 @@ PAGE_HTML = r"""<!doctype html>
   <button id="fiche_supprimer" hidden>Supprimer la fiche</button>
   <p class="note" id="fiche_etat"></p>
   <div id="fiche_images" class="grille"></div>
+  <div id="fiche_tenues"></div>
+  <div id="fiche_refusees"></div>
   <div id="fiche_planche"></div>
   <div id="fiche_voix"></div>
   <div id="fiche_tour360"></div>
@@ -8326,10 +8373,8 @@ async function chargerFiches(choisir){
 
 async function montrerFiche(){
   const id = document.getElementById("fiche_choix").value;
-  document.getElementById("fiche_images").innerHTML = "";
-  document.getElementById("fiche_planche").innerHTML = "";
-  document.getElementById("fiche_voix").innerHTML = "";
-  document.getElementById("fiche_tour360").innerHTML = "";
+  for (const zone of ["fiche_images", "fiche_tenues", "fiche_refusees", "fiche_planche", "fiche_voix", "fiche_tour360"])
+    document.getElementById(zone).innerHTML = "";
   document.getElementById("fiche_supprimer").hidden = !id;
   document.getElementById("fiche_creer").hidden = !!id;
   for (const champ of ["fiche_nom", "fiche_description"]){
@@ -8565,9 +8610,79 @@ function dessinerFiche(f){
     if (personne) cas.appendChild(coche);
     grille.appendChild(cas);
   }
+  if (personne) dessinerTenues(f);
+  dessinerRefusees(f);
   if (personne) dessinerPlanche(f);
   document.getElementById("fiche_voix").innerHTML = "";
   if (personne) dessinerVoix(f);
+}
+
+// Une image de la fiche servie par sa route (lot 5, 20/10) : la clé part dans l'en-tête, comme pour les autres
+// routes, donc pas de src direct ; un clic l'ouvre en grand dans un onglet.
+async function imageParRoute(url, titre){
+  const img = document.createElement("img");
+  img.alt = titre;
+  img.title = titre + " : cliquer pour l'ouvrir en grand";
+  const r = await fetch(url, {headers: H});
+  if (!r.ok){ img.alt = titre + " : introuvable"; return img; }
+  img.src = URL.createObjectURL(await r.blob());
+  img.style.cursor = "zoom-in";
+  img.addEventListener("click", () => window.open(img.src, "_blank"));
+  return img;
+}
+
+// Les tenues gardées sur la fiche (lot 5, 20/10, le propriétaire « ne peut pas voir les nouvelles images ») : une
+// rangée par tenue, la photo en pied puis ses vues dans l'ordre de VUES_TENUE, chacune sous son nom.
+function dessinerTenues(f){
+  const zone = document.getElementById("fiche_tenues");
+  zone.innerHTML = "";
+  for (const t of f.tenues || []){
+    const titre = document.createElement("b");
+    titre.textContent = "Tenue : " + t.tenue;
+    const rangee = document.createElement("div");
+    rangee.className = "grille";
+    for (const vue of ["photo", ...t.vues]){
+      const nomVue = vue === "photo" ? "photo en pied" : vue;
+      const cas = document.createElement("div");
+      cas.append(nomVue);
+      rangee.appendChild(cas);
+      imageParRoute("/video-h3/fiches/" + f.id + "/tenue/" + vue + "?tenue=" + encodeURIComponent(t.tenue), nomVue)
+        .then(img => cas.appendChild(img));
+    }
+    zone.append(titre, rangee);
+  }
+}
+
+// Les essais refusés par le juge (lots 4 et 5, 20/10) : gardés dans refusees/ de la fiche, jamais posés ; le lien
+// ouvre la liste, chaque image avec ses fautes.
+function dessinerRefusees(f){
+  const zone = document.getElementById("fiche_refusees");
+  zone.innerHTML = "";
+  const lien = document.createElement("a");
+  lien.href = "#";
+  lien.textContent = "refusées (" + f.refusees + ")";
+  const liste = document.createElement("div");
+  liste.className = "grille";
+  lien.addEventListener("click", async ev => {
+    ev.preventDefault();
+    if (liste.childElementCount){ liste.innerHTML = ""; return; }
+    const r = await fetch("/video-h3/fiches/" + f.id + "/refusees", {headers: H});
+    const d = await r.json();
+    if (!r.ok){ ficheEtat(d.detail, true); return; }
+    if (!d.refusees.length) liste.textContent = "aucune image refusée.";
+    for (const x of d.refusees){
+      const cas = document.createElement("div");
+      const note = document.createElement("p");
+      note.className = "note";
+      note.textContent = x.nom + (x.moteur ? " · " + x.moteur : "") + (x.le ? " · " + x.le : "") + " : "
+        + (x.fautes ? x.fautes.join(", ") : "fautes inconnues (aucune ligne du juge)");
+      cas.appendChild(note);
+      liste.appendChild(cas);
+      imageParRoute("/video-h3/fiches/" + f.id + "/refusees/" + encodeURIComponent(x.nom), x.nom)
+        .then(img => cas.insertBefore(img, note));
+    }
+  });
+  zone.append(lien, liste);
 }
 
 // Le menu « Langue et émotion d'une réplique » (30/09) : insère la marque au curseur.

@@ -10611,6 +10611,8 @@ def _fiche_publique(fiche: dict, avec_images: bool = True) -> dict:
     # Les tenues gardées et leurs vues (lot 3, 20/10), dans l'ordre de VUES_TENUE.
     d["tenues"] = [{"tenue": t["tenue"], "vues": [v for v in video_h3.VUES_TENUE if v in (t.get("vues") or {})]}
                    for t in (fiche.get("tenues") or {}).values()]
+    # Les essais refusés par le juge (lot 5, 20/10) : leur nombre ; la page les liste par …/refusees.
+    d["refusees"] = len(video_h3.fiche_refusees(fiche["id"]))
     d["voix"] = None
     son = video_h3.fiche_voix(fiche["id"]) if fiche.get("voix") else None
     if son:
@@ -10788,6 +10790,36 @@ def video_h3_fiche_tenue_retirer(fid: str, vue: str, tenue: str = "",
     auth(authorization)
     _vue_de_tenue_400(vue)
     return _fiche_publique(_fiche_ou_400(lambda: video_h3.fiche_retirer_tenue_vue(fid, tenue, vue)))
+
+
+def _image_de_fiche_servie(chemin) -> FileResponse:
+    return FileResponse(chemin, media_type=video_h3._TYPES[chemin.suffix])
+
+
+@app.get("/video-h3/fiches/{fid}/tenue/{vue}")
+def video_h3_fiche_tenue_image(fid: str, vue: str, tenue: str = "",
+                               authorization: Optional[str] = Header(default=None)):
+    """La photo en pied de la tenue `?tenue=…` (« photo ») ou une de ses vues, telle quelle : les vignettes de la page
+    (lot 5, 20/10 : le propriétaire ne voyait aucune image de tenue), sans data-URI dans la fiche."""
+    _h3_ou_404()
+    auth(authorization)
+    _vue_de_tenue_400(vue)
+    return _image_de_fiche_servie(_fiche_ou_400(lambda: video_h3.fiche_tenue_fichier(fid, tenue, vue)))
+
+
+@app.get("/video-h3/fiches/{fid}/refusees")
+def video_h3_fiche_refusees(fid: str, authorization: Optional[str] = Header(default=None)):
+    """Les essais refusés par le juge (lot 4), avec leurs fautes tirées de juge.jsonl (lot 5, 20/10)."""
+    _h3_ou_404()
+    auth(authorization)
+    return {"refusees": _fiche_ou_400(lambda: video_h3.fiche_refusees(fid))}
+
+
+@app.get("/video-h3/fiches/{fid}/refusees/{nom}")
+def video_h3_fiche_refusee(fid: str, nom: str, authorization: Optional[str] = Header(default=None)):
+    _h3_ou_404()
+    auth(authorization)
+    return _image_de_fiche_servie(_fiche_ou_400(lambda: video_h3.fiche_refusee_fichier(fid, nom)))
 
 
 @app.post("/video-h3/fiches/{fid}/voix")

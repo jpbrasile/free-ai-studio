@@ -12417,3 +12417,110 @@ def test_lot4_chaque_essai_refuse_est_garde_sur_le_disque_et_jamais_pose(h3, mon
     assert ligne["refusee"].startswith("refusees/face_e1_") and (v.DOSSIER_FICHES / tom / ligne["refusee"]).is_file()
     # une fiche avec des refusées se supprime entière
     assert c.delete(f"/video-h3/fiches/{fid}", headers=CLE).status_code == 200 and not dossier.exists()
+
+
+# --- Lot 5 (dsh3-09, 20/10) : le propriétaire « ne peut pas voir les nouvelles images » de tenue ni les refusées ---
+
+AUTRE_PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\2" * 64).decode()
+
+
+def test_lot5_la_page_lit_les_tenues_sous_la_forme_de_chaque_route(h3):
+    """a : la liste (GET /video-h3/fiches, lue par le menu Tenue et le libellé des fiches) rend les tenues en
+    chaînes ; la fiche seule (lue par les vignettes) rend [{tenue, vues}], vues dans l'ordre de VUES_TENUE. La page
+    lit chaque forme là où elle la reçoit."""
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    v.fiche_poser_image(fid, "face", PNG)
+    v.fiche_poser_tenue(fid, ROBE, PNG)
+    for vue in ("pied_trois_quarts", "visage_face"):
+        v.fiche_poser_tenue_vue(fid, ROBE, vue, PNG)
+    liste = c.get("/video-h3/fiches", headers=CLE).json()["fiches"]
+    assert next(f for f in liste if f["id"] == fid)["tenues"] == [ROBE]
+    assert c.get(f"/video-h3/fiches/{fid}", headers=CLE).json()["tenues"] == [
+        {"tenue": ROBE, "vues": ["visage_face", "pied_trois_quarts"]}]
+    page = v.PAGE_HTML
+    menu = page[page.index("const majTenues = () => {"):page.index('qui.addEventListener("change", majTenues);')]
+    assert "FICHES.find(" in menu and "o.value = o.textContent = t;" in menu   # chaînes de la liste
+    assert 'f.tenues.join(", ")' in page[page.index("async function chargerFiches("):page.index(
+        "async function montrerFiche(")]   # idem
+    vignettes = page[page.index("function dessinerTenues("):]
+    vignettes = vignettes[:vignettes.index("\n}\n")]
+    assert "t.tenue" in vignettes and "t.vues" in vignettes   # objets de la fiche seule
+
+
+def test_lot5_les_images_d_une_tenue_sont_servies_une_par_une_jamais_en_data_uri(h3):
+    """b : GET /video-h3/fiches/{fid}/tenue/{vue}?tenue=… rend l'image (photo en pied ou une vue), même auth que les
+    autres routes ; la fiche n'embarque aucune image de tenue. La page en fait des vignettes, un clic l'ouvre en
+    grand."""
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    v.fiche_poser_image(fid, "face", PNG)
+    v.fiche_poser_tenue(fid, ROBE, PNG)
+    v.fiche_poser_tenue_vue(fid, ROBE, "visage_face", AUTRE_PNG)
+    url = f"/video-h3/fiches/{fid}/tenue/"
+    r = c.get(url + "photo", headers=CLE, params={"tenue": ROBE})
+    assert r.status_code == 200 and r.content == base64.b64decode(PNG)
+    assert r.headers["content-type"] == "image/png"
+    # la clé de la tenue, pas son texte exact : espaces et casse ne changent pas l'image rendue
+    r = c.get(url + "visage_face", headers=CLE, params={"tenue": "  " + ROBE.upper()})
+    assert r.status_code == 200 and r.content == base64.b64decode(AUTRE_PNG)
+    assert c.get(url + "pied_face", headers=CLE, params={"tenue": ROBE}).status_code == 404
+    assert c.get(url + "photo", headers=CLE, params={"tenue": "a red cloak"}).status_code == 404
+    assert c.get(url + "dos", headers=CLE, params={"tenue": ROBE}).status_code == 400
+    assert c.get(url + "photo", params={"tenue": ROBE}).status_code == 401
+    assert c.get("/video-h3/fiches/0123456789ab/tenue/photo", headers=CLE, params={"tenue": ROBE}).status_code == 404
+    fiche = c.get(f"/video-h3/fiches/{fid}", headers=CLE).json()
+    assert "data:" not in json.dumps(fiche["tenues"])
+    page = v.PAGE_HTML
+    assert '<div id="fiche_tenues"></div>' in page
+    vignettes = page[page.index("function dessinerTenues("):]
+    vignettes = vignettes[:vignettes.index("\n}\n")]
+    assert '["photo", ...t.vues]' in vignettes and "encodeURIComponent(t.tenue)" in vignettes
+    assert "imageParRoute(" in vignettes and "nomVue" in vignettes
+    aide = page[page.index("async function imageParRoute("):]
+    aide = aide[:aide.index("\n}\n")]
+    assert "{headers: H}" in aide and "URL.createObjectURL" in aide and "window.open(" in aide
+    assert "dessinerTenues(f)" in page[page.index("function dessinerFiche("):page.index("function dessinerVoix(")]
+
+
+def test_lot5_les_refusees_d_une_fiche_se_listent_avec_leurs_fautes(h3, monkeypatch):
+    """c : « refusées (N) » sur chaque fiche ; GET …/refusees liste les fichiers de refusees/ avec les fautes de leur
+    ligne de juge.jsonl, GET …/refusees/{nom} sert l'un d'eux ; un nom hors du dossier est refusé."""
+    v, c = h3.video_h3, client(h3)
+    fid = v.fiche_creer("Hermione", HERMIONE)["id"]
+    assert c.get(f"/video-h3/fiches/{fid}", headers=CLE).json()["refusees"] == 0
+    assert c.get(f"/video-h3/fiches/{fid}/refusees", headers=CLE).json() == {"refusees": []}
+    _moteurs_prets(h3, monkeypatch, [_vu()])
+    assert c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"}).status_code == 200
+    v.fiche_poser_tenue(fid, ROBE, PNG)
+    for vue in ("visage_trois_quarts", "pied_face", "pied_trois_quarts"):
+        v.fiche_poser_tenue_vue(fid, ROBE, vue, PNG)
+    appels, _j = _moteurs_prets(h3, monkeypatch, [_vu(clothing=False), _vu()])
+    assert c.post(f"/video-h3/fiches/{fid}/tenue", headers=CLE, json={"tenue": ROBE, "ou": "maison"}).status_code \
+        == 200
+    graine = appels[0][6]["graine"]
+    nom = "visage_face_e1_g%d.png" % graine
+    assert c.get(f"/video-h3/fiches/{fid}", headers=CLE).json()["refusees"] == 1
+    liste = c.get(f"/video-h3/fiches/{fid}/refusees", headers=CLE).json()["refusees"]
+    assert len(liste) == 1
+    assert {k: liste[0][k] for k in ("nom", "vue", "essai", "graine", "moteur", "fautes")} == {
+        "nom": nom, "vue": "visage_face", "essai": 1, "graine": graine, "moteur": "maison",
+        "fautes": ["tenue non conforme"]}
+    assert liste[0]["le"]
+    r = c.get(f"/video-h3/fiches/{fid}/refusees/{nom}", headers=CLE)
+    assert r.status_code == 200 and r.content == base64.b64decode(PNG) and r.headers["content-type"] == "image/png"
+    assert c.get(f"/video-h3/fiches/{fid}/refusees/{nom}").status_code == 401
+    for mauvais in ("fiche.json", "..%2Ffiche.json", "absent.png"):
+        assert c.get(f"/video-h3/fiches/{fid}/refusees/{mauvais}", headers=CLE).status_code == 404, mauvais
+    # un fichier posé à la main, sans ligne de juge : listé quand même, fautes inconnues
+    (v.DOSSIER_FICHES / fid / "refusees" / "pied_e1_g7.png").write_bytes(base64.b64decode(PNG))
+    liste = c.get(f"/video-h3/fiches/{fid}/refusees", headers=CLE).json()["refusees"]
+    assert [x["nom"] for x in liste] == sorted([nom, "pied_e1_g7.png"])
+    assert next(x for x in liste if x["nom"] == "pied_e1_g7.png")["fautes"] is None
+    page = v.PAGE_HTML
+    assert '<div id="fiche_refusees"></div>' in page
+    lien = page[page.index("function dessinerRefusees("):]
+    lien = lien[:lien.index("\n}\n")]
+    assert '"refusées (" + f.refusees + ")"' in lien and '"/refusees"' in lien and "imageParRoute(" in lien
+    assert "x.fautes" in lien
+    assert "dessinerRefusees(f)" in page[page.index("function dessinerFiche("):page.index("function dessinerVoix(")]
