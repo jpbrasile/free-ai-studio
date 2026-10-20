@@ -103,3 +103,7 @@ jamais perdue :
   ne reproche qu'un nombre ; la réponse liste ces fautes dans `comptes`. Une personne, un animal, un élément nommé qui
   manque ou un grand élément non nommé restent des fautes. Le juge des images de fiche ne compte pas : ses questions
   sont fermées (forme, couleurs, matière, personne).
+- **Dehors, rien d'ajouté (lot 11)** : la description d'un lieu en plein air ne garde que ce que les plans nomment, avec
+  le sol, les murs et le ciel. Un côté sans élément nommé reste nu (herbe, mur, vue dégagée), et la description n'écrit
+  jamais ce qui est absent. Avant, la consigne citait « statues, benches, lamps » en exemples : le chat avait meublé la
+  fontaine d'un banc, d'un lion de bronze, d'une lanterne et d'une table. Dedans, la règle des meubles ne change pas.

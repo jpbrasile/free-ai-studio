@@ -12777,3 +12777,19 @@ def test_lot10_une_plaque_refusee_garde_la_description_du_chat(h3, monkeypatch):
     assert d["fiche"] is None and d["description"] == PLAQUE_PHARE and d["nom"] == "the old tower"
     journal = [json.loads(x) for x in (Path(d["refusees"]) / "juge.jsonl").read_text("utf-8").splitlines()]
     assert len(journal) == 2 and all(x["description"] == PLAQUE_PHARE for x in journal)
+
+
+# Lot 11 (20/10) : plaque de la fontaine de la princesse. Le plan 3 ne nommait que la fontaine ; le chat a « meublé »
+# chaque côté (banc, lion de bronze sur socle, lanterne, table à nappe), Qwen a tout dessiné et le juge a refusé le lion
+# comme animal. Dehors, la description ne garde que ce que le script nomme, avec le sol, les murs et le ciel.
+def test_lot11_dehors_le_lieu_ne_garde_que_ce_que_le_script_nomme(h3):
+    v = h3.video_h3
+    fontaine = ("Wide shot, spring morning. A stone fountain stands at the foot of a castle of white marble: a round "
+                "basin full of clear water, with a broad stone rim wide enough to sit on.")
+    consigne = v.consigne_decor_du_texte([fontaine])
+    assert "names or implies" not in consigne and "statues, benches" not in consigne
+    assert "NOTHING the script does not name" in consigne and "stays bare" in consigne
+    for ajout in ("statue", "bench", "lamp", "table"):
+        assert ajout in consigne.split("NOTHING the script does not name")[1].split(".")[0]
+    # Dedans, la règle des meubles reste (03/10, « le fauteuil se balade ») ; la forme précise d'un élément nommé aussi.
+    assert "EVERY piece of furniture" in consigne and "water jets" in consigne
