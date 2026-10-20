@@ -1694,7 +1694,7 @@ def test_une_fiche_se_cree_image_par_image_se_rejoue_et_se_supprime(h3, monkeypa
 
     f = c.post(f"/video-h3/fiches/{fid}/images/trois_quarts", headers=CLE, json={"ou": "routeur"}).json()
     assert vu["json"]["image_reference"] == "data:image/png;base64," + PNG   # le visage suit
-    assert "même personne" in vu["json"]["prompt"]
+    assert "same person" in vu["json"]["prompt"]
     # Rejouer = redemander le même angle ; un téléversement remplace sans appeler Google.
     vu.clear()
     f = c.post(f"/video-h3/fiches/{fid}/images/trois_quarts", headers=CLE, json={"image": JPG}).json()
@@ -2730,7 +2730,7 @@ def test_le_film_se_simule_en_images_debut_et_fin_sans_rien_tourner(h3, monkeypa
     demandes, juges = [], []
 
     async def image(demande):
-        if not demande["prompt"].startswith("Planche de référence"):   # la fiche de l'objet clef
+        if not demande["prompt"].startswith(("Reference sheet", "Character reference sheet")):   # l'objet clef
             demandes.append(demande["prompt"])
             photos.append(len(demande.get("image_reference") or []))
         return "data:image/png;base64," + PNG
@@ -2897,9 +2897,9 @@ def test_la_page_cree_objets_et_poses_et_montre_le_tableau(h3):
     ballon = v.fiche_creer("basketball", "ballon de basket orange uni", genre="objet")
     prise = v.fiche_creer("shooting grip", "main droite sous le ballon", genre="pose")
     d = v.fiche_demande_image(ballon, "face")
-    assert "sans marque, logo ni texte" in d["prompt"] and "image_reference" not in d
-    assert "une seule personne" not in d["prompt"]
-    assert "cinq doigts" in v.fiche_demande_image(prise, "face")["prompt"]
+    assert "no brand, logo or text" in d["prompt"] and "image_reference" not in d
+    assert "one single person" not in d["prompt"]
+    assert "five well-formed fingers" in v.fiche_demande_image(prise, "face")["prompt"]
     for fiche in (ballon, prise):
         with pytest.raises(ValueError, match="qu'une image"):
             v.fiche_demande_image(fiche, "profil")
@@ -5447,8 +5447,8 @@ def test_la_planche_de_personnage_se_cree_sert_aux_images_et_se_supprime(h3, mon
     f = c.post(f"/video-h3/fiches/{fid}/planche", headers=CLE, json={"ou": "routeur"}).json()
     # Toutes les photos de la fiche, la consigne générique et la description.
     assert vu["json"]["image_reference"] == ["data:image/jpeg;base64," + JPG, "data:image/png;base64," + PNG]
-    assert vu["json"]["prompt"].startswith("Planche de référence d'un personnage")
-    assert "de profil strict" in vu["json"]["prompt"] and vu["json"]["prompt"].endswith("veste verte")
+    assert vu["json"]["prompt"].startswith("Character reference sheet")
+    assert "strict side profile" in vu["json"]["prompt"] and vu["json"]["prompt"].endswith("veste verte")
     assert f["planche"] == "data:image/png;base64," + PNG and list(f["images"]) == ["face", "pied"]
     # Une planche téléversée remplace l'ancienne, sans appel.
     vu.clear()
@@ -8497,7 +8497,7 @@ def test_la_fiche_du_decor_se_fait_d_apres_le_texte_si_le_film_reste_au_meme_end
     assert "[Shot 2] Tyler rides up." in consigne and "un_seul_lieu" in consigne and "water jets" in consigne
     # 03/10, « Le jardin de verre » : la pousse que le plan 2 fait naître était déjà dans le pot du décor.
     assert "at the START of the film" in consigne and "an empty pot stays empty" in consigne
-    assert "aucun objet ni plante en plus" in v.CADRE_DECOR
+    assert "no extra object or plant" in v.CADRE_DECOR
     # 03/10, « le canapé aurait dû faire partie du décor id » : les meubles y sont décrits, pas les accessoires.
     assert "EVERY piece of furniture" in consigne and "say there is no other furniture" in consigne
     assert "nor the props the characters use" in consigne
@@ -8506,7 +8506,7 @@ def test_la_fiche_du_decor_se_fait_d_apres_le_texte_si_le_film_reste_au_meme_end
     assert v.COTES_DU_LIEU in consigne and v.COTES_DU_LIEU in v.consigne_decor_du_film(3)
     assert "the camera never goes behind it" in v.COTES_DU_LIEU and "NEAR side" not in v.COTES_DU_LIEU
     # La lumière fait partie du décor (03/10 : un décor en plein jour pour un film au coucher du soleil).
-    assert "the time of day and the light" in v.COTES_DU_LIEU and "l'heure et la lumière" in v.CADRE_DECOR
+    assert "the time of day and the light" in v.COTES_DU_LIEU and "the time of day and the light" in v.CADRE_DECOR
     assert "the camera never crosses to the side behind it, 180-degree rule" in v.consigne_decoupage("x")
     assert "%d characters" not in consigne and str(v.DECOR_DESCRIPTION_MAX - 50) in consigne
     assert v.lire_decor_du_texte('{"un_seul_lieu": false}') is None
@@ -9030,7 +9030,7 @@ def test_les_vues_d_une_tenue_se_font_une_fois_depuis_sa_photo_en_pied(h3, monke
     for d in demandes[1:]:
         assert "a green gown" in d["prompt"] and "15 ans" not in d["prompt"] and "Leila" not in d["prompt"]
         assert d["image_reference"][-1].endswith(photo) and len(d["image_reference"]) == 2
-    assert "gros plan" in demandes[1]["prompt"] and "en hauteur" in demandes[-1]["prompt"]
+    assert "Close-up portrait" in demandes[1]["prompt"] and "portrait orientation" in demandes[-1]["prompt"]
 
 
 # --- Le gros plan à la seconde X (07/10) ----------------------------------------
@@ -12032,7 +12032,7 @@ def test_b_la_tenue_fait_photo_et_quatre_vues_et_s_arrete_net_sur_un_429(h3, mon
 
 def test_e_la_photo_de_tenue_ne_nomme_pas_la_personne(h3):
     t = h3.video_h3.texte_photo_tenue(ROBE)
-    assert ROBE in t and "photos jointes" in t and "Hermione" not in t
+    assert ROBE in t and "attached photos" in t and "Hermione" not in t
 
 
 def _lieu_pret(h3, monkeypatch):
@@ -12570,3 +12570,97 @@ def test_lot7_l_image_d_une_fiche_objet_se_pose_par_la_route(h3, monkeypatch):
     r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"image": "data:image/png;base64," + PNG})
     assert r.status_code == 200 and appels == [] and jugés == [], r.text
     assert (v.DOSSIER_FICHES / fid / v.fiche_lire(fid)["images"]["face"]).read_bytes() == base64.b64decode(PNG)
+
+
+# --- Lot 8 (dsh3-09, 20/10) : les plaques refusées ou non jugées gardées ---
+
+def test_lot8_une_plaque_refusee_ou_non_jugee_est_gardee(h3, monkeypatch):
+    """Comme le lot 7 : une plaque refusée va dans refusees/ de la fiche du lieu, sa ligne dans juge.jsonl (fautes) ;
+    refusée 2 fois, sans fiche, dans un dossier daté de h3-plaques-refusees/, que la réponse nomme, avec son journal.
+    Juge muet : la plaque reste posée (comme avant) et sa copie non jugée est gardée, le motif dans juge.jsonl."""
+    v = h3.video_h3
+    _autoriser(h3)
+    corps = {"plans": PLANS_PHARE, "ou": "maison"}
+    _plaque_prete(h3, monkeypatch, [_non("A man stands by the stairs."), _OUI])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+    liste = v.fiche_refusees(d["fiche"])
+    assert len(liste) == 1 and liste[0]["fautes"] == ["A man stands by the stairs."] and liste[0]["vue"] == "plaque"
+    assert liste[0]["nom"].startswith("plaque_e1_") and liste[0]["essai"] == 1
+    # refusée deux fois : aucune fiche, les deux plaques dans un dossier daté
+    avant = len(v.fiches_liste())
+    _plaque_prete(h3, monkeypatch, [_non("A man stands by the stairs."), _non("The sky shows.")])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+    assert d["fiche"] is None and len(v.fiches_liste()) == avant
+    dossier = Path(d["refusees"])
+    assert dossier.parent == v.DOSSIER_FICHES.parent / "h3-plaques-refusees"
+    assert sorted(p.name[:9] for p in dossier.glob("plaque_e*")) == ["plaque_e1", "plaque_e2"]
+    journal = [json.loads(x) for x in (dossier / "juge.jsonl").read_text("utf-8").splitlines()]
+    assert [x["fautes"] for x in journal] == [["A man stands by the stairs."], ["The sky shows."]]
+    assert journal[0]["nom"] == "the old tower" and all((dossier / x["refusee"]).is_file() for x in journal)
+    # juge muet : la plaque posée, sa copie non jugée gardée
+    _plaque_prete(h3, monkeypatch, [])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+    assert d["fiche"] and d["juge_muet"] is True and v.fiche_lieu_image(d["fiche"])
+    liste = v.fiche_refusees(d["fiche"])
+    assert len(liste) == 1 and liste[0]["nom"].endswith("_nonjuge.png") and "ne répond pas" in liste[0]["muet"]
+
+
+# Lot 8 (propriétaire, 20/10 : « le llm fonctionne mieux en anglais qu'en français ») : tout texte envoyé à un modèle
+# est en anglais. Mots-témoins et accents ; la clé « fautes » des réponses JSON reste (elle est lue telle quelle).
+_TEMOINS_FR = re.compile(r"(?<![\w-])(le|la|les|des|du|de|une|est|et|avec|dans|sans|sur|aux?|ou|aucune?|jointes?|"
+                         r"personne|fond|lumière|vues?|objet|seule?|même|l)(?![\w-])|[àâçéèêëîïôûùœ]", re.I)
+
+
+def _francais_dans(texte: str) -> list:
+    """Les mots-témoins français d'une consigne, hors clé « fautes » et hors répliques citées entre « » (une réplique
+    reste dans la langue du film : l'exemple « Viens goûter ! » de TABLEAU)."""
+    return [m.group(0) for m in _TEMOINS_FR.finditer(re.sub(r"«[^»]*»", "", texte.replace('"fautes"', "")))]
+
+
+def test_lot8_les_consignes_envoyees_aux_modeles_sont_en_anglais(h3):
+    """Fiches (objet à vues, objet, pose, décor, personne, planche, tenue), lieux (plaque, décor du film), juges et chat :
+    chaque consigne, construite par le code avec une description anglaise, n'a aucun mot français. Une description
+    donnée par l'utilisateur n'est pas une consigne : elle n'est pas vérifiée ici."""
+    v = h3.video_h3
+    d = "A tall wooden lighthouse on a rocky shore"
+    personne = v.fiche_creer("Tom", "A young man with short brown hair", "personne")
+    v.fiche_poser_image(personne["id"], v.ANGLE_DEPART, "data:image/png;base64," + PNG)
+    personne = v.fiche_lire(personne["id"])
+    consignes = {
+        "objet a vues": v.fiche_demande_image({"genre": "objet", "vues": True, "description": d}, "face")["prompt"],
+        "objet": v.fiche_demande_image({"genre": "objet", "description": d}, "face")["prompt"],
+        "pose": v.fiche_demande_image({"genre": "pose", "description": d}, "face")["prompt"],
+        "decor": v.fiche_demande_image({"genre": "decor", "description": d}, "face")["prompt"],
+        "planche": v.fiche_demande_planche(personne)["prompt"],
+        "photo de tenue": v.texte_photo_tenue(d),
+        "plaque": v.demandes_decor_du_texte(d)["prompt"],
+        "decor du film": v.demandes_decor_du_film(d, [])["prompt"],
+        "sous-titres": h3.SOUS_TITRES_CONSIGNE + h3.SOUS_TITRES_CONTEXTE % d,
+        "juge de plaque": v.consigne_plaque(d) + v.consigne_plaque(d, "inside the black stone house"),
+        "chat de lieu": v.consigne_decor_du_texte([d], "inside the black stone house", True),
+        "raccord": v.consigne_raccord(d),
+        "jugement": v.consigne_jugement(["Tom"], d),
+        "gros plan": v.texte_gros_plan("Tom", "Hello there"),
+        "constantes": " ".join([v.CONSIGNE_ETIQUETTE, v.CONSIGNE_DEVELOPPE, v.AMBIANCE_CONSIGNE,
+                                v.CONSIGNE_REFORMULER_DEPART, v.CONSIGNE_MAINS, v.TABLEAU]),
+    }
+    for angle in v.ANGLES:
+        consignes["personne " + angle] = v.fiche_demande_image(personne, angle)["prompt"]
+    for vue in v.VUES_TENUE:
+        consignes["tenue " + vue] = v.texte_vue_tenue(d, vue)
+    for genre, attendu in (("objet", {"vues": True}), ("personne", {"tenue": d, "portrait": True, "vue": "profil"}),
+                           ("personne", {"planche": True, "vue": "visage_face", "tenue": d})):
+        consignes["juge de fiche %s %s" % (genre, attendu)] = v.consigne_juge_fiche(genre, dict(attendu, description=d))
+    fautes = {nom: _francais_dans(texte) for nom, texte in consignes.items() if _francais_dans(texte)}
+    assert not fautes, " | ".join("%s : %s" % (nom, " ".join(mots[:6])) for nom, mots in sorted(fautes.items()))
+
+
+def test_lot8_la_planche_d_un_objet_dit_les_vues_d_un_animal(h3):
+    """Le cheval noir sans profil (20/10) : la planche à vues dit, si l'objet est un animal, quatre vues entières du même
+    animal, la deuxième un profil strict de tout son flanc. Un animal est une fiche objet : la phrase est
+    conditionnelle, comme la question « animal » du juge."""
+    v = h3.video_h3
+    prompt = v.fiche_demande_image({"genre": "objet", "vues": True, "description": "a black horse"}, "face")["prompt"]
+    assert ("If the object is an animal: exactly four views of the same animal, each whole from ears to hooves, the "
+            "second a strict side profile of its whole flank.") in prompt
+    assert prompt.startswith(v.CONSIGNE_OBJET_VUES) and prompt.endswith("The object: a black horse.")

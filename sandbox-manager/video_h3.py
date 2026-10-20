@@ -1557,10 +1557,10 @@ def depart_lire(did) -> bytes:
 
 DOSSIER_FICHES = budget_modal.CONFIG_DIR / "h3-fiches"
 ANGLES = {   # l'ordre est celui des <Picture N>
-    "face": ("De face", "portrait de face, cadré aux épaules, regard vers l'objectif"),
-    "trois_quarts": ("Trois-quarts", "portrait de trois-quarts, cadré à la taille"),
-    "pied": ("En pied", "en pied, de face, debout, tout le corps visible"),
-    "profil": ("Profil", "de profil, cadré à la taille"),
+    "face": ("De face", "front portrait, framed at the shoulders, looking at the camera"),
+    "trois_quarts": ("Trois-quarts", "three-quarter portrait, framed at the waist"),
+    "pied": ("En pied", "full length, from the front, standing, the whole body visible"),
+    "profil": ("Profil", "side profile, framed at the waist"),
 }
 ANGLE_DEPART = "face"
 FICHE_NOM_MAX, FICHE_DESCRIPTION_MAX = 60, 800
@@ -1699,15 +1699,17 @@ def fiche_creer(nom: str, description: str, genre: str = "personne", vues: bool 
 # chaque plan. Un objet que le tableau des plans fait revenir reçoit une fiche d'objet,
 # faite par l'image du Studio : une seule image, l'objet sous plusieurs angles (la
 # « fiche multiface » demandée pour la soucoupe), qui ne coûte qu'une place sur les neuf.
+# Lot 8 (20/10, propriétaire : « le llm fonctionne mieux en anglais qu'en français ») : toute consigne envoyée à un
+# modèle est en anglais. Le cheval noir est sorti sans profil (graines 42 et 2024) : un animal, fiche « objet » sans
+# champ à part, reçoit sa phrase sous condition, comme la question « animal » du juge (QUESTIONS_JUGE_FICHE).
 CONSIGNE_OBJET_VUES = (
-    "Planche de référence d'un seul et même objet, photographie réaliste, fond gris clair uni, lumière "
-    "douce et égale : quatre vues côte à côte, à la même taille — de face, de profil, de dos et de "
-    "trois-quarts au-dessus. Le même modèle exactement sur les quatre vues ; sans marque, logo ni texte, "
-    "aucune personne.")
-CADRE_DECOR = ("Vue d'ensemble large du lieu seul, à hauteur d'homme, cadrage paysage : tout le lieu visible, "
-               "vide de personnes et d'animaux, sans texte ni enseigne lisible ; l'heure et la lumière de la "
-               "description, photographie réaliste. Rien que ce que la description nomme : aucun objet ni plante "
-               "en plus.")
+    "Reference sheet of one single object, realistic photograph, plain light grey background, soft even light: "
+    "four views side by side, at the same size — front, side, back and three-quarter from above. Exactly the same "
+    "model in all four views; no brand, logo or text, no person. If the object is an animal: exactly four views of "
+    "the same animal, each whole from ears to hooves, the second a strict side profile of its whole flank.")
+CADRE_DECOR = ("Wide establishing view of the place alone, at eye level, landscape framing: the whole place visible, "
+               "empty of people and animals, no text or readable sign; the time of day and the light of the "
+               "description, realistic photograph. Only what the description names: no extra object or plant.")
 # 03/10, « Le jardin de verre » : le décor tiré du texte montrait une pousse dans le pot que
 # le plan 2 devait voir naître ; la règle 6 a arrêté le film, puis, forcé, l'effet a disparu.
 # --- La fiche du décor D'APRÈS LE FILM (02/10) ---------------------------------------
@@ -1769,15 +1771,15 @@ def lire_decor_du_film(reponse: str) -> dict:
     return {"nom": nom, "description": description[:DECOR_DESCRIPTION_MAX]}
 
 
-CONSIGNE_DECOR_DU_FILM = ("Les images jointes 1 à %d sont des images d'un film tourné dans ce lieu. Fais la vue "
-                          "d'ensemble de CE lieu, exactement : chaque élément fixe avec sa forme, son nombre "
-                          "d'étages, sa hauteur, sa matière et sa place, comme sur les images jointes et dans la "
-                          "description ; sans aucune personne, aucun animal, aucun vélo ni objet tenu. ")
+CONSIGNE_DECOR_DU_FILM = ("Attached images 1 to %d are images from a film shot in this place. Make the wide view of "
+                          "THIS place, exactly: every fixed element with its shape, its number of storeys, its "
+                          "height, its material and its place, as in the attached images and in the description; "
+                          "without any person, any animal, any bicycle or any held object. ")
 def demandes_decor_du_film(description: str, images: list) -> dict:
     """La demande de la vue d'ensemble, les images vraies jointes. Plus de planche du décor
     (03/10 : ses vues d'autres côtés étaient fausses, voir CONSIGNE_COUPE_LIEU)."""
     n = len(images)
-    return {"prompt": CONSIGNE_DECOR_DU_FILM % n + f"Description : {description}. {CADRE_DECOR}", "n": 1,
+    return {"prompt": CONSIGNE_DECOR_DU_FILM % n + f"Description: {description}. {CADRE_DECOR}", "n": 1,
             "size": TAILLE_IMAGE_DEMANDEE, "image_reference": list(images)}
 
 
@@ -2385,20 +2387,20 @@ def fiche_demande_image(fiche: dict, angle: str) -> dict:
         if angle != ANGLE_DEPART:
             raise ValueError("Un objet ou une pose n'a qu'une image : la vue de face.")
         if genre == "objet" and fiche.get("vues"):   # un objet clef (02/10) : ses vues sur une image
-            return {"prompt": f"{CONSIGNE_OBJET_VUES} L'objet : {fiche['description']}.", "n": 1,
+            return {"prompt": f"{CONSIGNE_OBJET_VUES} The object: {fiche['description']}.", "n": 1,
                     "size": TAILLE_IMAGE_FICHE}
-        cadre = ("L'objet seul, entier, centré, sans marque, logo ni texte" if genre == "objet" else
-                 "Gros plan sur les mains et les avant-bras seulement, cinq doigts bien formés à chaque "
-                 "main, geste net, aucun visage")
-        return {"prompt": f"{fiche['description']}. {cadre} ; fond gris clair uni, lumière douce, "
-                          f"photographie réaliste, aucune autre personne.",
+        cadre = ("The object alone, whole, centred, no brand, logo or text" if genre == "objet" else
+                 "Close-up of the hands and forearms only, five well-formed fingers on each hand, a clear "
+                 "gesture, no face")
+        return {"prompt": f"{fiche['description']}. {cadre}; plain light grey background, soft light, "
+                          f"realistic photograph, no other person.",
                 "n": 1, "size": TAILLE_IMAGE_FICHE}
-    fin = "fond neutre gris clair, lumière douce, photographie réaliste, une seule personne."
+    fin = "plain light grey neutral background, soft light, realistic photograph, one single person."
     if angle == ANGLE_DEPART:
         return {"prompt": f"{fiche['description']}. {detail}, {fin}", "n": 1, "size": TAILLE_IMAGE_FICHE}
     if ANGLE_DEPART not in fiche.get("images", {}):
         raise ValueError("Créez d'abord le portrait de face : les autres angles partent de lui.")
-    return {"prompt": (f"La même personne que sur l'image jointe, mêmes visage, coiffure et tenue : "
+    return {"prompt": (f"The same person as in the attached image, same face, hairstyle and clothing: "
                        f"{fiche['description']}. {detail}, {fin}"),
             "n": 1, "size": TAILLE_IMAGE_FICHE,
             "image_reference": fiche_image_data_url(fiche["id"], ANGLE_DEPART)}
@@ -2716,20 +2718,20 @@ def voix_du_plan(dites: list, fiches: list) -> list:
 # six fois la même personne sur une image de référence risquerait de la dédoubler.
 TAILLE_PLANCHE = TAILLE_IMAGE_DEMANDEE
 CONSIGNE_PLANCHE = (
-    "Planche de référence d'un personnage, style photo réaliste, fond blanc uni, lumière de studio douce et égale. "
-    "La même personne que sur les photos jointes, avec exactement son visage, ses yeux, son nez, sa bouche, sa "
-    "coiffure et sa couleur de cheveux ; la même tenue sur toutes les vues : celle de la description si elle en "
-    "donne une, sinon celle de la photo en pied, sinon celle des photos. "
-    "Rangée du haut, trois gros plans du visage, épaules et tenue visibles : de face, de trois-quarts, de profil "
-    "strict. Rangée du bas, en pied, de la tête aux chaussures : de face, de profil, de dos. "
-    "Expression neutre, bras le long du corps. Aucun texte, aucune légende.")
+    "Character reference sheet, realistic photo style, plain white background, soft even studio light. "
+    "The same person as in the attached photos, with exactly their face, eyes, nose, mouth, hairstyle and hair "
+    "colour; the same clothing in every view: the one in the description if it gives one, otherwise the one in the "
+    "full-length photo, otherwise the one in the photos. "
+    "Top row, three close-ups of the face, with the shoulders and clothing visible: front, three-quarter, strict "
+    "side profile. Bottom row, full length, from head to shoes: front, side profile, back. "
+    "Neutral expression, arms along the body. No text, no caption.")
 
 
 def fiche_demande_planche(fiche: dict) -> dict:
     urls = [fiche_image_data_url(fiche["id"], a) for a in ANGLES if a in fiche.get("images", {})]
     if not urls:
         raise ValueError("La fiche n'a encore aucune image : la planche part de ses photos.")
-    return {"prompt": f"{CONSIGNE_PLANCHE} Description : {fiche['description']}", "n": 1,
+    return {"prompt": f"{CONSIGNE_PLANCHE} Description: {fiche['description']}", "n": 1,
             "size": TAILLE_PLANCHE, "image_reference": urls}
 
 
@@ -3006,10 +3008,10 @@ def fiche_poser_tenue(fid, tenue: str, image: str) -> dict:
 # sur place et ne la voit que de face ou de côté. {vue: (gros plan ?, angle, taille demandée)}, dans l'ordre des
 # références H3.
 VUES_TENUE = {
-    "visage_face": (True, "de face, regardant l'objectif", "1024x1024"),
-    "visage_trois_quarts": (True, "de trois-quarts, tournée de 45 degrés vers sa gauche", "1024x1024"),
-    "pied_face": (False, "de face", "768x1344"),
-    "pied_trois_quarts": (False, "de trois-quarts, tournée de 45 degrés vers sa gauche", "768x1344"),
+    "visage_face": (True, "from the front, looking at the camera", "1024x1024"),
+    "visage_trois_quarts": (True, "in three-quarter view, turned 45 degrees to their left", "1024x1024"),
+    "pied_face": (False, "from the front", "768x1344"),
+    "pied_trois_quarts": (False, "in three-quarter view, turned 45 degrees to their left", "768x1344"),
 }
 
 
@@ -3018,15 +3020,15 @@ def texte_vue_tenue(tenue: str, vue: str) -> str:
     portrait de la fiche puis la photo en pied de la tenue (`references_vue_tenue`)."""
     gros_plan, angle, _taille = VUES_TENUE[vue]
     if gros_plan:
-        return ("Portrait en gros plan, tête et épaules, de la personne des photos jointes, " + angle + " : "
-                "exactement le visage du premier portrait (mêmes traits, mêmes yeux, même nez, même bouche, même "
-                f"forme du visage), mais coiffée et vêtue comme sur la photo en pied jointe : {tenue}. La coiffe "
-                "encadre le visage comme sur la photo en pied. Visage net et détaillé, expression calme et naturelle, "
-                "lumière douce et égale, fond neutre et clair uni. Une seule personne, aucun texte.")
-    return ("Photo en pied, cadrée en hauteur, de la personne des photos jointes, debout, " + angle + " : la "
-            "personne entière de la tête aux pieds occupe presque toute la hauteur de l'image. Le visage du premier "
-            f"portrait, la tenue de la photo en pied jointe : {tenue}. Fond neutre et clair uni, lumière douce et "
-            "égale. Une seule personne sur l'image, aucun texte.")
+        return ("Close-up portrait, head and shoulders, of the person in the attached photos, " + angle + ": "
+                "exactly the face of the first portrait (same features, same eyes, same nose, same mouth, same face "
+                "shape), but with the hair, headwear and clothing of the attached full-length photo: "
+                f"{tenue}. The headwear frames the face as in the full-length photo. Sharp, detailed face, calm and "
+                "natural expression, soft even light, plain light neutral background. One single person, no text.")
+    return ("Full-length photo, portrait orientation, of the person in the attached photos, standing, " + angle + ": "
+            "the whole person, from head to feet, fills almost the whole height of the image. The face of the first "
+            f"portrait, the clothing of the attached full-length photo: {tenue}. Plain light neutral background, "
+            "soft even light. One single person in the image, no text.")
 
 
 def taille_vue_tenue(vue: str) -> str:
@@ -3928,6 +3930,25 @@ def phrase_dedans(plan: dict) -> str:
     """La phrase du lieu d'intérieur d'un plan (`dedans`), ou "" s'il n'en a pas."""
     dedans = " ".join(str((plan or {}).get("dedans") or "").split())
     return LIEU_DEDANS % dedans if dedans else ""
+
+
+def plaques_refusees_garder(nom: str, essais: list) -> Path:
+    """Lot 8 (20/10) : les plaques d'un lieu sans fiche (refusées à chaque essai, ou Qwen arrêté après un refus)
+    gardées dans un dossier daté de h3-plaques-refusees/, à côté des fiches, avec leur journal juge.jsonl.
+    `essais` : [{essai, image, fautes | muet}]. Rend le dossier."""
+    dossier = DOSSIER_FICHES.parent / "h3-plaques-refusees" / (
+        time.strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(2).hex())   # date-machine
+    dossier.mkdir(parents=True)
+    for e in essais:
+        octets = base64.b64decode(_image(e["image"], "Plaque refusée"))
+        ext = next(x for debut, x in _EXTENSIONS.items() if octets.startswith(debut))
+        fichier = "plaque_e%d%s%s" % (e["essai"], "_nonjuge" if "muet" in e else "", ext)
+        (dossier / fichier).write_bytes(octets)
+        ligne = {k: e[k] for k in ("essai", "fautes", "muet") if k in e}
+        with (dossier / "juge.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(dict(ligne, vue="plaque", nom=nom, refusee=fichier, ok=False,
+                                    le=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False) + "\n")
+    return dossier
 
 
 def dedans_du_corps(valeur) -> str:
@@ -5285,8 +5306,9 @@ def lire_tenues(reponse: str, noms: list, nombre: int = 0) -> dict:
 
 def texte_photo_tenue(tenue: str) -> str:
     """Sans le prénom (20/10, lot E, comme texte_vue_tenue : « Photo en pied de Hermione » nommait la personne)."""
-    return (f"Photo en pied de la personne des photos jointes, debout, de face, sur un fond neutre et clair, vêtue "
-            f"de : {tenue}. Même visage et même coiffure que sur ses photos ; seule la tenue change.")
+    return (f"Full-length photo of the person in the attached photos, standing, from the front, on a light neutral "
+            f"background, wearing: {tenue}. Same face and same hairstyle as in their photos; only the clothing "
+            f"changes.")
 
 
 DEJA_FILMES = (

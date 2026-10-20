@@ -6060,21 +6060,22 @@ def _moteur_du_film(video: dict) -> str:
 # Numérotées (01/10) : avec le contexte, le chat rendait 4 répliques sur 6 deux fois
 # sur trois, comme s'il les rangeait par plan du scénario. Il rend les mêmes numéros,
 # et l'on redemande, SOUS_TITRES_ESSAIS fois au plus, si un numéro manque.
+# Lot 8 (20/10) : la consigne est en anglais, comme toute consigne envoyée à un modèle ; les sous-titres, eux,
+# restent demandés en français (c'est ce que la page montre).
 SOUS_TITRES_CONSIGNE = (
-    "Voici les répliques d'un film, transcrites à l'oreille, numérotées dans l'ordre, en JSON. Rends "
-    "UNIQUEMENT un objet JSON avec exactement les mêmes numéros : chaque réplique en sous-titre français, "
-    "une par numéro, même quand une phrase est coupée entre deux répliques. "
-    "Une réplique déjà en français est recopiée (seules les fautes évidentes de transcription sont "
-    "corrigées) ; une autre langue est traduite naturellement, courte, sans guillemets. TOUTES les "
-    "répliques sortent en français, quelle que soit la langue indiquée dans le contexte. Rien d'autre.\n\n")
+    "Here are the lines of a film, transcribed by ear, numbered in order, as JSON. Return ONLY a JSON object "
+    "with exactly the same numbers: each line as a French subtitle, one per number, even when a sentence is "
+    "split between two lines. A line already in French is copied as it is (only obvious transcription mistakes "
+    "are corrected); any other language is translated naturally, short, without quotation marks. ALL the lines "
+    "come out in French, whatever language the context gives. Nothing else.\n\n")
 SOUS_TITRES_ESSAIS = 3
 
 # Le 30/09, « Hey, are you lost? » adressé à Leila (15 ans) est devenu « Hé, tu es
 # perdu ? » : le traducteur ne voyait que les répliques. Le Studio sait qui joue et qui
 # parle à qui (fiches des personnages, scénario plan par plan) : il le lui donne.
 SOUS_TITRES_CONTEXTE = (
-    "Contexte du film, pour accorder genre, nombre et tutoiement selon qui parle à qui "
-    "(ne pas le traduire, ne pas le rendre) :\n%s\n\n")
+    "Context of the film, to get gender, number and the familiar or formal form of address right, according to "
+    "who speaks to whom (do not translate it, do not return it):\n%s\n\n")
 CONTEXTE_TRAVAUX_MAX = 60     # fiches lues en remontant la filiation d'un film
 CONTEXTE_PLAN_CAR = 600       # un plan de scénario, au plus
 CONTEXTE_CAR = 6000           # tout le contexte, au plus
@@ -10001,7 +10002,10 @@ async def _decor_du_texte(plans: list, dedans: str = "", qwen: bool = False, deb
     `qwen` (1 bis, 15/10, /video-h3/lieu) : la plaque est dessinée par Qwen-Image 2.1 sur une toile vide (_QWEN_OU),
     jamais par l'image du routeur, puis jugée (consigne_plaque) ; refusée PLAQUE_ESSAIS fois, ou Qwen refusé (carte
     prise) : pas de fiche. `dedans` : le lieu d'intérieur des plans, qui nomme aussi la fiche (« the lighthouse
-    tower », le nom que les plans écrivent ; jamais un alias)."""
+    tower », le nom que les plans écrivent ; jamais un alias). Les plaques refusées ou non jugées sont gardées (lot 8,
+    20/10) : dans refusees/ de la fiche, ou, sans fiche, dans un dossier daté que la réponse nomme (`refusees`)."""
+    essais = []   # les plaques refusées ou non jugées, gardées même si la suite échoue
+    nom = ""
     try:
         lu = video_h3.lire_decor_du_texte(await _chat_du_studio(
             video_h3.consigne_decor_du_texte([p["image_paroles"] for p in plans], dedans, debut_seul),
@@ -10009,29 +10013,42 @@ async def _decor_du_texte(plans: list, dedans: str = "", qwen: bool = False, deb
             modele=video_h3.MODELE_JUGE))
         if lu is None:
             return {"fiche": None, "pourquoi": "le scénario change de lieu"}
+        nom = re.sub(r"^inside\s+", "", dedans)[:video_h3.FICHE_NOM_MAX] if dedans else lu["nom"]
         note = {}
         if qwen:
-            vue, note = await _plaque_qwen(lu["description"], dedans)
+            vue, note = await _plaque_qwen(lu["description"], dedans, essais)
             if vue is None:
-                return dict({"fiche": None}, **note)
+                return dict({"fiche": None}, **note, **_plaques_sans_fiche(nom, essais))
         else:
             # La vue d'ensemble seule (03/10 : les vues d'autres côtés étaient fausses, règle des 180°).
             vue = await _image_redemandee(video_h3.demandes_decor_du_texte(lu["description"]))
-        nom = re.sub(r"^inside\s+", "", dedans)[:video_h3.FICHE_NOM_MAX] if dedans else lu["nom"]
         fiche = video_h3.fiche_creer(nom, lu["description"], "decor")
         video_h3.fiche_poser_image(fiche["id"], video_h3.ANGLE_DEPART, vue)
     except (ValueError, HTTPException) as exc:
-        return {"fiche": None, "pourquoi": str(getattr(exc, "detail", exc))}
+        return dict({"fiche": None, "pourquoi": str(getattr(exc, "detail", exc))}, **_plaques_sans_fiche(nom, essais))
+    for e in essais:
+        ligne = {"vue": "plaque", "essai": e["essai"], "graine": None, "moteur": "maison"}
+        ligne["refusee"] = video_h3.fiche_garder_refusee(fiche["id"], "plaque", e["essai"], None, e["image"],
+                                                         non_juge="muet" in e)
+        video_h3.fiche_noter_verdict(fiche["id"], dict(ligne, ok=False, **{k: e[k] for k in ("fautes", "muet")
+                                                                            if k in e}))
     return dict({"fiche": fiche["id"], "nom": nom}, **note)
 
 
-async def _plaque_qwen(description: str, dedans: str) -> tuple:
+def _plaques_sans_fiche(nom: str, essais: list) -> dict:
+    """Lot 8 : {refusees: dossier} quand des plaques ont été dessinées sans qu'une fiche les reçoive ; {} sinon."""
+    return {"refusees": str(video_h3.plaques_refusees_garder(nom, essais))} if essais else {}
+
+
+async def _plaque_qwen(description: str, dedans: str, essais: list = None) -> tuple:
     """(data-URI ou None, note) : la plaque vide d'un lieu par Qwen sur toile vide, jugée ; la note dit les fautes de
     chaque dessin (`plaques`), `juge_muet` (la plaque reste sans avis) ou `pourquoi` (refusée). HTTPException si Qwen
-    ne dessine pas (503 : carte prise) : jamais de repli sur l'image du routeur."""
+    ne dessine pas (503 : carte prise) : jamais de repli sur l'image du routeur. `essais` (lot 8) : reçoit chaque
+    plaque refusée {essai, image, fautes} ou non jugée {essai, image, muet}, pour qu'elle soit gardée."""
+    essais = [] if essais is None else essais
     base, refs, texte = retouche_qwen.depuis_demande_image(video_h3.demandes_decor_du_texte(description))
     plaques = []
-    for _n in range(PLAQUE_ESSAIS):
+    for n in range(1, PLAQUE_ESSAIS + 1):
         vue = "data:image/png;base64," + base64.b64encode(
             await _qwen_image(base, refs, texte, toile_seule=True)).decode()
         try:
@@ -10039,9 +10056,13 @@ async def _plaque_qwen(description: str, dedans: str) -> tuple:
                 video_h3.consigne_plaque(description, dedans), "le contrôle de la plaque", images=[vue],
                 modele=video_h3.MODELE_JUGE))
         except (HTTPException, ValueError) as exc:
-            log.warning("contrôle de la plaque muet : %s", getattr(exc, "detail", exc))
+            detail = str(getattr(exc, "detail", None) or exc)
+            log.warning("contrôle de la plaque muet : %s", detail)
+            essais.append({"essai": n, "image": vue, "muet": detail})
             return vue, {"plaques": plaques, "juge_muet": True}
         plaques.append(fautes)
+        if fautes:
+            essais.append({"essai": n, "image": vue, "fautes": fautes})
         if not fautes:
             return vue, {"plaques": plaques}
     return None, {"plaques": plaques, "pourquoi": "plaque refusée %d fois par le juge : %s"

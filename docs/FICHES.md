@@ -62,3 +62,32 @@ Une image choisie à la main se pose sans dessin ni juge :
     `pied_face`, `pied_trois_quarts`.
   - La photo se pose avant ses vues.
 - `DELETE /video-h3/fiches/{fid}/tenue/{vue}?tenue=…` retire une vue. Retirer la photo emporte aussi toutes ses vues.
+
+## Consignes en anglais
+
+Décision du propriétaire (20/10) : « le llm fonctionne mieux en anglais qu'en français ». Toute consigne qu'une fiche
+ou un lieu envoie à un modèle est donc en anglais. Cela vaut pour l'image (objet, objet à vues, pose, personne,
+planche, photo et vues de tenue, plaque et vue d'un décor), pour le juge et pour le chat (lieu, sous-titres).
+
+- **Ce qui reste en français** : les textes affichés au propriétaire sur la page, les sous-titres demandés au chat, et
+  les descriptions écrites par l'utilisateur.
+- **Garde-fou** : le test `test_lot8_les_consignes_envoyees_aux_modeles_sont_en_anglais` construit chaque consigne
+  avec une description anglaise. Il refuse tout mot-témoin français et tout accent. Une réplique citée entre « »
+  n'est pas vérifiée.
+- **Animal** : un animal est une fiche « objet » à vues, sans champ à part. Sa planche dit, sous condition : « If the
+  object is an animal: exactly four views of the same animal, each whole from ears to hooves, the second a strict
+  side profile of its whole flank. »
+- **Pas encore fait** : les images de départ, de coupe et de fin d'un film (`demande_image`) sont encore en
+  français. Elles sont prévues au lot 9, avant tout plan H3.
+
+## Plaque d'un lieu refusée ou non jugée
+
+`POST /video-h3/lieu` dessine la plaque, puis la fait juger, avec 2 essais. Une plaque refusée ou non jugée n'est
+jamais perdue :
+
+- **Avec une fiche du lieu** : la plaque va dans `refusees/` de la fiche (vue `plaque`, `plaque_e<n>[_nonjuge].png`),
+  et sa ligne dans `juge.jsonl` (fautes, ou motif du juge muet).
+- **Sans fiche** (refusée à chaque essai, ou arrêt) : elle va dans un dossier daté,
+  `config/h3-plaques-refusees/<date>-<hex>/`, avec son propre `juge.jsonl`. La réponse nomme ce dossier dans
+  `refusees`.
+- La fiche du lieu garde le nom anglais que le chat lui donne (décision du propriétaire, 20/10).
