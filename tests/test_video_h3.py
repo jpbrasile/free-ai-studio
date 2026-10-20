@@ -12524,3 +12524,49 @@ def test_lot5_les_refusees_d_une_fiche_se_listent_avec_leurs_fautes(h3, monkeypa
     assert '"refusées (" + f.refusees + ")"' in lien and '"/refusees"' in lien and "imageParRoute(" in lien
     assert "x.fautes" in lien
     assert "dessinerRefusees(f)" in page[page.index("function dessinerFiche("):page.index("function dessinerVoix(")]
+
+
+# --- Lot 7 (dsh3-09, 20/10) : la jument perdue sur un 429 du juge ; l'image d'une fiche objet posée par la route ---
+
+def test_lot7_un_essai_non_juge_est_garde_dans_refusees_et_jamais_pose(h3, monkeypatch):
+    """La jument du 20/10 : Qwen a dessiné, Groq a rendu 429, le dessin s'est perdu. Juge muet, en 429 ou illisible :
+    le dessin est gardé dans refusees/<vue>_e<n>_g<graine>_nonjuge.<ext>, son chemin dans la ligne de juge.jsonl ;
+    rien n'est posé, l'arrêt reste net. La liste des refusées le dit non jugé, avec le motif."""
+    v, c = h3.video_h3, client(h3)
+    fid = c.post("/video-h3/fiches", headers=CLE, json={
+        "nom": "la jument blanche", "description": "a white mare with a long silver mane, a light brown leather saddle",
+        "genre": "objet", "vues": True}).json()["id"]
+    dossier = v.DOSSIER_FICHES / fid
+    appels, _j = _moteurs_prets(h3, monkeypatch, [h3.HTTPException(429, "Groq a refusé le juge pour quota (HTTP 429).")])
+    r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"})
+    assert r.status_code == 429 and "rien n'est posé" in r.json()["detail"] and len(appels) == 1, r.text
+    graine = appels[0][6]["graine"]
+    nom = "face_e1_g%d_nonjuge.png" % graine
+    assert [p.name for p in (dossier / "refusees").iterdir()] == [nom]
+    assert (dossier / "refusees" / nom).read_bytes() == base64.b64decode(PNG)
+    ligne = json.loads((dossier / "juge.jsonl").read_text("utf-8").splitlines()[-1])
+    assert ligne["refusee"] == "refusees/" + nom and ligne["ok"] is False and "429" in ligne["muet"]
+    assert "face" not in v.fiche_lire(fid)["images"]
+    liste = c.get(f"/video-h3/fiches/{fid}/refusees", headers=CLE).json()["refusees"]
+    assert [(x["nom"], x["fautes"]) for x in liste] == [(nom, None)] and "429" in liste[0]["muet"]
+    assert c.get(f"/video-h3/fiches/{fid}/refusees/{nom}", headers=CLE).status_code == 200
+    # juge muet (503) puis réponse illisible : gardés de même, un fichier par essai
+    for juge in ([], ["pas du JSON"]):
+        appels, _j = _moteurs_prets(h3, monkeypatch, juge)
+        assert c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"ou": "maison"}).status_code >= 500
+        assert (dossier / "refusees" / ("face_e1_g%d_nonjuge.png" % appels[0][6]["graine"])).is_file()
+    assert len(list((dossier / "refusees").iterdir())) == 3 and "face" not in v.fiche_lire(fid)["images"]
+    lien = v.PAGE_HTML[v.PAGE_HTML.index("function dessinerRefusees("):]
+    assert "x.muet" in lien[:lien.index("\n}\n")]
+
+
+def test_lot7_l_image_d_une_fiche_objet_se_pose_par_la_route(h3, monkeypatch):
+    """L'image choisie à l'œil (planche du banc) se pose par POST …/images/face {image}, comme pour une personne :
+    sans dessin ni juge, sur une fiche objet à vues."""
+    v, c = h3.video_h3, client(h3)
+    fid = c.post("/video-h3/fiches", headers=CLE, json={"nom": "la jument blanche", "description": "a white mare",
+                                                         "genre": "objet", "vues": True}).json()["id"]
+    appels, jugés = _moteurs_prets(h3, monkeypatch, [])
+    r = c.post(f"/video-h3/fiches/{fid}/images/face", headers=CLE, json={"image": "data:image/png;base64," + PNG})
+    assert r.status_code == 200 and appels == [] and jugés == [], r.text
+    assert (v.DOSSIER_FICHES / fid / v.fiche_lire(fid)["images"]["face"]).read_bytes() == base64.b64decode(PNG)

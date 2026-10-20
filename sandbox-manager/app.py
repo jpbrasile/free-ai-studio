@@ -7505,7 +7505,8 @@ async def _image_de_fiche(demande: dict, ou: str, genre: str, attendu: dict, por
         except (HTTPException, ValueError) as exc:
             detail = getattr(exc, "detail", None) or str(exc)
             log.warning("contrôle de l'image de fiche muet : %s", detail)
-            if fid:
+            if fid:   # lot 7 : le dessin non jugé gardé pour le propriétaire (la jument perdue sur un 429), jamais posé
+                ligne["refusee"] = video_h3.fiche_garder_refusee(fid, vue or "fiche", n, graine, image, non_juge=True)
                 video_h3.fiche_noter_verdict(fid, dict(ligne, muet=detail, ok=False))
             raise HTTPException(getattr(exc, "status_code", 502),
                                 "Juge muet à l'essai %d (%s) : rien n'est posé." % (n, detail)) from exc

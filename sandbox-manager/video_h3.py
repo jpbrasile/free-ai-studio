@@ -1943,15 +1943,17 @@ def lire_juge_fiche(reponse: str, genre: str, attendu: dict) -> tuple:
     return fautes, {c: d[c] for c in cles}
 
 
-def fiche_garder_refusee(fid, vue: str, essai: int, graine, image: str) -> str:
+def fiche_garder_refusee(fid, vue: str, essai: int, graine, image: str, non_juge: bool = False) -> str:
     """Lot 4 (20/10, le propriétaire veut voir les images refusées) : l'essai refusé gardé dans refusees/ de la fiche,
-    jamais posé comme vue ; rend son chemin relatif au dossier de la fiche. Sans graine (routeur), l'heure."""
+    jamais posé comme vue ; rend son chemin relatif au dossier de la fiche. Sans graine (routeur), l'heure.
+    `non_juge` (lot 7) : le juge s'est tu (429, muet, illisible), le nom finit par « _nonjuge »."""
     octets = base64.b64decode(_image(image, "Image refusée"))
     ext = next(e for debut, e in _EXTENSIONS.items() if octets.startswith(debut))
     dossier = _dossier_fiche(fid) / "refusees"
     dossier.mkdir(exist_ok=True)
-    nom = "%s_e%d_%s%s" % (vue, essai, "g%d" % graine if graine is not None else
-                           time.strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(2).hex(), ext)
+    nom = "%s_e%d_%s%s%s" % (vue, essai, "g%d" % graine if graine is not None else
+                             time.strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(2).hex(),
+                             "_nonjuge" if non_juge else "", ext)
     (dossier / nom).write_bytes(octets)
     return "refusees/" + nom
 
@@ -1961,7 +1963,8 @@ _NOM_REFUSEE = re.compile(r"[A-Za-z0-9_-]+\.(png|jpg|webp)")
 
 def fiche_refusees(fid) -> list:
     """Lot 5 (20/10) : les fichiers de refusees/, par nom, chacun avec la ligne de juge.jsonl qui l'a refusé (vue,
-    essai, graine, moteur, fautes, le) ; un fichier sans ligne garde des fautes inconnues (None)."""
+    essai, graine, moteur, fautes, le ; muet : le motif d'un essai non jugé, lot 7) ; un fichier sans ligne garde des
+    fautes inconnues (None)."""
     dossier = _dossier_fiche(fid)
     fiche_lire(fid)
     lignes = {}
@@ -1979,7 +1982,7 @@ def fiche_refusees(fid) -> list:
             continue
         ligne = lignes.get("refusees/" + f.name, {})
         refusees.append({"nom": f.name, "fautes": ligne.get("fautes"),
-                         **{k: ligne.get(k) for k in ("vue", "essai", "graine", "moteur", "le")}})
+                         **{k: ligne.get(k) for k in ("vue", "essai", "graine", "moteur", "le", "muet")}})
     return refusees
 
 
@@ -8675,7 +8678,8 @@ function dessinerRefusees(f){
       const note = document.createElement("p");
       note.className = "note";
       note.textContent = x.nom + (x.moteur ? " · " + x.moteur : "") + (x.le ? " · " + x.le : "") + " : "
-        + (x.fautes ? x.fautes.join(", ") : "fautes inconnues (aucune ligne du juge)");
+        + (x.fautes ? x.fautes.join(", ") : x.muet ? "non jugé (" + x.muet + ")"
+           : "fautes inconnues (aucune ligne du juge)");
       cas.appendChild(note);
       liste.appendChild(cas);
       imageParRoute("/video-h3/fiches/" + f.id + "/refusees/" + encodeURIComponent(x.nom), x.nom)
