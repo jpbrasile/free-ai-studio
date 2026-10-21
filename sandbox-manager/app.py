@@ -10002,7 +10002,8 @@ async def _decor_du_texte(plans: list, dedans: str = "", qwen: bool = False, deb
     `qwen` (1 bis, 15/10, /video-h3/lieu) : la plaque est dessinée par Qwen-Image 2.1 sur une toile vide (_QWEN_OU),
     jamais par l'image du routeur, puis jugée (consigne_plaque) ; refusée PLAQUE_ESSAIS fois, ou Qwen refusé (carte
     prise) : pas de fiche. `dedans` : le lieu d'intérieur des plans, qui nomme aussi la fiche (« the lighthouse
-    tower », le nom que les plans écrivent ; jamais un alias). Les plaques refusées ou non jugées sont gardées (lot 8,
+    tower interior » depuis le lot 12 b : distinct du dehors du même bâtiment). Un nom déjà pris : {fiche: None,
+    pourquoi, deja: {id, nom}}, avant tout dessin. Les plaques refusées ou non jugées sont gardées (lot 8,
     20/10) : dans refusees/ de la fiche, ou, sans fiche, dans un dossier daté que la réponse nomme (`refusees`)."""
     essais = []   # les plaques refusées ou non jugées, gardées même si la suite échoue
     nom = description = ""
@@ -10013,7 +10014,11 @@ async def _decor_du_texte(plans: list, dedans: str = "", qwen: bool = False, deb
             modele=video_h3.MODELE_JUGE))
         if lu is None:
             return {"fiche": None, "pourquoi": "le scénario change de lieu"}
-        nom = re.sub(r"^inside\s+", "", dedans)[:video_h3.FICHE_NOM_MAX] if dedans else lu["nom"]
+        nom = video_h3.nom_du_lieu_dedans(dedans) if dedans else lu["nom"]
+        deja = video_h3.fiche_du_nom_pris(nom)
+        if deja:   # lot 12 (b) : vu avant de dessiner, ni GPU ni plaque ; film_auto reprend `deja` comme lieu
+            pris = video_h3.NomDeFichePris(deja)
+            return {"fiche": None, "pourquoi": str(pris), "deja": pris.deja}
         description = lu["description"]
         note = {}
         if qwen:
@@ -10660,6 +10665,8 @@ def _fiche_publique(fiche: dict, avec_images: bool = True) -> dict:
 def _fiche_ou_400(action):
     try:
         return action()
+    except video_h3.NomDeFichePris as exc:   # lot 12 (b)
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(404 if "inconnue" in str(exc) else 400, str(exc)) from exc
 

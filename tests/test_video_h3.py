@@ -676,8 +676,8 @@ def _maitre_reel(h3, monkeypatch, tmp_path, film, etiquette, retouches=None, car
                  for n, a, e in zip(nums, ambiances, enchainements)]
     plans = [(retouches or {}).get(k, lambda p: p)(p) for k, p in enumerate(plans, 1)]
     fiches = []
-    for f in reel["fiches"]:
-        fiches.append(v.fiche_creer(f["nom"], "x")["id"])
+    for f in reel["fiches"]:   # lot 12 (b) : appelé deux fois dans un test, la fiche déjà faite est reprise
+        fiches.append((v.fiche_du_nom_pris(f["nom"]) or v.fiche_creer(f["nom"], "x"))["id"])
         v.fiche_poser_image(fiches[-1], "face", PNG)
     # Point 5 (09/10) : /maitre fait la carte de chaque objet requis avant le clip ; le maître les a donc (la fixture
     # ne garde pas les débuts : tout objet nommé y est requis). `cartes=False` : un maître d'avant le point 5.
@@ -3375,7 +3375,7 @@ def _tournage_juge(h3, monkeypatch, tmp_path, ou, fautifs, muets=()):
     v.poids_noter(True)
     monkeypatch.setattr(h3, "modal_configured", lambda: True)
     monkeypatch.setattr(h3, "_h3_peut", lambda ou, demande=None: None)
-    fid = v.fiche_creer("Zib", "x")["id"]
+    fid = (v.fiche_du_nom_pris("Zib") or v.fiche_creer("Zib", "x"))["id"]   # lot 12 (b) : appelé deux fois
     v.fiche_poser_image(fid, "face", PNG)
     tournes, juges = [], []
 
@@ -5245,7 +5245,10 @@ def test_4_le_plan_coupe_part_de_son_image_et_les_fiches_donnent_les_voix(h3, mo
     assert "MiniMaxH3AddGuide" in plan["demande"]["classes"]
     # Sans image de départ, rien n'est épinglé.
     assert "11" not in v.preparer(dict(p0, depart_reference=None))["demande"]["graphe"]
-    # Des fiches sans photo : l'image seule, et les fiches donnent les voix.
+    # Des fiches sans photo : l'image seule, et les fiches donnent les voix (lot 12 b : les premières ôtées, un nom
+    # ne se double plus).
+    v.fiche_supprimer(lea)
+    v.fiche_supprimer(james)
     lea, james = v.fiche_creer("Léa", "x")["id"], v.fiche_creer("James", "y")["id"]
     corps = {"fiches": [lea, james], "langues": {james: "English"}, "langue": "French", "longueur": 124}
     p0 = h3._scenario_prepare(corps, plans[:1])[2][0]["payload"]
@@ -5748,8 +5751,10 @@ def test_la_duree_du_plan_suit_le_plan(h3):
     assert v.plans_a_reprendre(plans, plans) == [0]
 
 
-def test_le_scenario_tourne_chaque_plan_a_sa_duree(sandbox):
+def test_le_scenario_tourne_chaque_plan_a_sa_duree(sandbox, monkeypatch, tmp_path):
     app = sandbox
+    # Lot 12 (b) : ses fiches dans son dossier ; celui de `sandbox` est partagé, une « Léa » d'un voisin y restait.
+    monkeypatch.setattr(app.video_h3, "DOSSIER_FICHES", tmp_path / "h3-fiches")
     lea = app.video_h3.fiche_creer("Léa", "x")["id"]
     app.video_h3.fiche_poser_image(lea, "face", PNG)
     plans = app.video_h3.verifier_plans([{"image_paroles": "Léa marche.", "ambiance": ""},
@@ -6645,9 +6650,9 @@ def test_la_regle_4_accepte_la_voix_clonee_et_compte_les_langues(h3):
     assert x["ok"] is False and "4 voix (une par personnage et par langue)" in x["pourquoi"]
 
 
-def _fiche_qui_parle(h3, source="generee", langue="French"):
+def _fiche_qui_parle(h3, source="generee", langue="French", nom="Leila"):
     v = h3.video_h3
-    fid = v.fiche_creer("Leila", "x")["id"]
+    fid = v.fiche_creer(nom, "x")["id"]
     v.fiche_poser_voix(fid, WAV, 4.0, source, langue)
     return fid
 
@@ -6681,7 +6686,7 @@ def test_la_voix_dans_une_autre_langue_se_demande_et_se_refuse_avant_de_louer(h3
     d = json.loads(base64.b64decode(re.search(r'"([A-Za-z0-9+/=]{40,})"', lance[0][3]).group(1)))
     assert d["texte_reference"] == v.PHRASE_VOIX["French"] and d["texte"] == v.PHRASE_VOIX["English"]
     # Un exemple téléversé : son texte vient de l'écoute ; sans écoute, rien n'est loué.
-    autre = _fiche_qui_parle(h3, "exemple", "English")
+    autre = _fiche_qui_parle(h3, "exemple", "English", nom="Nadia")   # lot 12 (b) : un 2e nom
     monkeypatch.setattr(h3, "_transcrire_voix", lambda octets: None)
     r = c.post(f"/video-h3/fiches/{autre}/voix/langue", headers=CLE, json={"langue": "French"})
     assert r.status_code == 503 and len(lance) == 1
@@ -10141,8 +10146,8 @@ GARDIEN = "le vieux gardien de phare"
 def _fiches_09cb(v):
     """Les 5 fiches du maître 95d1c09d, recréées dans le dossier du test (même nom, genre, étiquette)."""
     ids = []
-    for f in FILM_09CB["fiches"]:
-        neuve = v.fiche_creer(f["nom"], f["nom"], f["genre"] or "personne")
+    for f in FILM_09CB["fiches"]:   # lot 12 (b) : appelé plusieurs fois dans un test, la fiche est reprise
+        neuve = v.fiche_du_nom_pris(f["nom"]) or v.fiche_creer(f["nom"], f["nom"], f["genre"] or "personne")
         v.fiche_poser_etiquette(neuve["id"], f["etiquette_h3"])
         ids.append(neuve["id"])
     return ids
@@ -10942,7 +10947,8 @@ def test_w6_une_suite_qui_re_pose_son_depart_est_vue(h3):
 def _decoupe_8348(h3, monkeypatch, reponses, vus, chemin="plans", fiche=False, dit=""):
     _faux_chat(monkeypatch, h3, {"le découpage en plans": [json.dumps(r, ensure_ascii=False) for r in reponses],
                                  "le contrôle de continuité": '{"etats": [], "problemes": []}'}, vus)
-    fiches = {"fiches": [h3.video_h3.fiche_creer(GARDIEN_8348, "x")["id"]]} if fiche else {}
+    v = h3.video_h3   # lot 12 (b) : appelé deux fois dans un test, la fiche est reprise
+    fiches = {"fiches": [(v.fiche_du_nom_pris(GARDIEN_8348) or v.fiche_creer(GARDIEN_8348, "x"))["id"]]} if fiche else {}
     return client(h3).post("/video-h3/scenario/decouper", headers=CLE, json=dict(
         {"scenario": "Un vieux gardien de phare monte l'escalier en colimaçon avec une lanterne." + dit},
         **({"chemin": chemin} if chemin else {}), **fiches))
@@ -11763,7 +11769,7 @@ def test_1bis_la_fiche_lieu_est_une_plaque_qwen_d_interieur_au_nom_des_plans(h3,
     assert r.status_code == 200, r.text
     d = r.json()
     fiche = v.fiche_lire(d["fiche"])
-    assert fiche["genre"] == "decor" and fiche["nom"] == d["nom"] == "the lighthouse tower"   # jamais un alias
+    assert fiche["genre"] == "decor" and fiche["nom"] == d["nom"] == "the lighthouse tower interior"   # lot 12 (b)
     assert v.fiche_lieu_image(d["fiche"]) and d["plaques"] == [["A man stands by the stairs."], []]
     # Qwen sur toile vide, sur la carte d'ici, deux dessins ; le juge voit la plaque, il sait le dedans
     assert [(refs, ou) for refs, _t, ou in dessins] == [([], "maison")] * 2
@@ -11815,7 +11821,7 @@ def test_1bis_la_plaque_sans_photo_part_vraiment_sur_la_carte_d_ici(h3, monkeypa
     monkeypatch.setattr(h3, "_chat_du_studio", chat)
     d = client(h3).post("/video-h3/lieu", headers=CLE,
                         json={"plans": PLANS_PHARE, "dedans": DEDANS_PHARE, "ou": "maison"}).json()
-    assert d["fiche"] and d["nom"] == "the lighthouse tower" and len(ici) == 1
+    assert d["fiche"] and d["nom"] == "the lighthouse tower interior" and len(ici) == 1
     rq = h3.retouche_qwen
     g = rq.demande(base64.b64decode(PNG), [], "x", toile_seule=True)
     assert g["refs"] == {} and "images.image_2" not in g["graphe"]["40"]["inputs"]
@@ -12066,7 +12072,9 @@ def test_f_la_plaque_ne_lit_que_le_premier_plan_du_lieu(h3, monkeypatch):
     assert "only what is in view at the start of the shot; nothing the camera reveals later, nothing brought in " \
            "later" in consigne
     vus.clear()
-    assert client(h3).post("/video-h3/lieu", headers=CLE, json=dict(corps, plans=plans[:1])).json()["fiche"]
+    # Lot 12 (b) : même dedans, même nom ; la fiche faite est rendue (`deja`), la consigne a été lue avant.
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json=dict(corps, plans=plans[:1])).json()
+    assert d["fiche"] is None and d["deja"]["nom"] == "the lighthouse tower interior"
     assert vus[0][1] == v.consigne_decor_du_texte([plans[0]["image_paroles"]], DEDANS_PHARE)
     assert "nothing the camera reveals later" not in vus[0][1]
 
@@ -12586,7 +12594,9 @@ def test_lot8_une_plaque_refusee_ou_non_jugee_est_gardee(h3, monkeypatch):
     liste = v.fiche_refusees(d["fiche"])
     assert len(liste) == 1 and liste[0]["fautes"] == ["A man stands by the stairs."] and liste[0]["vue"] == "plaque"
     assert liste[0]["nom"].startswith("plaque_e1_") and liste[0]["essai"] == 1
-    # refusée deux fois : aucune fiche, les deux plaques dans un dossier daté
+    # refusée deux fois : aucune fiche, les deux plaques dans un dossier daté (lot 12 b : la 1re fiche ôtée, son nom
+    # « the old tower » serait sinon repris avant tout dessin)
+    v.fiche_supprimer(d["fiche"])
     avant = len(v.fiches_liste())
     _plaque_prete(h3, monkeypatch, [_non("A man stands by the stairs."), _non("The sky shows.")])
     d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
@@ -12793,3 +12803,85 @@ def test_lot11_dehors_le_lieu_ne_garde_que_ce_que_le_script_nomme(h3):
         assert ajout in consigne.split("NOTHING the script does not name")[1].split(".")[0]
     # Dedans, la règle des meubles reste (03/10, « le fauteuil se balade ») ; la forme précise d'un élément nommé aussi.
     assert "EVERY piece of furniture" in consigne and "water jets" in consigne
+
+
+# Lot 12 (propriétaire, 21/10) : la description d'un lieu écrite par le chat disait encore ce qui est absent, malgré le
+# lot 11 ; ces noms partaient à Qwen (« benches », « signs »). Les deux vraies descriptions du 20-21/10 :
+_FONTAINE_JARDIN = (
+    "An open garden at the foot of a white marble castle with round towers and slender pointed spires in the "
+    "background. A central stone fountain dominates the foreground: a round basin of clear water, a broad stone rim "
+    "(wide enough to sit on) at ground level, and a carved stone spout in the center. Blossoming trees surround the "
+    "area, their fresh spring blooms and green grass covering the ground. To the left and right of the fountain, grass "
+    "and blossoms extend to the frame's edges, with no additional objects or furniture. Light comes from the east, "
+    "casting subtle shadows.")
+_MAISON_NOIRE = (
+    "The place is a small black stone house on a grassy hill, viewed from the front. The house has a wooden door "
+    "centered on its front wall, with a tall red-rose bush growing beside it, dense enough for a seated person to "
+    "crouch beneath (height around 1.2 meters). The door is rectangular, stained dark brown, with no handle visible. "
+    "The left side of the house is bare except for a narrow strip of grass; the right side mirrors this, with no "
+    "additional structures. Bright daylight comes from the sun at midday, producing even, white light with no "
+    "directional bias. No benches, signs, or other features exist beyond the named elements.")
+
+
+def test_lot12_la_description_d_un_lieu_n_ecrit_plus_ce_qui_est_absent(h3):
+    v = h3.video_h3
+    maison = v.lire_decor_du_texte(json.dumps({"un_seul_lieu": True, "nom": "Black Stone House",
+                                               "description": _MAISON_NOIRE}))["description"]
+    assert "bench" not in maison and "sign" not in maison and "No " not in maison and " no " not in maison
+    assert "The door is rectangular, stained dark brown." in maison
+    assert "the right side mirrors this." in maison and "producing even, white light." in maison
+    assert "with a tall red-rose bush growing beside it, dense enough for a seated person to crouch beneath " \
+           "(height around 1.2 meters)." in maison
+    # Le décor d'après les images du film passe par le même lecteur ; Qwen reçoit le texte nettoyé.
+    fontaine = v.lire_decor_du_film(json.dumps({"nom": "Castle Garden Fountain", "description": _FONTAINE_JARDIN}))
+    assert "no additional" not in fontaine["description"]
+    assert "grass and blossoms extend to the frame's edges. Light comes from the east" in fontaine["description"]
+    assert "furniture" not in v.demandes_decor_du_texte(fontaine["description"])["prompt"].split(v.CADRE_DECOR)[0]
+    # Prudence : une phrase en « No … » qui nomme aussi ce qui est là est gardée entière.
+    assert v.sans_absences("A sofa stands left. No other furniture except the round table.") == \
+        "A sofa stands left. No other furniture except the round table."
+    assert v.sans_absences("There is no lamp. Nothing else stands there. A bench.") == "A bench."
+    # Revue dsh3-4a : une fin « with no … » qui nomme aussi ce qui est là n'est pas coupée.
+    assert v.sans_absences("A meadow with no trees but a single oak on the left.") == \
+        "A meadow with no trees but a single oak on the left."
+    # La règle des meubles (03/10) : « no other furniture » ne nomme rien de concret, elle reste ; une absence qui
+    # nomme des objets (benches, signs) part.
+    assert v.sans_absences("A sofa stands left. There is no other furniture.") == \
+        "A sofa stands left. There is no other furniture."
+    assert v.sans_absences("A sofa stands left. No benches, signs, or other features exist beyond the named "
+                           "elements.") == "A sofa stands left."
+
+
+# Lot 12 (b) (propriétaire, 21/10 : « règle le problème des noms anglais ») : l'intérieur « inside the black stone
+# house » donnait la fiche « black stone house », l'extérieur était « Black Stone House » : un alias dans le film.
+def test_lot12b_un_lieu_d_interieur_a_son_nom_et_aucun_nom_de_fiche_ne_se_double(h3, monkeypatch):
+    v = h3.video_h3
+    _autoriser(h3)
+    dehors = v.fiche_creer("Black Stone House", _MAISON_NOIRE, "decor")
+    assert v.cle_de_fiche("  The  Black stone HOUSE ") == v.cle_de_fiche("black stone house") == "black stone house"
+    assert v.nom_du_lieu_dedans("inside the black stone house") == "the black stone house interior"
+    avant = v.fiches_liste()
+    for genre in ("decor", "objet", "personne"):   # quel que soit le genre
+        with pytest.raises(v.NomDeFichePris) as exc:
+            v.fiche_creer("the Black  Stone house", "x", genre)
+        assert exc.value.deja == {"id": dehors["id"], "nom": "Black Stone House"}
+    r = client(h3).post("/video-h3/fiches", headers=CLE,
+                        json={"nom": "the Black Stone House", "description": "x", "genre": "decor"})
+    assert r.status_code == 409 and dehors["id"] in r.json()["detail"] and "« Black Stone House »" in r.json()["detail"]
+    assert v.fiches_liste() == avant   # les fiches déjà là ne sont pas touchées
+    # L'intérieur prend « interior » : deux noms distincts.
+    corps = {"plans": PLANS_PHARE, "dedans": "inside the black stone house", "ou": "maison"}
+    _vus, dessins = _plaque_prete(h3, monkeypatch, [_OUI])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+    assert d["fiche"] and d["nom"] == v.fiche_lire(d["fiche"])["nom"] == "the black stone house interior"
+    assert len(dessins) == 1
+    # Rejeu du même intérieur : la collision se voit AVANT de dessiner (ni GPU ni plaque), la fiche est rendue.
+    _vus, dessins = _plaque_prete(h3, monkeypatch, [_OUI])
+    d2 = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+    assert d2["fiche"] is None and d2["deja"] == {"id": d["fiche"], "nom": "the black stone house interior"}
+    assert d["fiche"] in d2["pourquoi"] and dessins == [] and "refusees" not in d2
+    # Un extérieur dont le chat redonne un nom déjà pris : de même.
+    vieille = v.fiche_creer("The Old Tower", PLAQUE_PHARE, "decor")
+    _vus, dessins = _plaque_prete(h3, monkeypatch, [_OUI])
+    d3 = client(h3).post("/video-h3/lieu", headers=CLE, json={"plans": PLANS_PHARE, "ou": "maison"}).json()
+    assert d3["fiche"] is None and d3["deja"] == {"id": vieille["id"], "nom": "The Old Tower"} and dessins == []

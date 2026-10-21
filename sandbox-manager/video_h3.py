@@ -1668,9 +1668,35 @@ def fiche_son_lieu(fid):
         return None
 
 
+# Lot 12 (b) (propriétaire, 21/10 : « règle le problème des noms anglais ») : « Black Stone House » (dehors) et
+# « black stone house » (le dedans sans « inside ») faisaient deux fiches, un alias dans le film. Une seule clé pour
+# fiche_creer et pour film_auto.fiche_du_nom : la casse, l'article en tête et les espaces n'y comptent pas.
+class NomDeFichePris(ValueError):
+    def __init__(self, deja: dict):
+        self.deja = {"id": deja["id"], "nom": deja["nom"]}
+        super().__init__("Une fiche porte déjà ce nom : « %s » (%s)." % (deja["nom"], deja["id"]))
+
+
+def cle_de_fiche(nom: str) -> str:
+    return " ".join(_ARTICLE_EN_TETE.sub("", " ".join(str(nom or "").split())).casefold().split())
+
+
+def fiche_du_nom_pris(nom: str):
+    """La fiche (tout genre) dont la clé est celle de `nom`, ou None."""
+    cle = cle_de_fiche(nom)
+    return next((f for f in fiches_liste() if cle_de_fiche(f["nom"]) == cle), None) if cle else None
+
+
+def nom_du_lieu_dedans(dedans: str) -> str:
+    """Le nom de la fiche d'un lieu d'intérieur : le dedans sans « inside », plus « interior » (lot 12 b) ;
+    « inside the lighthouse tower » → « the lighthouse tower interior », distinct du dehors du même bâtiment."""
+    suffixe = " interior"
+    return re.sub(r"^inside\s+", "", dedans)[:FICHE_NOM_MAX - len(suffixe)].rstrip() + suffixe
+
+
 def fiche_creer(nom: str, description: str, genre: str = "personne", vues: bool = False) -> dict:
     """`vues` (20/10, lot 2) : un objet dont l'image est la planche à vues (CONSIGNE_OBJET_VUES), comme un objet clef ;
-    la jument et le cheval du château blanc, jugés de profil."""
+    la jument et le cheval du château blanc, jugés de profil. NomDeFichePris si une fiche a déjà ce nom (lot 12 b)."""
     if genre not in GENRES_FICHE:
         raise ValueError("Une fiche est une personne, un objet, une pose ou un décor.")
     if vues and genre != "objet":
@@ -1685,6 +1711,9 @@ def fiche_creer(nom: str, description: str, genre: str = "personne", vues: bool 
                             "forme, couleur, matière." if genre == "objet" else
                             "le lieu : bâtiments, sol, éléments fixes, lumière." if genre == "decor" else
                             "ce que fait chaque main et ses doigts."))
+    deja = fiche_du_nom_pris(nom)
+    if deja:
+        raise NomDeFichePris(deja)
     fiche = {"id": os.urandom(6).hex(), "nom": nom, "description": description,
              "cree_le": time.strftime("%Y-%m-%d %H:%M:%S"), "images": {}}  # date-machine
     if genre != "personne":
@@ -1759,8 +1788,37 @@ def consigne_decor_du_film(nombre: int) -> str:
             % (nombre, COTES_DU_LIEU, DECOR_DESCRIPTION_MAX - 50))
 
 
+# Lot 12 (propriétaire, 21/10) : malgré le lot 11, la description d'un lieu disait encore ce qui est absent (« No
+# benches, signs, or other features exist… », maison noire ; « with no additional objects or furniture », fontaine) ;
+# ces noms partaient à Qwen, qui dessine ce qu'on lui nomme (h3-syntaxe). Le code retire ces phrases et ces fins de
+# phrase. Une phrase ou une fin qui nomme aussi ce qui est là (« except the round table », « but a single oak ») est
+# gardée entière. Revue dsh3-4a : « There is no other furniture », que la règle des meubles fait écrire dedans (03/10,
+# « le fauteuil se balade »), ne nomme rien de concret et reste ; « No benches, signs, or other features » part.
+_COUPURE_PHRASES = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\"])")
+_QUE_ABSENT = re.compile(r"^(?:No|Nothing|There (?:is|are) no|There's no)\b")
+_AUSSI_PRESENT = re.compile(r"\b(?:except|besides|apart from|other than|but|only)\b", re.I)
+_FIN_ABSENTE = re.compile(r"\s*,?\s*(?:and\s+)?(?:with\s+no\b|no\s+(?:additional|other)\b)[^.;!?,]*(?=[.!?]?$)")
+_ABSENT_GENERIQUE = re.compile(r"^(?:There is |There are )?no other (?:furniture|objects?|items?|features?)\b[^,]*\.?$",
+                               re.I)
+
+
+def sans_absences(description: str) -> str:
+    """La description sans ce qui n'est pas là : les phrases qui ne disent qu'une absence, et la fin « , with no … »
+    d'une phrase qui nomme d'abord ce qui est là."""
+    gardees = []
+    for phrase in _COUPURE_PHRASES.split(" ".join(str(description or "").split())):
+        if _ABSENT_GENERIQUE.match(phrase):
+            gardees.append(phrase)
+            continue
+        if _QUE_ABSENT.match(phrase) and not _AUSSI_PRESENT.search(phrase):
+            continue
+        gardees.append(_FIN_ABSENTE.sub(lambda m: m.group(0) if _AUSSI_PRESENT.search(m.group(0)) else "", phrase))
+    return " ".join(p for p in gardees if p)
+
+
 def lire_decor_du_film(reponse: str) -> dict:
-    """{nom, description} ; ValueError si illisible."""
+    """{nom, description} ; ValueError si illisible. La description perd ce qui n'est pas là (sans_absences, lot 12) :
+    c'est elle qui part à Qwen et sur la fiche."""
     t = str(reponse or "")
     debut, fin = t.find("{"), t.rfind("}")
     try:
@@ -1768,7 +1826,7 @@ def lire_decor_du_film(reponse: str) -> dict:
     except ValueError:
         d = None
     nom = " ".join(str((d or {}).get("nom") or "").split())[:FICHE_NOM_MAX] if isinstance(d, dict) else ""
-    description = " ".join(str((d or {}).get("description") or "").split()) if isinstance(d, dict) else ""
+    description = sans_absences(str((d or {}).get("description") or "")) if isinstance(d, dict) else ""
     if not nom or len(description) < 80:
         raise ValueError("La description du décor n'a pas pu être lue : rien n'est créé.")
     return {"nom": nom, "description": description[:DECOR_DESCRIPTION_MAX]}

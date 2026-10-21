@@ -107,3 +107,15 @@ jamais perdue :
   le sol, les murs et le ciel. Un côté sans élément nommé reste nu (herbe, mur, vue dégagée), et la description n'écrit
   jamais ce qui est absent. Avant, la consigne citait « statues, benches, lamps » en exemples : le chat avait meublé la
   fontaine d'un banc, d'un lion de bronze, d'une lanterne et d'une table. Dedans, la règle des meubles ne change pas.
+- **Aucune phrase d'absence (lot 12)** : `video_h3.sans_absences` retire de la description d'un lieu, avant Qwen et
+  avant la fiche, chaque phrase en No / Nothing / There is no / There are no, et chaque fin « with no … » ou
+  « no additional | other … ». Une phrase ou une fin qui nomme aussi ce qui est là (except, besides, apart from,
+  other than, but, only) reste entière. « There is no other furniture / objects / items / features », seule dans sa
+  phrase, reste aussi : elle ne nomme rien de concret, et la règle des meubles d'intérieur la demande.
+- **Un nom de fiche ne se double pas (lot 12)** : un lieu d'intérieur se nomme « <dedans sans inside> interior »
+  (« the lighthouse tower interior »), distinct du dehors du même bâtiment. `fiche_creer` refuse un nom dont la clé
+  (`video_h3.cle_de_fiche` : casse, article en tête et espaces ignorés) est celle d'une fiche existante, quel que
+  soit son genre. `POST /video-h3/fiches` rend alors 409, avec le nom et l'id de la fiche déjà là. `POST
+  /video-h3/lieu` le voit avant de dessiner, et rend `{fiche: null, pourquoi, deja: {id, nom}}`, sans GPU ni plaque.
+  Pour refaire un lieu sous le même nom, supprimer d'abord l'ancienne fiche. film_auto reprend `deja` comme lieu
+  (journal `lieu_repris`), et reprend un personnage par la même clé.

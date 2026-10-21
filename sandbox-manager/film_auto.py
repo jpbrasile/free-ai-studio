@@ -300,10 +300,11 @@ def lire_sequences(reponse: str, nombre: int) -> list:
 def fiche_du_nom(fiches: list, nom: str):
     """La fiche déjà faite qui porte ce nom : la plus complète (angles), puis la plus récente.
     04/10, « un autre film avec Leila » : Leila a sa fiche (4 angles) depuis le 28/09 ; en refaire
-    une changerait son visage. Et « Le phare » avait laissé sept Oscar, un par film."""
-    cle = " ".join(str(nom or "").split()).casefold()
-    memes = [f for f in fiches or [] if isinstance(f, dict) and f.get("id")
-             and " ".join(str(f.get("nom") or "").split()).casefold() == cle]
+    une changerait son visage. Et « Le phare » avait laissé sept Oscar, un par film. Lot 12 (b) : la clé de
+    fiche_creer (casse, article en tête, espaces), qui refuse sinon le nom (409) : « the Oscar » reprend « Oscar »."""
+    from video_h3 import cle_de_fiche
+    cle = cle_de_fiche(nom)
+    memes = [f for f in fiches or [] if isinstance(f, dict) and f.get("id") and cle_de_fiche(f.get("nom")) == cle]
     return max(memes, key=lambda f: (len(f.get("angles") or []), str(f.get("cree_le") or ""))) if memes else None
 
 
@@ -621,6 +622,12 @@ class Film:
                      **({"dedans": dedans[etiquette]} if dedans.get(etiquette) else {})}
             code, rendu = self.appel("POST", "/video-h3/lieu", corps)
             fid = rendu.get("fiche") if code == 200 and isinstance(rendu, dict) else None
+            deja = rendu.get("deja") if code == 200 and isinstance(rendu, dict) else None
+            if not fid and isinstance(deja, dict) and deja.get("id"):
+                # Lot 12 (b) : la fiche de ce lieu existe déjà (2e passage du même film) ; reprise, jamais absente.
+                fiches[etiquette] = deja["id"]
+                self.noter("lieu_repris", lieu=etiquette, fiche=deja["id"], nom=deja.get("nom"))
+                continue
             if not fid:
                 pourquoi = rendu.get("pourquoi") or rendu.get("detail") if isinstance(rendu, dict) else rendu
                 self.noter("lieu_absent", lieu=etiquette, code=code, pourquoi=str(pourquoi)[:300])

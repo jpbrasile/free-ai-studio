@@ -1956,3 +1956,46 @@ def test_1bis_une_fiche_par_lieu_et_le_lieu_dans_le_corps_du_plan(fa, tmp_path):
     etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="maitre")
     fa.Film(etat, tmp_path, studio, chat_lieux, dormir=lambda s: None).derouler()
     assert not [c for _m, c, _x in studio.appels if c == "/video-h3/lieu"]
+
+
+class StudioDuRejeu(StudioDesLieux):
+    """Lot 12 (b) : 2e passage du même film, la fiche de l'intérieur existe ; /lieu la rend dans `deja` sans dessiner."""
+
+    def __call__(self, methode, chemin, corps=None):
+        if chemin != "/video-h3/lieu" or not corps.get("dedans"):
+            return super().__call__(methode, chemin, corps)
+        self.appels.append((methode, chemin, json.loads(json.dumps(corps))))
+        return 200, {"fiche": None, "pourquoi": "une fiche porte déjà ce nom : « the lighthouse tower interior » "
+                                                "(d00000000001)",
+                     "deja": {"id": "d00000000001", "nom": "the lighthouse tower interior"}}
+
+
+def test_lot12b_au_rejeu_d_un_film_le_lieu_d_interieur_est_repris(fa, tmp_path):
+    """Lot 12 (b) (dsh3-4a, 21/10) : fiche_creer refuse un nom déjà pris ; au 2e passage d'un film, le lieu d'intérieur
+    est repris (« lieu_repris »), jamais absent : sans lui, le départ du plan 1 du phare sortait dehors (14/10)."""
+    def chat_lieux(consigne):
+        if "label of its place" in consigne:
+            return '{"lieux": ["phare", "quai", "phare"], "dedans": {"phare": "inside the lighthouse tower"}}'
+        return chat(consigne)
+    studio = StudioDuRejeu()
+    etat = fa.nouvel_etat("Oscar monte au phare.", essai=True, chemin="plans")
+    fa.Film(etat, tmp_path, studio, chat_lieux, dormir=lambda s: None).derouler()
+    assert etat["statut"] == "fini", etat["erreur"]
+    assert etat["fiches_lieux"] == {"phare": "d00000000001"}
+    lignes = {j["etape"]: j for j in etat["journal"]}
+    assert lignes["lieu_repris"]["lieu"] == "phare" and lignes["lieu_repris"]["fiche"] == "d00000000001"
+    assert lignes["lieu_repris"]["nom"] == "the lighthouse tower interior"
+    assert [j["lieu"] for j in etat["journal"] if j["etape"] == "lieu_absent"] == ["quai"]
+    plans = [x for _m, c, x in studio.appels if c == "/video-h3/plan"]
+    assert [p.get("lieu") for p in plans] == ["d00000000001", None, "d00000000001"]
+
+
+def test_lot12b_un_personnage_se_reprend_avec_la_cle_de_fiche_creer(fa):
+    """« the Oscar » reprend « Oscar » : la même clé que fiche_creer (casse, article en tête, espaces), sinon le
+    Studio rendrait 409 et le film s'arrêterait."""
+    import video_h3
+    fiches = [{"id": "a1", "nom": "Oscar"}, {"id": "b2", "nom": "The  Lighthouse Keeper"}]
+    assert fa.fiche_du_nom(fiches, "the  OSCAR")["id"] == "a1"
+    assert fa.fiche_du_nom(fiches, "lighthouse keeper")["id"] == "b2"
+    assert fa.fiche_du_nom(fiches, "Oscar's dog") is None
+    assert video_h3.cle_de_fiche("the  OSCAR") == video_h3.cle_de_fiche("Oscar")
