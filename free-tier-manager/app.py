@@ -4106,11 +4106,17 @@ async def chat_completions(request: Request, authorization: Optional[str] = Head
                 if (boost_state["session_spent_usd"] >= boost_state["session_cap_usd"] or
                     boost_state["total_spent_usd"] >= BOOST_TOTAL_BUDGET_USD):
                     boost_state["enabled"] = False
+            # Lot 14 (21/10) : openrouter/free tire un modele a chaque appel ; on dit lequel a servi.
+            modele_servi = parsed.get("model") if isinstance(parsed, dict) else None
+            if not (isinstance(modele_servi, str) and modele_servi.isascii() and modele_servi.isprintable()):
+                modele_servi = ""
+            log.info("Provider %s served model %s", name, modele_servi or "?")
             return JSONResponse(
                 content=parsed,
                 status_code=200,
                 headers={
                     "X-Free-AI-Provider": name,
+                    "X-Free-AI-Model": modele_servi,
                     "X-Free-AI-Secours": "oui" if bascule else "non",
                     "X-Free-AI-Mode": "boost" if boost_active() else "free",
                 },

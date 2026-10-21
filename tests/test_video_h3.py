@@ -856,10 +856,11 @@ class _FauxRouteur:
 
     async def post(self, url, headers=None, json=None, files=None, data=None):
         self.vu.update(url=url, headers=headers, json=json)
-        statut, corps = self.statut, self.corps
+        statut, corps, entetes = self.statut, self.corps, getattr(self, "entetes", {})
 
         class R:
             status_code = statut
+            headers = entetes   # lot 14 : les en-têtes du routeur (qui a répondu)
 
             def json(self):
                 return corps
@@ -11754,7 +11755,11 @@ def _plaque_prete(h3, monkeypatch, juges, qwen_panne=None):
 
     async def routeur(demande):
         raise AssertionError("la plaque ne passe jamais par l'image du routeur")
+
+    async def juge(consigne, images, quoi):   # lot 14 : le juge de plaque passe par Groq (_juge_vision)
+        return await chat(consigne, quoi, images)
     monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    monkeypatch.setattr(h3, "_juge_vision", juge)
     monkeypatch.setattr(h3, "_qwen_image", qwen)
     monkeypatch.setattr(h3, "_image_du_studio", routeur)
     return vus, dessins
@@ -11783,7 +11788,7 @@ def test_1bis_la_fiche_lieu_est_une_plaque_qwen_d_interieur_au_nom_des_plans(h3,
 
 def test_1bis_une_plaque_refusee_ou_sans_carte_ne_fait_pas_de_fiche(h3, monkeypatch):
     """Refusée deux fois, ou Qwen refusé (carte prise) : {fiche: None, pourquoi}, aucune fiche, jamais l'image du
-    routeur. Juge muet : la plaque reste."""
+    routeur. Juge muet : aucune fiche non plus (lot 14), un seul dessin, gardé."""
     v = h3.video_h3
     _autoriser(h3)
     avant = len(v.fiches_liste())
@@ -11798,7 +11803,8 @@ def test_1bis_une_plaque_refusee_ou_sans_carte_ne_fait_pas_de_fiche(h3, monkeypa
     assert len(v.fiches_liste()) == avant
     _vus, dessins = _plaque_prete(h3, monkeypatch, [])   # juge muet
     d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
-    assert d["fiche"] and d["juge_muet"] is True and len(dessins) == 1
+    assert d["fiche"] is None and d["juge_muet"] is True and len(dessins) == 1 and d["refusees"]
+    assert len(v.fiches_liste()) == avant
 
 
 def test_1bis_la_plaque_sans_photo_part_vraiment_sur_la_carte_d_ici(h3, monkeypatch):
@@ -11819,6 +11825,7 @@ def test_1bis_la_plaque_sans_photo_part_vraiment_sur_la_carte_d_ici(h3, monkeypa
             return json.dumps({"un_seul_lieu": True, "nom": "the old tower", "description": PLAQUE_PHARE})
         return juges.pop(0)
     monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    monkeypatch.setattr(h3, "_juge_vision", lambda consigne, images, quoi: chat(consigne, quoi, images))
     d = client(h3).post("/video-h3/lieu", headers=CLE,
                         json={"plans": PLANS_PHARE, "dedans": DEDANS_PHARE, "ou": "maison"}).json()
     assert d["fiche"] and d["nom"] == "the lighthouse tower interior" and len(ici) == 1
@@ -12053,6 +12060,7 @@ def _lieu_pret(h3, monkeypatch):
     async def qwen(base, refs, texte, toile_seule=False):
         return base64.b64decode(PNG)
     monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    monkeypatch.setattr(h3, "_juge_vision", lambda consigne, images, quoi: chat(consigne, quoi, images))
     monkeypatch.setattr(h3, "_qwen_image", qwen)
     return vus
 
@@ -12585,7 +12593,7 @@ def test_lot7_l_image_d_une_fiche_objet_se_pose_par_la_route(h3, monkeypatch):
 def test_lot8_une_plaque_refusee_ou_non_jugee_est_gardee(h3, monkeypatch):
     """Comme le lot 7 : une plaque refusée va dans refusees/ de la fiche du lieu, sa ligne dans juge.jsonl (fautes) ;
     refusée 2 fois, sans fiche, dans un dossier daté de h3-plaques-refusees/, que la réponse nomme, avec son journal.
-    Juge muet : la plaque reste posée (comme avant) et sa copie non jugée est gardée, le motif dans juge.jsonl."""
+    Juge muet (lot 14) : aucune fiche ; la plaque non jugée gardée dans un dossier daté, le motif dans juge.jsonl."""
     v = h3.video_h3
     _autoriser(h3)
     corps = {"plans": PLANS_PHARE, "ou": "maison"}
@@ -12607,12 +12615,13 @@ def test_lot8_une_plaque_refusee_ou_non_jugee_est_gardee(h3, monkeypatch):
     journal = [json.loads(x) for x in (dossier / "juge.jsonl").read_text("utf-8").splitlines()]
     assert [x["fautes"] for x in journal] == [["A man stands by the stairs."], ["The sky shows."]]
     assert journal[0]["nom"] == "the old tower" and all((dossier / x["refusee"]).is_file() for x in journal)
-    # juge muet : la plaque posée, sa copie non jugée gardée
+    # juge muet (lot 14) : aucune fiche, la plaque non jugée gardée dans un dossier daté
     _plaque_prete(h3, monkeypatch, [])
     d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
-    assert d["fiche"] and d["juge_muet"] is True and v.fiche_lieu_image(d["fiche"])
-    liste = v.fiche_refusees(d["fiche"])
-    assert len(liste) == 1 and liste[0]["nom"].endswith("_nonjuge.png") and "ne répond pas" in liste[0]["muet"]
+    assert d["fiche"] is None and d["juge_muet"] is True and len(v.fiches_liste()) == avant
+    journal = [json.loads(x) for x in (Path(d["refusees"]) / "juge.jsonl").read_text("utf-8").splitlines()]
+    assert len(journal) == 1 and journal[0]["refusee"].endswith("_nonjuge.png")
+    assert "ne répond pas" in journal[0]["muet"]
 
 
 # Lot 8 (propriétaire, 20/10 : « le llm fonctionne mieux en anglais qu'en français ») : tout texte envoyé à un modèle
@@ -12885,3 +12894,110 @@ def test_lot12b_un_lieu_d_interieur_a_son_nom_et_aucun_nom_de_fiche_ne_se_double
     _vus, dessins = _plaque_prete(h3, monkeypatch, [_OUI])
     d3 = client(h3).post("/video-h3/lieu", headers=CLE, json={"plans": PLANS_PHARE, "ou": "maison"}).json()
     assert d3["fiche"] is None and d3["deja"] == {"id": vieille["id"], "nom": "The Old Tower"} and dessins == []
+
+
+# Lot 14 (dsh3-4a, 21/10) : la forêt c6e0 « Oak Grove Hall » avait une cabane meublée (canapé, fauteuil, tapis) que le
+# script ne nomme pas. Cause : sans `dedans`, la consigne gardait la branche « Indoors, also EVERY piece of
+# furniture… ». Et le juge de plaque passait par le routeur (openrouter au hasard, en secours) : il l'a acceptée.
+_FORET_PLAN = [{"image_paroles": "Wide shot, daytime: a forest of tall oaks and beeches, crossed by a broad dirt path "
+                                 "wide enough for a horse at full gallop; nobody there.", "enchainement": "coupe"}]
+FORET_LOT14 = ("A forest of tall oaks and beeches in daylight, a broad dirt path running from the foreground into the "
+               "distance between the trunks; ferns on both sides.")
+
+
+def _plaque_groq(h3, monkeypatch, juges, decrit="openrouter cohere/north-mini-code:free"):
+    """La description par le chat (qui dit qui a répondu, comme _chat_du_studio), le juge par _juge_vision (Groq) :
+    chaque élément de `juges` est rendu ou levé, dans l'ordre. Qwen simulé. Rend (vus, appels, dessins)."""
+    vus, appels, dessins, juges = [], [], [], list(juges)
+
+    async def chat(consigne, quoi="", images=None, modele=None):
+        assert quoi == "la description du décor", "le juge de plaque ne passe plus par le chat du routeur"
+        vus.append(consigne)
+        h3._CHAT_REPONDU.set(decrit)
+        return json.dumps({"un_seul_lieu": True, "nom": "the dark forest", "description": FORET_LOT14})
+
+    async def juge(consigne, images, quoi):
+        appels.append((consigne, len(images), quoi))
+        r = juges.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    async def qwen(base, refs, texte, toile_seule=False):
+        dessins.append(texte)
+        return base64.b64decode(PNG)
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    monkeypatch.setattr(h3, "_juge_vision", juge)
+    monkeypatch.setattr(h3, "_qwen_image", qwen)
+    return vus, appels, dessins
+
+
+def test_lot14_un_lieu_sans_dedans_est_un_dehors_sans_meubles_a_inventer(h3, monkeypatch):
+    v = h3.video_h3
+    _autoriser(h3)
+    textes = [p["image_paroles"] for p in _FORET_PLAN]
+    dehors = v.consigne_decor_du_texte(textes, dehors=True)
+    assert v.LIEU_DEHORS in dehors and "NOTHING the script does not name" in dehors
+    for mot in ("Indoors", "EVERY piece of furniture", "sofa", "armchair", "rug"):
+        assert mot not in dehors, mot
+    assert "EVERY piece of furniture" in v.consigne_decor_du_texte(textes)   # film_auto : la consigne d'avant
+    dedans = v.consigne_decor_du_texte(textes, "inside the lighthouse tower", dehors=True)
+    assert "INDOORS" in dedans and "EVERY piece of furniture" in dedans and v.LIEU_DEHORS not in dedans
+    vus, _appels, _dessins = _plaque_groq(h3, monkeypatch, [_OUI])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json={"plans": _FORET_PLAN, "ou": "maison"}).json()
+    assert d["fiche"] and vus == [dehors]
+
+
+def test_lot14_la_plaque_est_jugee_par_groq_et_un_juge_muet_ne_fait_pas_de_fiche(h3, monkeypatch):
+    v = h3.video_h3
+    _autoriser(h3)
+    corps = {"plans": _FORET_PLAN, "ou": "maison"}
+    _vus, appels, dessins = _plaque_groq(h3, monkeypatch, [_non("A wooden cabin stands left."), _OUI])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+    assert d["fiche"] and len(dessins) == 2
+    assert [(n, q) for _c, n, q in appels] == [(1, "le contrôle de la plaque")] * 2
+    assert appels[0][0] == v.consigne_plaque(FORET_LOT14, "")   # consigne inchangée
+    v.fiche_supprimer(d["fiche"])
+    avant = len(v.fiches_liste())
+    for panne, mot in ((h3.HTTPException(503, "Le juge des images (Groq) n'a pas de clé."), "pas de clé"),
+                       (h3.HTTPException(429, "Groq a refusé le juge pour quota (HTTP 429)."), "HTTP 429"),
+                       (ValueError("Le verdict du juge est illisible."), "illisible")):
+        _vus, appels, dessins = _plaque_groq(h3, monkeypatch, [panne])
+        d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+        assert d["fiche"] is None and d["juge_muet"] is True, d
+        assert len(dessins) == 1 and len(appels) == 1   # 429 : arrêt net, aucun 2e essai
+        assert mot in d["pourquoi"] and d["nom"] == "the dark forest" and d["description"] == FORET_LOT14
+        journal = [json.loads(x) for x in (Path(d["refusees"]) / "juge.jsonl").read_text("utf-8").splitlines()]
+        assert len(journal) == 1 and journal[0]["refusee"].endswith("_nonjuge.png") and mot in journal[0]["muet"]
+        assert journal[0]["juge"].startswith("groq ")
+        assert journal[0]["decrit_par"] == "openrouter cohere/north-mini-code:free"
+    assert len(v.fiches_liste()) == avant
+
+
+def test_lot14_la_plaque_acceptee_ecrit_sa_ligne_avec_qui_a_decrit_et_qui_a_juge(h3, monkeypatch):
+    v = h3.video_h3
+    _autoriser(h3)
+    monkeypatch.delenv("GROQ_VISION_MODEL", raising=False)
+    _plaque_groq(h3, monkeypatch, [_non("A wooden cabin stands left."), _OUI])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json={"plans": _FORET_PLAN, "ou": "maison"}).json()
+    assert v.fiche_lire(d["fiche"])["decrit_par"] == "openrouter cohere/north-mini-code:free"
+    journal = [json.loads(x) for x in (v.DOSSIER_FICHES / d["fiche"] / "juge.jsonl").read_text("utf-8").splitlines()]
+    assert [(x["essai"], x["ok"]) for x in journal] == [(1, False), (2, True)]
+    assert all(x["juge"] == "groq qwen/qwen3.8-27b" and x["vue"] == "plaque" for x in journal)
+    assert "refusee" in journal[0] and "refusee" not in journal[1]
+    assert journal[0]["fautes"] == ["A wooden cabin stands left."]
+
+
+def test_lot14_le_chat_du_studio_retient_qui_a_repondu(h3, monkeypatch):
+    monkeypatch.setenv("FREE_TIER_MANAGER_KEY", "cle-interne-de-test")
+    faux = _FauxRouteur(200, {"choices": [{"message": {"content": "ok"}}]}, {})
+    faux.entetes = {"x-free-ai-provider": "openrouter", "x-free-ai-model": "poolside/laguna-s-2.1:free"}
+    monkeypatch.setattr(h3.httpx, "AsyncClient", faux)
+
+    async def deux_appels():
+        await h3._chat_du_studio("x", "un essai")
+        premier = h3._CHAT_REPONDU.get()
+        faux.entetes = {}
+        await h3._chat_du_studio("x", "un essai")
+        return premier, h3._CHAT_REPONDU.get()
+    assert asyncio.run(deux_appels()) == ("openrouter poolside/laguna-s-2.1:free", "")

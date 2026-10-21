@@ -1694,9 +1694,11 @@ def nom_du_lieu_dedans(dedans: str) -> str:
     return re.sub(r"^inside\s+", "", dedans)[:FICHE_NOM_MAX - len(suffixe)].rstrip() + suffixe
 
 
-def fiche_creer(nom: str, description: str, genre: str = "personne", vues: bool = False) -> dict:
+def fiche_creer(nom: str, description: str, genre: str = "personne", vues: bool = False,
+                decrit_par: str = "") -> dict:
     """`vues` (20/10, lot 2) : un objet dont l'image est la planche à vues (CONSIGNE_OBJET_VUES), comme un objet clef ;
-    la jument et le cheval du château blanc, jugés de profil. NomDeFichePris si une fiche a déjà ce nom (lot 12 b)."""
+    la jument et le cheval du château blanc, jugés de profil. NomDeFichePris si une fiche a déjà ce nom (lot 12 b).
+    `decrit_par` (lot 14) : le fournisseur et le modèle qui ont écrit la description, quand un chat l'a écrite."""
     if genre not in GENRES_FICHE:
         raise ValueError("Une fiche est une personne, un objet, une pose ou un décor.")
     if vues and genre != "objet":
@@ -1720,6 +1722,8 @@ def fiche_creer(nom: str, description: str, genre: str = "personne", vues: bool 
         fiche["genre"] = genre
     if vues:
         fiche["vues"] = True
+    if decrit_par:
+        fiche["decrit_par"] = decrit_par
     _fiche_ecrire(fiche)
     return fiche
 
@@ -1856,17 +1860,22 @@ def demandes_decor_du_film(description: str, images: list) -> dict:
 LIEU_INTERIEUR = ("The place is INDOORS: %s. An interior: walls and ceiling all around, no sky, no outside of a "
                   "building. Keep the light and time of day the script gives (at night: lamps, or moonlight through "
                   "the windows).\n")
+LIEU_DEHORS = "The place is OUTDOORS: no room, no interior; nothing is described inside a building.\n"
+MEUBLES_DEDANS = ("Indoors, also EVERY piece of furniture the room has, even if the script does not name it (sofa, "
+                  "armchair, table, shelf, rug, lamp), each with its shape, size, colour and the wall it stands "
+                  "against, and say there is no other furniture. ")
 
 
 DEBUT_DU_PLAN = ("Describe only what is in view at the start of the shot; nothing the camera reveals later, nothing "
                  "brought in later. ")
 
 
-def consigne_decor_du_texte(textes: list, dedans: str = "", debut_seul: bool = False) -> str:
+def consigne_decor_du_texte(textes: list, dedans: str = "", debut_seul: bool = False, dehors: bool = False) -> str:
     """`dedans` (1 bis, 15/10) : le lieu d'intérieur des plans (« inside the lighthouse tower ») ; sans lui, une
     plaque du phare dessinait la tour vue de dehors. `debut_seul` (20/10, lot F) : `textes` n'est que le premier
     plan d'un lieu qui en a d'autres (la lampe du plan 2 dans la plaque du phare) ; un lieu à un seul plan garde
-    la consigne d'avant."""
+    la consigne d'avant. `dehors` (lot 14, 21/10 ; /video-h3/lieu sans `dedans`) : le lieu est un dehors, sans la
+    phrase des meubles (MEUBLES_DEDANS) ; la forêt c6e0 avait reçu une cabane meublée. Un `dedans` l'emporte."""
     plans = " ".join("[Shot %d] %s" % (k + 1, " ".join(str(t).split())) for k, t in enumerate(textes))
     return ("Here is the script of a short film, shot by shot: %s\n%s"
             "Does the whole film happen in ONE single place (the camera may move inside it)? If so, describe "
@@ -1876,17 +1885,15 @@ def consigne_decor_du_texte(textes: list, dedans: str = "", debut_seul: bool = F
             "seated person, what material, what colour) and where it stands relative to the others (left, right, "
             "behind, in front). Outdoors, NOTHING the script does not name: no statue, bench, lamp, table, sign "
             "or other object added to fill a side, which then stays bare (grass, wall, open view); never write "
-            "what is absent. Indoors, also EVERY piece of "
-            "furniture the room has, even if the script does not name it (sofa, armchair, table, shelf, rug, "
-            "lamp), each with its shape, size, colour and the wall it stands against, and say there is no other "
-            "furniture. %sWhere the script is vague, choose one "
+            "what is absent. %s%sWhere the script is vague, choose one "
             "plausible precise form consistent with it. Never describe people, animals, vehicles or anything "
             "held, nor the props the characters use or that the story is about (they have their own pictures "
             "and would be drawn twice). Describe the place as it is at the START of the film: nothing the story later makes appear, "
             "grow, break or transform (it would be there before its time); a container stays as it starts "
             "(an empty pot stays empty). %sAnswer JSON only: {\"un_seul_lieu\": true or false, \"nom\": \"a short English name of the "
             "place, 2-5 words\", \"description\": \"the place in English, one paragraph, %d characters at most\"}."
-            % (plans, LIEU_INTERIEUR % dedans if dedans else "", COTES_DU_LIEU, DEBUT_DU_PLAN if debut_seul else "",
+            % (plans, LIEU_INTERIEUR % dedans if dedans else (LIEU_DEHORS if dehors else ""),
+               "" if dehors and not dedans else MEUBLES_DEDANS, COTES_DU_LIEU, DEBUT_DU_PLAN if debut_seul else "",
                DECOR_DESCRIPTION_MAX - 50))
 
 
@@ -4027,11 +4034,12 @@ def phrase_dedans(plan: dict) -> str:
     return LIEU_DEDANS % dedans if dedans else ""
 
 
-def plaques_refusees_garder(nom: str, essais: list, description: str = "") -> Path:
+def plaques_refusees_garder(nom: str, essais: list, description: str = "", decrit_par: str = "") -> Path:
     """Lot 8 (20/10) : les plaques d'un lieu sans fiche (refusées à chaque essai, ou Qwen arrêté après un refus)
     gardées dans un dossier daté de h3-plaques-refusees/, à côté des fiches, avec leur journal juge.jsonl.
-    `essais` : [{essai, image, fautes | muet}]. `description` (lot 10) : celle que le chat a écrite pour ces plaques,
-    pour qu'une plaque retenue plus tard ait son texte. Rend le dossier."""
+    `essais` : [{essai, image, fautes | muet, juge?}]. `description` (lot 10) : celle que le chat a écrite pour ces
+    plaques, pour qu'une plaque retenue plus tard ait son texte ; `decrit_par` (lot 14) : qui l'a écrite. Rend le
+    dossier."""
     dossier = DOSSIER_FICHES.parent / "h3-plaques-refusees" / (
         time.strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(2).hex())   # date-machine
     dossier.mkdir(parents=True)
@@ -4040,7 +4048,9 @@ def plaques_refusees_garder(nom: str, essais: list, description: str = "") -> Pa
         ext = next(x for debut, x in _EXTENSIONS.items() if octets.startswith(debut))
         fichier = "plaque_e%d%s%s" % (e["essai"], "_nonjuge" if "muet" in e else "", ext)
         (dossier / fichier).write_bytes(octets)
-        ligne = {k: e[k] for k in ("essai", "fautes", "muet") if k in e}
+        ligne = {k: e[k] for k in ("essai", "fautes", "muet", "juge") if k in e}
+        if decrit_par:
+            ligne["decrit_par"] = decrit_par
         with (dossier / "juge.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(dict(ligne, vue="plaque", nom=nom, description=description, refusee=fichier,
                                     ok=False, le=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False) + "\n")

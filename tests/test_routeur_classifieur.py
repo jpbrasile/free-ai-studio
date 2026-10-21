@@ -100,3 +100,14 @@ def test_ce_qui_est_un_verdict_de_classifieur(routeur, modele, contenu, ecarte):
 def test_un_corps_illisible_n_est_pas_un_verdict(routeur):
     assert routeur.reponse_de_classifieur(b"pas du json") is None
     assert routeur.reponse_de_classifieur(b'{"choices": []}') is None
+
+
+def test_une_reponse_dit_et_journalise_le_modele_servi(openrouter_d_abord, monkeypatch, caplog):
+    """Lot 14 (21/10) : `openrouter/free` tire un modele a chaque appel ; la plaque de la foret a ete jugee par un
+    modele que personne ne savait nommer. L'en-tete X-Free-AI-Model et une ligne du journal le disent."""
+    routeur = openrouter_d_abord
+    monkeypatch.setattr(routeur, "open_upstream", Amont({"openrouter": reponse("poolside/laguna-s-2.1:free", DECOR)}))
+    with caplog.at_level("INFO", logger="free-tier-manager"):
+        r = demander(TestClient(routeur.app))
+    assert r.headers["x-free-ai-model"] == "poolside/laguna-s-2.1:free"
+    assert "Provider openrouter served model poolside/laguna-s-2.1:free" in caplog.text
