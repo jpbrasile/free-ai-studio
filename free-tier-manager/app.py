@@ -4043,6 +4043,19 @@ async def chat_completions(request: Request, authorization: Optional[str] = Head
                             response.status_code, " ".join(body[:300].split()))
                 continue
 
+            if not stream:
+                # Lot 13 : un verdict de classifieur, en HTTP 200, est un echec comme un 4xx (voir
+                # reponse_de_classifieur, en fin de fichier) : sans pause, le suivant est essaye.
+                data = await response.aread()
+                await response.aclose()
+                raison = reponse_de_classifieur(data)
+                if raison:
+                    stats[name]["failures"] += 1
+                    stats[name]["last_error"] = raison
+                    errors.append(f"{name}: classifieur")
+                    log.warning("Provider %s failed : %s", name, raison)
+                    continue
+
             stats[name]["successes"] += 1
             stats[name]["last_error"] = None
             bascule = noter_service(name, prefere)
@@ -4082,9 +4095,7 @@ async def chat_completions(request: Request, authorization: Optional[str] = Head
                 return StreamingResponse(iterator(), media_type=media_type,
                                          headers={"X-Free-AI-Provider": name})
 
-            data = await response.aread()
             media_type = response.headers.get("content-type", "application/json")
-            await response.aclose()
             await client.aclose()
             parsed = json.loads(data)
             ajouter_dessins(parsed)
@@ -4320,3 +4331,40 @@ lireFumee();
 """
 assert DIAGNOSTIC_HTML.count("</body>") == 1
 DIAGNOSTIC_HTML = DIAGNOSTIC_HTML.replace("</body>", FUMEE_HTML + "</body>")
+
+
+# --- Verdict de classifieur (lot 13, 21/10/2026) -----------------------------
+# `openrouter/free` choisit lui-meme un modele gratuit, et il a choisi un
+# CLASSIFIEUR de surete, nvidia/nemotron-3.5-content-safety:free : il juge le
+# message au lieu d'y repondre, et rend « User Safety: safe » en HTTP 200. Le
+# Studio a lu ce verdict comme la description d'un decor (plaque de la foret,
+# rien cree ; rejoue : 1 essai sur 3). chat_completions le compte comme un echec
+# du fournisseur, comme un 4xx : journal, `stats`, puis le suivant ; pas de
+# pause, le prochain appel a OpenRouter tombera sur un autre modele.
+# Un nom ne suffit pas : un vrai modele de chat peut s'appeler « safeguard » ou
+# « safety-tuned », et repondre normalement. Il faut un texte COURT qui soit un
+# verdict : la forme de Nemotron (« User Safety: safe ») vaut seule ; la forme
+# nue de Llama Guard (« safe », « unsafe\nS1 ») seulement si le nom du modele
+# est aussi celui d'un classifieur. Ici, en fin de fichier : voir la fumee.
+# Les reponses en flux (le chat d'Open WebUI) ne sont pas lues : le Studio
+# appelle sans flux.
+VERDICT_MAX = 300   # caracteres : un verdict tient en deux ou trois lignes
+VERDICT_NOMME = re.compile(r"^\s*(?:(?:User|Agent|Response)\s+)?Safety:\s*(?:safe|unsafe)\b", re.IGNORECASE)
+VERDICT_NU = re.compile(r"^\s*(?:safe|unsafe)[ \t]*(?:\n|$)", re.IGNORECASE)   # seul sur sa ligne
+NOM_DE_CLASSIFIEUR = re.compile(r"content-safety|guard|safety|moderation", re.IGNORECASE)
+
+
+def reponse_de_classifieur(corps: bytes) -> Optional[str]:
+    """La raison, si cette reponse d'un bloc est le verdict d'un classifieur de
+    surete et non une reponse ; None sinon (corps illisible compris)."""
+    try:
+        reponse = json.loads(corps)
+        contenu = reponse["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+    if not isinstance(contenu, str) or len(contenu.strip()) > VERDICT_MAX:
+        return None
+    modele = str(reponse.get("model") or "?")
+    if VERDICT_NOMME.match(contenu) or (NOM_DE_CLASSIFIEUR.search(modele) and VERDICT_NU.match(contenu)):
+        return "classifieur %s : « %s » au lieu d'une reponse" % (modele, " ".join(contenu.split())[:80])
+    return None
