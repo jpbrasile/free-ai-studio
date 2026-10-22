@@ -10021,24 +10021,27 @@ async def _decor_du_texte(plans: list, dedans: str = "", qwen: bool = False, deb
     essais = []   # les plaques refusées ou non jugées, gardées même si la suite échoue
     nom = description = decrit_par = ""
     try:
-        lu = video_h3.lire_decor_du_texte(await _chat_du_studio(
+        reponse = await _chat_du_studio(
             video_h3.consigne_decor_du_texte([p["image_paroles"] for p in plans], dedans, debut_seul, dehors),
             "la description du décor",
-            modele=video_h3.MODELE_JUGE))
+            modele=video_h3.MODELE_JUGE)
         decrit_par = _CHAT_REPONDU.get()
+        # lot 15 : un seul plan ne change pas de lieu, un « un_seul_lieu: false » n'y est pas cru
+        lu = video_h3.lire_decor_du_texte(reponse, un_seul_texte=len(plans) == 1)
         if lu is None:
-            return {"fiche": None, "pourquoi": "le scénario change de lieu"}
+            return dict({"fiche": None, "pourquoi": "le scénario change de lieu"}, **_qui_a_decrit(decrit_par))
         nom = video_h3.nom_du_lieu_dedans(dedans) if dedans else lu["nom"]
         deja = video_h3.fiche_du_nom_pris(nom)
         if deja:   # lot 12 (b) : vu avant de dessiner, ni GPU ni plaque ; film_auto reprend `deja` comme lieu
             pris = video_h3.NomDeFichePris(deja)
-            return {"fiche": None, "pourquoi": str(pris), "deja": pris.deja}
+            return dict({"fiche": None, "pourquoi": str(pris), "deja": pris.deja}, **_qui_a_decrit(decrit_par))
         description = lu["description"]
         note = {}
         if qwen:
             vue, note = await _plaque_qwen(lu["description"], dedans, essais)
             if vue is None:
-                return dict({"fiche": None}, **note, **_plaques_sans_fiche(nom, essais, description, decrit_par))
+                return dict({"fiche": None}, **note, **_plaques_sans_fiche(nom, essais, description, decrit_par),
+                            **_qui_a_decrit(decrit_par))
         else:
             # La vue d'ensemble seule (03/10 : les vues d'autres côtés étaient fausses, règle des 180°).
             vue = await _image_redemandee(video_h3.demandes_decor_du_texte(lu["description"]))
@@ -10046,7 +10049,7 @@ async def _decor_du_texte(plans: list, dedans: str = "", qwen: bool = False, deb
         video_h3.fiche_poser_image(fiche["id"], video_h3.ANGLE_DEPART, vue)
     except (ValueError, HTTPException) as exc:
         return dict({"fiche": None, "pourquoi": str(getattr(exc, "detail", exc))},
-                    **_plaques_sans_fiche(nom, essais, description, decrit_par))
+                    **_plaques_sans_fiche(nom, essais, description, decrit_par), **_qui_a_decrit(decrit_par))
     for e in essais:
         ligne = {"vue": "plaque", "essai": e["essai"], "graine": None, "moteur": "maison"}
         ligne["refusee"] = video_h3.fiche_garder_refusee(fiche["id"], "plaque", e["essai"], None, e["image"],
@@ -10066,6 +10069,11 @@ def _plaques_sans_fiche(nom: str, essais: list, description: str = "", decrit_pa
         return {}
     return {"refusees": str(video_h3.plaques_refusees_garder(nom, essais, description, decrit_par)), "nom": nom,
             "description": description}
+
+
+def _qui_a_decrit(decrit_par: str) -> dict:
+    """Lot 15 : {decrit_par} dans une réponse sans fiche, quand on sait quel chat a décrit le lieu ; {} sinon."""
+    return {"decrit_par": decrit_par} if decrit_par else {}
 
 
 def _juge_de_plaque() -> str:

@@ -1875,10 +1875,13 @@ def consigne_decor_du_texte(textes: list, dedans: str = "", debut_seul: bool = F
     plaque du phare dessinait la tour vue de dehors. `debut_seul` (20/10, lot F) : `textes` n'est que le premier
     plan d'un lieu qui en a d'autres (la lampe du plan 2 dans la plaque du phare) ; un lieu à un seul plan garde
     la consigne d'avant. `dehors` (lot 14, 21/10 ; /video-h3/lieu sans `dedans`) : le lieu est un dehors, sans la
-    phrase des meubles (MEUBLES_DEDANS) ; la forêt c6e0 avait reçu une cabane meublée. Un `dedans` l'emporte."""
+    phrase des meubles (MEUBLES_DEDANS) ; la forêt c6e0 avait reçu une cabane meublée. Un `dedans` l'emporte.
+    Un seul texte (lot 15, 21/10) : la question « ONE single place » n'est pas posée (un plan ne change pas de lieu ;
+    gpt-oss-20b avait répondu false pour la place du village), un_seul_lieu est demandé à true."""
     plans = " ".join("[Shot %d] %s" % (k + 1, " ".join(str(t).split())) for k, t in enumerate(textes))
+    un_seul = len(textes) == 1
     return ("Here is the script of a short film, shot by shot: %s\n%s"
-            "Does the whole film happen in ONE single place (the camera may move inside it)? If so, describe "
+            "%s"
             "THE PLACE ONLY, for an image model that must draw it empty of people, so that every shot shows the "
             "same place: every fixed element the script names, with the ground, the walls and the sky, each "
             "with ONE precise shape (how many tiers or levels, how many water jets, how high compared with a "
@@ -1890,11 +1893,13 @@ def consigne_decor_du_texte(textes: list, dedans: str = "", debut_seul: bool = F
             "held, nor the props the characters use or that the story is about (they have their own pictures "
             "and would be drawn twice). Describe the place as it is at the START of the film: nothing the story later makes appear, "
             "grow, break or transform (it would be there before its time); a container stays as it starts "
-            "(an empty pot stays empty). %sAnswer JSON only: {\"un_seul_lieu\": true or false, \"nom\": \"a short English name of the "
+            "(an empty pot stays empty). %sAnswer JSON only: {\"un_seul_lieu\": %s, \"nom\": \"a short English name of the "
             "place, 2-5 words\", \"description\": \"the place in English, one paragraph, %d characters at most\"}."
             % (plans, LIEU_INTERIEUR % dedans if dedans else (LIEU_DEHORS if dehors else ""),
+               "Describe " if un_seul else
+               "Does the whole film happen in ONE single place (the camera may move inside it)? If so, describe ",
                "" if dehors and not dedans else MEUBLES_DEDANS, COTES_DU_LIEU, DEBUT_DU_PLAN if debut_seul else "",
-               DECOR_DESCRIPTION_MAX - 50))
+               "true" if un_seul else "true or false", DECOR_DESCRIPTION_MAX - 50))
 
 
 def consigne_plaque(description: str, dedans: str = "") -> str:
@@ -2101,9 +2106,12 @@ def fiche_noter_verdict(fid, ligne: dict) -> None:
         f.write(json.dumps(dict(ligne, le=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False) + "\n")
 
 
-def lire_decor_du_texte(reponse: str):
-    """{nom, description}, ou None si le film change de lieu ; ValueError si illisible."""
+def lire_decor_du_texte(reponse: str, un_seul_texte: bool = False):
+    """{nom, description}, ou None si le film change de lieu ; ValueError si illisible. `un_seul_texte` (lot 15) : un
+    seul plan ne change pas de lieu, un_seul_lieu n'est pas lu (pas même un false)."""
     t = str(reponse or "")
+    if un_seul_texte:
+        return lire_decor_du_film(t)
     debut, fin = t.find("{"), t.rfind("}")
     try:
         d = json.loads(t[debut:fin + 1]) if debut >= 0 else None

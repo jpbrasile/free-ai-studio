@@ -13001,3 +13001,81 @@ def test_lot14_le_chat_du_studio_retient_qui_a_repondu(h3, monkeypatch):
         await h3._chat_du_studio("x", "un essai")
         return premier, h3._CHAT_REPONDU.get()
     assert asyncio.run(deux_appels()) == ("openrouter poolside/laguna-s-2.1:free", "")
+
+
+# Lot 15 (dsh3-4a, 21/10) : la place du village, un seul plan, est revenue « le scénario change de lieu » en 6,3 s.
+# Gemini en 402, openrouter avait tiré un classifieur (écarté, lot 13) ; gpt-oss-20b, en secours chez Groq, a répondu
+# un_seul_lieu: false. Un seul plan ne change pas de lieu : la question n'est plus posée, et la réponse n'est plus crue.
+_PLACE = ("Wide shot, daytime: an empty village square paved with grey cobblestones, wide and open in the middle, "
+          "surrounded on three sides by small half-timbered houses with steep red-tiled roofs and wooden doors; soft "
+          "daylight; nobody there.")
+_QUESTION = "Does the whole film happen in ONE single place (the camera may move inside it)? If so, describe "
+_PLACE_DESC = ("An empty village square of grey cobblestones, open in the middle, closed on three sides by small "
+               "half-timbered houses with steep red-tiled roofs and wooden doors, in soft daylight.")
+
+
+def test_lot15_un_seul_plan_ne_pose_pas_la_question_du_lieu_unique(h3):
+    v = h3.video_h3
+    second = "Wide shot. A rider crosses the square."
+    for args in ((), ("", True), ("", False, True), ("inside the town hall",)):
+        un = v.consigne_decor_du_texte([_PLACE], *args)
+        deux = v.consigne_decor_du_texte([_PLACE, second], *args)
+        assert "ONE single place" not in un and "Describe THE PLACE ONLY, for an image model" in un
+        assert '"un_seul_lieu": true, ' in un and "true or false" not in un
+        assert _QUESTION in deux and '"un_seul_lieu": true or false, ' in deux   # film_auto à plusieurs plans
+        # le reste mot pour mot : seule la question change
+        retour = un.replace("Describe THE PLACE ONLY", _QUESTION + "THE PLACE ONLY").replace(
+            '"un_seul_lieu": true, ', '"un_seul_lieu": true or false, ')
+        assert retour == deux.replace(" [Shot 2] " + second, "")
+
+
+def test_lot15_un_seul_texte_ignore_un_seul_lieu_false(h3):
+    v = h3.video_h3
+    faux = json.dumps({"un_seul_lieu": False, "nom": "the village square", "description": _PLACE_DESC})
+    assert v.lire_decor_du_texte(faux) is None   # plusieurs plans : inchangé
+    assert v.lire_decor_du_texte(faux, un_seul_texte=True) == {"nom": "the village square", "description": _PLACE_DESC}
+    sans = json.dumps({"nom": "the village square", "description": _PLACE_DESC})
+    assert v.lire_decor_du_texte(sans, un_seul_texte=True)["nom"] == "the village square"
+    with pytest.raises(ValueError):
+        v.lire_decor_du_texte('{"un_seul_lieu": false}', un_seul_texte=True)   # rien à lire : illisible, pas None
+
+
+def test_lot15_la_place_d_un_seul_plan_fait_sa_fiche_meme_si_le_chat_dit_false(h3, monkeypatch):
+    v = h3.video_h3
+    _autoriser(h3)
+    _vus, _appels, dessins = _plaque_groq(h3, monkeypatch, [_OUI])
+    vus = []
+
+    async def chat(consigne, quoi="", images=None, modele=None):
+        vus.append(consigne)
+        h3._CHAT_REPONDU.set("groq openai/gpt-oss-20b")
+        return json.dumps({"un_seul_lieu": False, "nom": "the village square", "description": _PLACE_DESC})
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    plans = [{"image_paroles": _PLACE, "enchainement": "coupe"}]
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json={"plans": plans, "ou": "maison"}).json()
+    assert d["fiche"] and d["nom"] == "the village square" and len(dessins) == 1, d
+    assert "ONE single place" not in vus[0]
+    assert v.fiche_lire(d["fiche"])["decrit_par"] == "groq openai/gpt-oss-20b"
+
+
+def test_lot15_sans_fiche_la_reponse_dit_qui_a_decrit(h3, monkeypatch):
+    v = h3.video_h3
+    _autoriser(h3)
+
+    async def ailleurs(consigne, quoi="", images=None, modele=None):
+        h3._CHAT_REPONDU.set("groq openai/gpt-oss-20b")
+        return '{"un_seul_lieu": false}'
+    monkeypatch.setattr(h3, "_chat_du_studio", ailleurs)
+    plans = [{"image_paroles": "Leila sits on the fountain."}, {"image_paroles": "Tyler rides up."}]
+    assert asyncio.run(h3._decor_du_texte(plans)) == {"fiche": None, "pourquoi": "le scénario change de lieu",
+                                                       "decrit_par": "groq openai/gpt-oss-20b"}
+    # nom déjà pris
+    prise = v.fiche_creer("the dark forest", FORET_LOT14, "decor")
+    _plaque_groq(h3, monkeypatch, [_OUI])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json={"plans": _FORET_PLAN, "ou": "maison"}).json()
+    assert d["fiche"] is None and d["deja"] and d["decrit_par"] == "openrouter cohere/north-mini-code:free"
+    # juge muet
+    v.fiche_supprimer(prise["id"])
+    _plaque_groq(h3, monkeypatch, [h3.HTTPException(503, "Le juge des images (Groq) n'a pas de clé.")])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json={"plans": PLANS_PHARE, "ou": "maison"}).json()
+    assert d["fiche"] is None and d["juge_muet"] and d["decrit_par"] == "openrouter cohere/north-mini-code:free"
