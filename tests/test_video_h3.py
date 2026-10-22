@@ -8799,7 +8799,8 @@ def test_le_raccord_d_une_coupe_est_controle_redessine_une_fois_puis_arrete(h3, 
     # « Tourner quand même » : noté, pas bloquant ; un juge illisible n'arrête rien non plus.
     _faux_chat(monkeypatch, h3, {"le contrôle du raccord": ['{"ok": false, "fautes": ["sofa moved"]}']}, vus)
     assert h3._depart_de_coupe(scenario("d" * 32, force=True)["id"], 1, "j" * 32, {}) is True
-    _faux_chat(monkeypatch, h3, {"le contrôle du raccord": ["illisible"]}, vus)
+    # (lot 18 : une réponse illisible est redemandée une fois ; deux de suite font l'erreur notée)
+    _faux_chat(monkeypatch, h3, {"le contrôle du raccord": ["illisible"] * 2}, vus)
     assert h3._depart_de_coupe(scenario("e" * 32)["id"], 1, "j" * 32, {}) is True
     assert v.scenario_lire("e" * 32)["raccords"][0]["erreur"]
 
@@ -13328,3 +13329,76 @@ def test_lot17_le_plan_s_arrete_seul_quand_le_juge_du_depart_est_muet(h3, monkey
     assert d["depart"]["juge_muet"] is True and "juge" in d["detail"]
     time.sleep(0.2)
     assert not lances and Path(d["refuse"]).is_dir()
+
+
+# --- Lot 18 (22/10, plan 2 de « La princesse du château blanc », essai 3) --------------------------------------------
+# Le juge du départ a répondu (HTTP 200, nvidia/nemotron-3.5-super-vl:free par openrouter, Gemini en 402) mais sa
+# réponse n'était pas lisible pour le raccord : départ déclaré muet, 409, rien tourné, et le texte de la réponse perdu
+# (ni journal du conteneur, ni juge.jsonl). Une réponse illisible est redemandée UNE fois, même image et même
+# consigne ; un 429 ou une panne ne l'est jamais ; le texte brut de chaque illisible va au journal, coupé.
+_ILLISIBLE = "The user wants me to check whether the image matches the description. Let me look. " * 60
+
+
+def test_lot18_un_juge_du_depart_illisible_est_redemande_une_fois(h3, monkeypatch, tmp_path):
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path, {"le contrôle de l'image de départ": [
+        _ILLISIBLE, _OUI]})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=_plan2_corps())
+    assert r.status_code == 200, r.text
+    d = r.json()
+    # même dessin : la réponse illisible n'en fait pas dessiner un autre
+    assert len(dessins) == 1 and "juge_muet" not in d["depart"] and d["depart"]["fautes"] == []
+    assert d["depart"]["illisibles"] == [_ILLISIBLE[:h3.JUGE_ILLISIBLE_MAX]]
+    _attendre(lances)
+    assert lances
+
+
+def test_lot18_deux_reponses_illisibles_font_un_juge_muet_et_restent_au_journal(h3, monkeypatch, tmp_path):
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path, {"le contrôle de l'image de départ": [
+        _ILLISIBLE, "Looks fine to me."]})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=_plan2_corps())
+    assert r.status_code == 409, r.text
+    d = r.json()
+    assert d["depart"]["juge_muet"] is True and len(dessins) == 1
+    ligne = json.loads((Path(d["refuse"]) / "juge.jsonl").read_text(encoding="utf-8"))
+    assert ligne["juge_muet"] is True
+    assert ligne["illisibles"] == [_ILLISIBLE[:2000], "Looks fine to me."] and h3.JUGE_ILLISIBLE_MAX == 2000
+    time.sleep(0.2)
+    assert not lances
+
+
+def test_lot18_un_429_du_juge_du_depart_n_est_jamais_redemande(h3, monkeypatch, tmp_path):
+    lances, _dessins = _plan_seul_pret(h3, monkeypatch, tmp_path)
+    appels = []
+
+    async def quota(consigne, quoi="", images=None, modele=None):
+        appels.append(quoi)
+        raise h3.HTTPException(429, "Le routeur a refusé pour quota (HTTP 429).")
+    monkeypatch.setattr(h3, "_chat_du_studio", quota)
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=_plan2_corps())
+    assert r.status_code == 409 and r.json()["depart"]["juge_muet"] is True
+    assert appels == ["le contrôle de l'image de départ"]
+    assert "illisibles" not in r.json()["depart"]
+
+
+def test_lot18_le_juge_du_raccord_d_une_coupe_est_redemande_une_fois(h3, monkeypatch, tmp_path):
+    _lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path, {"le contrôle du raccord": [
+        "I cannot tell.", _OUI]})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json={
+        "plans": PLANS_PHARE, "k": 2, "ou": "modal", "developper": False, "precedent": "a" * 32})
+    assert r.status_code == 200, r.text
+    d = r.json()["depart"]
+    assert len(dessins) == 1 and "juge_muet" not in d and d["fautes"] == [] and d["illisibles"] == ["I cannot tell."]
+
+
+def test_lot18_le_juge_de_plaque_illisible_est_redemande_une_fois_et_garde_au_journal(h3, monkeypatch):
+    _autoriser(h3)
+    corps = {"plans": _FORET_PLAN, "ou": "maison"}
+    _vus, appels, dessins = _plaque_groq(h3, monkeypatch, ["Hmm, a forest.", _OUI])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+    assert d["fiche"] and len(dessins) == 1 and len(appels) == 2
+    h3.video_h3.fiche_supprimer(d["fiche"])
+    _vus, appels, dessins = _plaque_groq(h3, monkeypatch, ["Hmm, a forest.", _ILLISIBLE])
+    d = client(h3).post("/video-h3/lieu", headers=CLE, json=corps).json()
+    assert d["fiche"] is None and d["juge_muet"] is True and len(dessins) == 1 and len(appels) == 2
+    journal = [json.loads(x) for x in (Path(d["refusees"]) / "juge.jsonl").read_text("utf-8").splitlines()]
+    assert len(journal) == 1 and journal[0]["illisibles"] == ["Hmm, a forest.", _ILLISIBLE[:2000]]

@@ -4124,7 +4124,7 @@ def plaques_refusees_garder(nom: str, essais: list, description: str = "", decri
         ext = next(x for debut, x in _EXTENSIONS.items() if octets.startswith(debut))
         fichier = "plaque_e%d%s%s" % (e["essai"], "_nonjuge" if "muet" in e else "", ext)
         (dossier / fichier).write_bytes(octets)
-        ligne = {k: e[k] for k in ("essai", "fautes", "muet", "juge") if k in e}
+        ligne = {k: e[k] for k in ("essai", "fautes", "muet", "juge", "illisibles") if k in e}   # lot 18
         if decrit_par:
             ligne["decrit_par"] = decrit_par
         with (dossier / "juge.jsonl").open("a", encoding="utf-8") as f:

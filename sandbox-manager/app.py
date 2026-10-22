@@ -7446,6 +7446,26 @@ async def _juge_vision(consigne: str, images: list, quoi: str) -> str:
         raise HTTPException(502, "Le juge (Groq) a rendu une réponse illisible.") from exc
 
 
+JUGE_ILLISIBLE_MAX = 2000   # lot 18 : le texte brut d'une réponse illisible du juge, gardé au journal, coupé ici
+
+
+async def _juge_relu(demander, *args, lire=video_h3.lire_raccord, illisibles: Optional[list] = None, **kwargs):
+    """Lot 18 (22/10, plan 2, essai 3 : le juge du départ a répondu, HTTP 200, une réponse illisible pour le raccord,
+    et le départ est parti en 409 « juge muet ») : `lire(await demander(*args, **kwargs))`, une réponse illisible
+    (ValueError de `lire`) redemandée UNE fois, même image et même consigne ; le texte brut de chacune, coupé à
+    JUGE_ILLISIBLE_MAX, va dans `illisibles`. Une HTTPException (429 compris) remonte sans nouvel essai, comme la
+    ValueError du second illisible."""
+    for essai in (1, 2):
+        reponse = await demander(*args, **kwargs)
+        try:
+            return lire(reponse)
+        except ValueError:
+            if illisibles is not None:
+                illisibles.append(str(reponse or "")[:JUGE_ILLISIBLE_MAX])
+            if essai == 2:
+                raise
+
+
 def _ou_fiche(corps) -> str:
     """Le moteur d'une image de fiche, exigé : « routeur » (Gemini) ou « maison » (Qwen sur la carte d'ici, 0 $) ;
     jamais Modal ici."""
@@ -7675,15 +7695,22 @@ async def _depart_controle(plan: dict, corps: dict, dessins: Optional[list] = No
         note = {"plan": corps.get("plan"), "n": n, "image": d.get("id"), "fautes": None, "garde": False}
         if dessins is not None:
             dessins.append(note)
+        illisibles = []   # lot 18 : une réponse illisible est redemandée une fois, et son texte gardé
         try:
-            fautes = video_h3.lire_raccord(await _chat_du_studio(
+            fautes = await _juge_relu(
+                _chat_du_studio,
                 video_h3.consigne_depart_conforme(plan.get("image_paroles") or "", plan.get("dedans") or ""),
                 "le contrôle de l'image de départ",
-                images=[_data_url(video_h3.depart_lire(d["id"]))], modele=video_h3.MODELE_JUGE))
+                images=[_data_url(video_h3.depart_lire(d["id"]))], modele=video_h3.MODELE_JUGE,
+                illisibles=illisibles)
         except (HTTPException, ValueError) as exc:
             log.warning("contrôle de l'image de départ muet : %s", getattr(exc, "detail", exc))
             note["garde"] = True
+            if illisibles:
+                note["illisibles"] = illisibles
             return d
+        if illisibles:
+            note["illisibles"] = illisibles
         note["fautes"] = list(fautes)
         if not fautes:
             note["garde"] = True
@@ -8527,7 +8554,8 @@ def _note_du_depart(note: dict, plan: dict, dessins: int) -> dict:
     if graves is None:
         graves = sum(video_h3.faute_de_depart_grave(f, plan) for f in fautes)
     return dict({"fautes": fautes, "graves": graves, "depart_grave": bool(note.get("depart_grave") or graves),
-                 "dessins": dessins}, **({"juge_muet": True} if note.get("fautes") is None else {}))
+                 "dessins": dessins}, **({"juge_muet": True} if note.get("fautes") is None else {}),
+                **({"illisibles": note["illisibles"]} if note.get("illisibles") else {}))
 
 
 async def _depart_du_premier_plan(plans: list, k: int, fiches: list, a_eviter: list, lieu: Optional[str] = None,
@@ -8562,9 +8590,11 @@ async def _depart_apres_coupe(plans: list, k: int, fiches: list, fin: bytes, a_e
     for n in range(1, video_h3.RACCORD_ESSAIS + 1):
         d = await _depart_redemande(dict(corps))
         image = video_h3.depart_lire(d["id"])
-        fautes, erreur = await _fautes_de_raccord(fin, image, d.get("texte") or corps["texte"])
-        note = {"fautes": None if erreur else fautes,
-                "graves": sum(video_h3.faute_de_depart_grave(f, plan) for f in fautes)}
+        illisibles = []
+        fautes, erreur = await _fautes_de_raccord(fin, image, d.get("texte") or corps["texte"], illisibles)
+        note = dict({"fautes": None if erreur else fautes,
+                     "graves": sum(video_h3.faute_de_depart_grave(f, plan) for f in fautes)},
+                    **({"illisibles": illisibles} if illisibles else {}))
         if meilleur is None or (note["graves"], len(fautes)) < (meilleur[1]["graves"], len(meilleur[1]["fautes"] or [])):
             meilleur = (image, note)
         if not fautes:
@@ -10125,20 +10155,23 @@ async def _plaque_qwen(description: str, dedans: str, essais: list = None) -> tu
     for n in range(1, PLAQUE_ESSAIS + 1):
         vue = "data:image/png;base64," + base64.b64encode(
             await _qwen_image(base, refs, texte, toile_seule=True)).decode()
+        illisibles = []   # lot 18 : une réponse illisible redemandée une fois, son texte gardé au journal
+        lus = {"illisibles": illisibles}
         try:
-            fautes, ecartees = video_h3.fautes_sans_compte(video_h3.lire_raccord(await _juge_vision(
-                video_h3.consigne_plaque(description, dedans), [vue], "le contrôle de la plaque")))
+            fautes, ecartees = video_h3.fautes_sans_compte(await _juge_relu(
+                _juge_vision, video_h3.consigne_plaque(description, dedans), [vue], "le contrôle de la plaque",
+                illisibles=illisibles))
         except (HTTPException, ValueError) as exc:
             detail = str(getattr(exc, "detail", None) or exc)
             log.warning("contrôle de la plaque muet : %s", detail)
-            essais.append({"essai": n, "image": vue, "muet": detail, "juge": juge})
+            essais.append(dict({"essai": n, "image": vue, "muet": detail, "juge": juge}, **(lus if illisibles else {})))
             return None, dict({"plaques": plaques, "juge_muet": True,
                                "pourquoi": "plaque non jugée, pas de fiche : %s" % detail},
                               **({"comptes": comptes} if comptes else {}))
         plaques.append(fautes)
         comptes += ecartees
         if fautes:
-            essais.append({"essai": n, "image": vue, "fautes": fautes, "juge": juge})
+            essais.append(dict({"essai": n, "image": vue, "fautes": fautes, "juge": juge}, **(lus if illisibles else {})))
         if not fautes:
             return vue, dict({"plaques": plaques}, **({"comptes": comptes} if comptes else {}))
     return None, dict({"plaques": plaques, "pourquoi": "plaque refusée %d fois par le juge : %s"
@@ -10223,13 +10256,14 @@ def _fins_vues(film, fins: list, repris: list) -> dict:
     return {i + 1: v for i, v in zip(garder, images)}
 
 
-async def _fautes_de_raccord(fin: bytes, image: bytes, description: str) -> tuple:
+async def _fautes_de_raccord(fin: bytes, image: bytes, description: str, illisibles: Optional[list] = None) -> tuple:
     """(fautes, erreur) : le juge compare la dernière image du plan d'avant et l'image de départ de la coupe ; une
-    réponse illisible ou un chat en panne rend ([], la raison)."""
+    réponse illisible est redemandée une fois (lot 18, son texte dans `illisibles`) ; deux, ou un chat en panne,
+    rendent ([], la raison)."""
     try:
-        return video_h3.lire_raccord(await _chat_du_studio(
-            video_h3.consigne_raccord(description), "le contrôle du raccord",
-            images=[_data_url(fin), _data_url(image)], modele=video_h3.MODELE_JUGE)), ""
+        return await _juge_relu(
+            _chat_du_studio, video_h3.consigne_raccord(description), "le contrôle du raccord",
+            images=[_data_url(fin), _data_url(image)], modele=video_h3.MODELE_JUGE, illisibles=illisibles), ""
     except (ValueError, HTTPException) as exc:
         return [], str(getattr(exc, "detail", exc))
 
