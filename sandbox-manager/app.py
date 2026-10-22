@@ -4762,9 +4762,21 @@ async def _creer_depart(corps: dict) -> dict:
         try:
             k = int(corps.get("plan") or 0) - 1
             ids = [str(f) for f in corps["fiches"]]
-            for fid, par_plan in (await _tenues_des_plans(ids, plans)).items():
+            # Lot 17 (22/10, plan 2) : d'abord la tenue que la fiche garde et que le texte du plan écrit, sans le
+            # chat (il l'avait écrite autrement : photo « neuve » chez Google, 402, Qwen jamais atteint). Le chat pour
+            # les autres seulement ; une tenue inconnue d'un film tourné ici se fait par Qwen et son juge, jamais par
+            # le routeur.
+            texte_plan = plans[k]["image_paroles"] if 0 <= k < len(plans) else ""
+            for fid in ids:
+                gardee = video_h3.tenue_du_texte(fid, texte_plan) if texte_plan else None
+                b64 = video_h3.fiche_tenue_image(fid, gardee) if gardee else None
+                if b64:
+                    tenues[fid] = b64
+            autres = [f for f in ids if f not in tenues]
+            ou = "maison" if _QWEN_OU.get() == "maison" else None
+            for fid, par_plan in ((await _tenues_des_plans(autres, plans)) if autres else {}).items():
                 if 0 <= k < len(par_plan) and par_plan[k]:
-                    tenues[fid] = (await _photo_de_tenue(fid, par_plan[k]))[0]
+                    tenues[fid] = (await _photo_de_tenue(fid, par_plan[k], ou, []))[0]
         except (TypeError, ValueError) as exc:
             raise HTTPException(400, "Plans ou fiches illisibles.") from exc
     try:
@@ -8671,6 +8683,16 @@ async def video_h3_plan(request: Request, authorization: Optional[str] = Header(
                 image, depart = await _depart_apres_coupe(plans, k, fiches_film, fin_avant, remarques, lieu, dedans)
             else:
                 image, depart = await _depart_du_premier_plan(plans, k, fiches_film, remarques, lieu, dedans)
+            # Lot 17 (22/10) : juge muet, ou une faute grave à chaque dessin : H3 ne part pas sur ce départ ; il est
+            # gardé (h3-departs-refuses/, comme les plaques refusées) et la réponse le dit, en 409.
+            if depart.get("juge_muet") or depart.get("depart_grave"):
+                dossier = video_h3.depart_refuse_garder(k + 1, image, depart, plans[k]["image_paroles"])
+                return JSONResponse(status_code=409, content={
+                    "detail": "Image de départ du plan %d %s : rien n'est tourné. Le départ dessiné est gardé dans %s."
+                    % (k + 1, "non jugée, le juge du départ n'a pas répondu" if depart.get("juge_muet")
+                       else "refusée, une faute grave à chaque dessin (%s)" % "; ".join(depart.get("fautes") or []),
+                       dossier),
+                    "depart": depart, "refuse": str(dossier)})
             image = await asyncio.to_thread(montage.recadrer_image, image, *video_h3.DEFINITIONS[definition])
             payload = await _payload_du_plan(plans, k, [image], commun, fiches_film, definition, lieux, corrections,
                                              corps.get("developper") is not False, False, [], notes, noms_du_film)

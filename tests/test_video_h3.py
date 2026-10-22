@@ -13233,3 +13233,98 @@ def test_lot16_la_consigne_du_lieu_ne_nomme_aucun_meuble_en_exemple(h3):
     v.fiche_poser_image(lieu["id"], "face", PNG)
     demande, _ = v.demande_image("Wide shot, evening, on the terrace.", lieu=lieu["id"])
     assert "sofa" not in demande["prompt"] and "armchair" not in demande["prompt"]
+
+
+# --- Lot 17 (22/10, plan 2 de « La princesse du château blanc ») ----------------------------------------------------
+# Le départ du plan 2 a demandé la tenue au chat, qui l'a écrite autrement que la fiche ; la photo « neuve » est
+# partie chez Google (402) trois fois, Qwen ici jamais atteint. Le départ prend d'abord la tenue que la fiche garde
+# et que le texte du plan écrit ; une tenue inconnue se fait par le moteur du film (Qwen ici et son juge).
+
+def _depart_capture(h3, monkeypatch):
+    """_creer_depart sans dessin réel : rend les demandes d'image reçues ; le routeur et le chat des tenues sont
+    interdits (une erreur s'ils sont appelés)."""
+    demandes = []
+
+    async def image(demande):
+        demandes.append(demande)
+        return "data:image/png;base64," + PNG, "Qwen-Image 2.1"
+    monkeypatch.setattr(h3, "_image_de_depart", image)
+
+    async def interdit(*a, **k):
+        raise AssertionError("le routeur ou le chat des tenues n'a rien à faire ici")
+    monkeypatch.setattr(h3, "_image_du_studio", interdit)
+    return demandes, interdit
+
+
+def test_lot17_le_depart_prend_la_tenue_que_la_fiche_garde_sans_le_chat(h3, monkeypatch):
+    v = h3.video_h3
+    fid = _hermione_en_robe(v)
+    demandes, interdit = _depart_capture(h3, monkeypatch)
+    monkeypatch.setattr(h3, "_tenues_des_plans", interdit)
+    h3._QWEN_OU.set("maison")
+    asyncio.run(h3._creer_depart({"texte": v.texte_depart({"image_paroles": PLAN2_LOT16}), "fiches": [fid],
+                                  "plans": [PLAN2_LOT16], "plan": 1}))
+    # la photo de la robe gardée sur la fiche part avec le portrait
+    assert demandes[0]["image_reference"][-1].endswith(_png16(2))
+
+
+def test_lot17_une_tenue_inconnue_se_fait_par_le_moteur_du_film_jamais_le_routeur_ici(h3, monkeypatch):
+    v = h3.video_h3
+    fid = _hermione_en_robe(v)
+    cape = "a red velvet cloak"
+    texte = "Medium shot: Hermione, in " + cape + ", stands by the door."
+    demandes, _interdit = _depart_capture(h3, monkeypatch)
+    releves, faites = [], []
+
+    async def tenues(ids, plans):
+        releves.append(ids)
+        return {fid: [cape]}
+    monkeypatch.setattr(h3, "_tenues_des_plans", tenues)
+
+    async def photo(f, tenue, ou=None, faites_=None):
+        faites.append((f, tenue, ou))
+        return _png16(3), False
+    monkeypatch.setattr(h3, "_photo_de_tenue", lambda f, t, ou=None, faites=None: photo(f, t, ou, faites))
+    for ou, attendu in (("maison", "maison"), ("modal", None)):
+        h3._QWEN_OU.set(ou)
+        asyncio.run(h3._creer_depart({"texte": texte, "fiches": [fid], "plans": [texte], "plan": 1}))
+        # le chat n'est demandé que pour la fiche dont le texte n'écrit aucune tenue gardée
+        assert releves[-1] == [fid] and faites[-1] == (fid, cape, attendu)
+    assert demandes[-1]["image_reference"][-1].endswith(_png16(3))
+
+
+def _plan2_corps():
+    # « modal » : le Studio des tests n'a pas de carte branchée ; l'arrêt ne dépend pas du moteur
+    return {"plans": PLANS_PHARE, "k": 1, "ou": "modal", "definition": "480p", "longueur": 124, "developper": False}
+
+
+def test_lot17_le_plan_s_arrete_seul_quand_chaque_depart_a_une_faute_grave(h3, monkeypatch, tmp_path):
+    v = h3.video_h3
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path, {"le contrôle de l'image de départ": [
+        _non("A second man stands by the window.")] * 3})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=_plan2_corps())
+    assert r.status_code == 409, r.text
+    d = r.json()
+    assert "rien n'est tourné" in d["detail"] and d["depart"]["depart_grave"] is True and len(dessins) == 3
+    time.sleep(0.2)
+    assert not lances and not d.get("job")
+    # le départ dessiné est gardé, comme les plaques refusées (lot 14), avec son journal
+    dossier = Path(d["refuse"])
+    assert dossier.parent == v.DOSSIER_FICHES.parent / "h3-departs-refuses"
+    assert (dossier / "depart_plan1.png").read_bytes() == base64.b64decode(PNG)
+    ligne = json.loads((dossier / "juge.jsonl").read_text(encoding="utf-8"))
+    assert ligne["plan"] == 1 and ligne["depart_grave"] is True and ligne["ok"] is False
+
+
+def test_lot17_le_plan_s_arrete_seul_quand_le_juge_du_depart_est_muet(h3, monkeypatch, tmp_path):
+    lances, _dessins = _plan_seul_pret(h3, monkeypatch, tmp_path)
+
+    async def muet(consigne, quoi="", images=None, modele=None):
+        raise h3.HTTPException(503, "Le chat du Studio ne répond pas.")
+    monkeypatch.setattr(h3, "_chat_du_studio", muet)
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=_plan2_corps())
+    assert r.status_code == 409, r.text
+    d = r.json()
+    assert d["depart"]["juge_muet"] is True and "juge" in d["detail"]
+    time.sleep(0.2)
+    assert not lances and Path(d["refuse"]).is_dir()

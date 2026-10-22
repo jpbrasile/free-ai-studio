@@ -4133,6 +4133,22 @@ def plaques_refusees_garder(nom: str, essais: list, description: str = "", decri
     return dossier
 
 
+def depart_refuse_garder(plan: int, image: bytes, note: dict, texte: str = "") -> Path:
+    """Lot 17 (22/10) : le départ d'un plan tourné seul que /video-h3/plan n'envoie pas à H3 (juge muet, ou une faute
+    grave à chaque dessin), gardé comme les plaques refusées (lot 8) : un dossier daté de h3-departs-refuses/, à côté
+    des fiches, avec son journal juge.jsonl (la note du départ). Rend le dossier."""
+    dossier = DOSSIER_FICHES.parent / "h3-departs-refuses" / (
+        time.strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(2).hex())   # date-machine
+    dossier.mkdir(parents=True)
+    ext = next(x for debut, x in _EXTENSIONS.items() if image.startswith(debut))
+    fichier = "depart_plan%d%s" % (plan, ext)
+    (dossier / fichier).write_bytes(image)
+    with (dossier / "juge.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(dict(note, vue="depart", plan=plan, texte=texte, refusee=fichier, ok=False,
+                                le=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False) + "\n")
+    return dossier
+
+
 def dedans_du_corps(valeur) -> str:
     """Le `dedans` d'un corps de route : "" sans lui ; « inside » et sept mots anglais au plus, comme
     film_auto.lire_dedans le garde. ValueError sinon."""
