@@ -2782,7 +2782,8 @@ def test_le_film_se_simule_en_images_debut_et_fin_sans_rien_tourner(h3, monkeypa
     assert "end of the scene" in demandes[3] and "a crystal sprout : at the centre, grown." in demandes[3]
     # 03/10, propriétaire : l'image de fin a aussi les photos des fiches présentes à la fin
     # (Mila, l'objet clef), jamais celles des absents (Mila n'est pas au plan 2).
-    assert "Mila is the person" in demandes[1] and "the pot is the object" in demandes[1]
+    assert "The person in attached image 1 appears" in demandes[1] and "the pot is the object" in demandes[1]
+    assert "Mila" not in demandes[1]                       # lot 16 : la fiche personne n'est pas nommée
     assert "Mila" not in demandes[3].split(".")[0] and "the pot is the object" in demandes[3]
     # Point 5 (09/10) : la pousse, nommée et hors champ au début du plan 2, a sa carte, jointe à la fin du plan 2.
     assert photos[1] >= 3 and photos[3] >= 3 and "a crystal sprout is the object" in demandes[3]
@@ -3081,7 +3082,9 @@ def test_chaque_coupe_part_d_une_image_que_le_studio_cree_sinon_rien_ne_part(h3,
     assert r.status_code == 200, r.text
     sc = r.json()
     # Une image par « coupe » (plans 1 et 3), pas pour la suite, qui part du plan d'avant.
-    assert len(demandes) == 2 and "Zib atterrit" in json.dumps(demandes[0], ensure_ascii=False)
+    # Lot 16 : le texte du plan part, la fiche personne « Zib » y est remplacée par sa photo.
+    assert len(demandes) == 2 and "atterrit" in json.dumps(demandes[0], ensure_ascii=False)
+    assert "Zib" not in demandes[0]["prompt"]
     assert sc["plans"][0]["image_depart"] and "image_depart" not in sc["plans"][1] and sc["plans"][2]["image_depart"]
     # Comme la page : l'image de la coupe d'avant est jointe (même lieu, même lumière).
     assert [x["decor"] for x in vus] == [None, sc["plans"][0]["image_depart"]] and vus[1]["plan"] == 3
@@ -4477,8 +4480,10 @@ def test_1_l_image_du_studio_joint_toutes_les_photos_des_personnages(h3, monkeyp
     r = client(h3).post("/video-h3/image", headers=CLE, json={
         "texte": "Un café bondé", "ameliorations": ["le nom du café lisible"], "fiches": [lea, james]})
     assert r.status_code == 200, r.text
-    assert vu["json"]["prompt"].startswith("Léa is the person in attached images 1 to 2; James is the "
-                                           "person in attached image 3 (same face")
+    # Lot 16 : aucun nom de fiche personne dans le texte du modèle d'image.
+    assert vu["json"]["prompt"].startswith("The person in attached images 1 to 2 appears in the image; The person "
+                                           "in attached image 3 appears in the image (same face")
+    assert "Léa" not in vu["json"]["prompt"] and "James" not in vu["json"]["prompt"]
     assert len(vu["json"]["image_reference"]) == 3
     # La description rendue (celle qui passe à H3) ne présente pas les photos.
     assert r.json()["texte"].startswith("Un café bondé") and "jointe" not in r.json()["texte"]
@@ -4701,12 +4706,15 @@ def test_le_depliage_retouche_l_image_du_maitre_d_apres_les_fiches(h3, monkeypat
     assert len(demandes) == 2 and len(qwen) == 2
     assert ret["3"].startswith("aucun personnage")
     # La remarque du juge du maître est à éviter dès le premier dessin ; celle du contrôle, au suivant.
-    assert "image to redo" in demandes[0]["prompt"] and "Leila en double" in demandes[0]["prompt"]
+    assert "image to redo" in demandes[0]["prompt"] and "en double" in demandes[0]["prompt"]
+    assert "Leila" not in demandes[0]["prompt"]            # lot 16 : même dans la remarque du juge
     refs, texte = qwen[0]
     assert "Pixel est cubique" in texte and "Leila en double" not in texte
     assert texte.startswith("Leila is the character of <image2>.") and len(refs) == 1   # sa photo, pas de planche
     # Les noms, pas l'action : « looks at the sky » se dessinerait (04/10, la capsule déjà au sol au plan 1).
-    assert "Leila" in demandes[0]["prompt"] and "looks at the sky" not in demandes[0]["prompt"]
+    # Lot 16 : la fiche personne y est « the person in attached image 1 », jamais « Leila ».
+    assert "The person in attached image 1 appears" in demandes[0]["prompt"] and "Leila" not in demandes[0]["prompt"]
+    assert "looks at the sky" not in demandes[0]["prompt"]
     assert len(demandes[0]["image_reference"]) == 2   # la fiche de Leila, puis l'image du maître
     assert controles[0] == ("le contrôle de la retouche", 3)   # maître, retouche, photo de Leila
     assert len(demandes[1]["image_reference"]) == 3   # Pixel et Leila, puis l'image du maître
@@ -4804,7 +4812,8 @@ def test_le_plan_deplie_recoit_les_photos_des_fiches_qu_il_nomme_et_les_fautes_d
     assert r.status_code == 200, r.text
     assert "La lampe est allumée" in demandes[0]["prompt"] and "hello" not in demandes[0]["prompt"]
     # L'état de départ des éléments du plan va à la retouche (l'instant de l'image), pas l'action.
-    assert "the flashlight : in Leila's right hand, switched off." in demandes[0]["prompt"]
+    assert ("the flashlight : in the person in attached image 1's right hand, switched off."
+            in demandes[0]["prompt"])   # lot 16 : sans le nom de la fiche personne
     assert "is switched on" not in demandes[0]["prompt"]
     # Un personnage resté faux dans l'image de départ n'envoie pas ses photos à H3 (essais D et E du plan 6 :
     # Pixel redessiné en fille, ses photos face à elle, et H3 a fait deux Leila).
@@ -5463,7 +5472,7 @@ def test_la_planche_de_personnage_se_cree_sert_aux_images_et_se_supprime(h3, mon
     # Jointe aux images que le Studio crée avec ce personnage, jamais aux références de H3.
     demande, _ = v.demande_image("Tom dans un parc", fiches=[fid])
     assert len(demande["image_reference"]) == 3 and demande["image_reference"][2].startswith("data:image/jpeg")
-    assert demande["prompt"].startswith("Tom is the person in attached images 1 to 3")
+    assert demande["prompt"].startswith("The person in attached images 1 to 3 appears in the image")
     assert len(v.fiche_images(fid)) == 2
     f = c.delete(f"/video-h3/fiches/{fid}/planche", headers=CLE).json()
     assert f["planche"] is None and not (v.DOSSIER_FICHES / fid / "planche.jpg").exists()
@@ -5662,7 +5671,7 @@ def test_un_personnage_hors_champ_au_debut_n_est_pas_joint_a_l_image(h3, monkeyp
     r = client(h3).post("/video-h3/depart", headers=CLE, json={
         "texte": "Leila lit une carte", "fiches": [leila, tyler], "elements": elements})
     assert r.status_code == 200, r.text
-    assert "Leila is the person" in demandes[0]["prompt"] and "Tyler" not in demandes[0]["prompt"]
+    assert "The person in attached image 1 appears" in demandes[0]["prompt"] and "Tyler" not in demandes[0]["prompt"]
     assert len(demandes[0]["image_reference"]) == 1
     # Sans tableau, rien ne change : les deux fiches partent.
     assert v.fiches_au_depart([leila, tyler], None) == [leila, tyler]
@@ -7831,7 +7840,7 @@ def test_le_decor_a_sa_fiche_et_ne_part_pas_a_h3(h3):
     assert v.CONSIGNE_LIEU % 1 in demande["prompt"] and v.CONSIGNE_COUPE_LIEU in demande["prompt"]
     assert v.CONSIGNE_COUPE % 1 not in demande["prompt"]   # pas la dernière image : le lieu vient de la fiche
     # 03/10, « le fauteuil se balade » : les meubles du décor sont nommés et ne bougent pas.
-    assert "FURNITURE (sofa, armchair" in v.CONSIGNE_LIEU and "moved or replaced" in v.CONSIGNE_LIEU
+    assert "FURNITURE is exactly" in v.CONSIGNE_LIEU and "moved or replaced" in v.CONSIGNE_LIEU
     # Une image antérieure du film tient aussi les meubles, sans imposer ses objets.
     avant = v.depart_poser(PNG)
     avec, _ = v.demande_image("Wide shot. Leila sits.", lieu=lieu["id"], coupe=True, meubles=avant)
@@ -12723,12 +12732,12 @@ def test_lot9_les_demandes_d_image_du_film_sont_en_anglais(h3):
     fautes = {nom: _francais_dans(d["prompt"]) for nom, (d, _desc) in demandes.items() if _francais_dans(d["prompt"])}
     assert not fautes, " | ".join("%s : %s" % (nom, " ".join(mots[:6])) for nom, mots in sorted(fautes.items()))
     prompt = demandes["depart, coupe dans le lieu"][0]["prompt"]
-    assert "Tom is the person in attached image 1; ball is the object in attached image 2" in prompt
+    assert "The person in attached image 1 appears in the image; ball is the object in attached image 2" in prompt
     assert "Attached image 4 is the SETTING of the film" in prompt and "Attached image 5 is the last image" in prompt
     assert "do not repeat them: A man stands by the stairs. " in prompt and "Requested changes: make the sky" in prompt
     # Qwen lit les numéros anglais : la plaque du lieu passe en <image1>.
     _base, _refs, texte = h3.retouche_qwen.depuis_demande_image(demandes["depart, coupe dans le lieu"][0], 4)
-    assert "Tom is the person in <image2>; ball is the object in <image3>" in texte
+    assert "The person in <image2> appears in the image; ball is the object in <image3>" in texte
     assert "<image1> is the SETTING" in texte and "<image5> is the last image" in texte and "attached" not in texte
 
 
@@ -13079,3 +13088,148 @@ def test_lot15_sans_fiche_la_reponse_dit_qui_a_decrit(h3, monkeypatch):
     _plaque_groq(h3, monkeypatch, [h3.HTTPException(503, "Le juge des images (Groq) n'a pas de clé.")])
     d = client(h3).post("/video-h3/lieu", headers=CLE, json={"plans": PLANS_PHARE, "ou": "maison"}).json()
     assert d["fiche"] is None and d["juge_muet"] and d["decrit_par"] == "openrouter cohere/north-mini-code:free"
+
+
+# Lot 16 (22/10, plan 2 du château blanc) : /video-h3/plan envoyait à H3 le seul portrait de la fiche (face.png, épaules
+# nues) ; la robe n'était tenue que par l'image de départ. Skill h3-syntaxe §3 : une personne en tenue part avec ses
+# 2 gros plans du visage + 2 photos en pied (les 2 en pied seulement si une clé de fin la montre). Et aucune demande
+# d'image ne nomme une fiche personne (« Hermione is the person in attached image 1 »).
+def _png16(n):
+    return base64.b64encode(b"\x89PNG\r\n\x1a\n" + bytes([n]) * 64).decode()
+
+
+PLAN2_LOT16 = ("Medium-wide shot, evening: Hermione, in " + ROBE + ", leans on the carved balustrade in three-quarter "
+               "view, looking out over the valley. Hermione keeps moving, slowly turning a small white silk handkerchief "
+               "between her fingers.")
+
+
+def _hermione_en_robe(v, nom="Hermione", vues=None):
+    fid = v.fiche_creer(nom, HERMIONE)["id"]
+    v.fiche_poser_image(fid, "face", _png16(1))
+    v.fiche_poser_tenue(fid, ROBE, _png16(2))
+    for vue in (v.VUES_TENUE if vues is None else vues):
+        v.fiche_poser_tenue_vue(fid, ROBE, vue, _png16(10 + list(v.VUES_TENUE).index(vue)))
+    return fid
+
+
+def test_lot16_la_tenue_du_plan_et_ses_vues(h3):
+    v = h3.video_h3
+    fid = _hermione_en_robe(v)
+    assert v.tenue_du_texte(fid, PLAN2_LOT16) == ROBE
+    assert v.tenue_du_texte(fid, "Hermione leans on the balustrade.") is None
+    assert v.vues_tenue_h3(fid, ROBE) == list(v.VUES_TENUE)
+    # une clé de fin qui la montre : les 2 en pied seulement
+    assert v.vues_tenue_h3(fid, ROBE, fin_montre=True) == ["pied_face", "pied_trois_quarts"]
+    # peu de place : les deux essentielles (tour360._essentielles)
+    assert v.vues_tenue_h3(fid, ROBE, place=3) == ["visage_face", "pied_face"]
+    assert v.vues_tenue_h3(fid, ROBE, place=1) == []
+    # une fiche sans vues de cette tenue : rien
+    partielle = _hermione_en_robe(v, "Morgane", vues=["pied_face"])
+    assert v.vues_tenue_h3(partielle, ROBE) == ["pied_face"]
+    autre = v.fiche_creer("Leila", "x")["id"]
+    v.fiche_poser_image(autre, "face", _png16(3))
+    assert v.vues_tenue_h3(autre, ROBE) == []
+
+
+def test_lot16_preparer_envoie_les_vues_de_la_tenue_et_dit_leur_role(h3):
+    v = h3.video_h3
+    fid = _hermione_en_robe(v)
+    payload = {"mode": "references", "fiches": [fid], "images": [], "depart_reference": _png16(99),
+               "image_paroles": PLAN2_LOT16, "ambiance": "Swallows call over the valley, clearly audible.",
+               "longueur": 311, "definition": "480p", "graine": 1,
+               "vues_tenues": {fid: {"tenue": ROBE, "vues": list(v.VUES_TENUE)}}}
+    p = v.preparer(payload)
+    envoyees = list(p["demande"]["images"].values())
+    assert envoyees == [_png16(10), _png16(11), _png16(12), _png16(13), _png16(99)]
+    assert _png16(1) not in envoyees   # le portrait sans la robe n'y va plus
+    invite = p["resume_public"]["invite"]
+    assert ("<Subject 1> is the person: the face, framed by the headwear, in <Picture 1> and <Picture 2>, close-ups "
+            "of the same face from the front and in three-quarter view; the clothing and the whole figure in "
+            "<Picture 3> and <Picture 4>, full-length photos of the same single person from the front and in "
+            "three-quarter view.") in invite
+    assert "<Picture 5> is the first frame of [Shot 1]" in invite
+    assert "<Subject 1> wears " + ROBE + " in every frame" in invite
+    assert "Hermione" not in invite
+    # une vue absente de la fiche : refus, rien ne part
+    with pytest.raises(ValueError):
+        v.preparer(dict(payload, vues_tenues={fid: {"tenue": "a red cloak", "vues": ["pied_face"]}}))
+
+
+def test_lot16_le_plan_tourne_seul_part_avec_les_vues_de_la_tenue(h3):
+    v = h3.video_h3
+    fid = _hermione_en_robe(v)
+    plans = [{"image_paroles": PLAN2_LOT16, "ambiance": "", "enchainement": "coupe"}]
+    notes = {"corriges": {}, "developpes": {}, "departs": {}, "deja_vus": {}}
+    payload = asyncio.run(h3._payload_du_plan(plans, 0, [CADRE], {"fiche": fid, "definition": "480p"}, [fid],
+                                              "480p", [], [], False, False, [], notes))
+    assert payload["mode"] == "references" and payload["fiches"] == [fid]
+    assert payload["vues_tenues"] == {fid: {"tenue": ROBE, "vues": list(v.VUES_TENUE)}}
+    assert len(v.preparer(dict(payload, longueur=311))["demande"]["images"]) == 5
+    # sans tenue écrite dans le plan : comme avant (le portrait de la fiche)
+    plans = [{"image_paroles": "Hermione leans on the balustrade.", "ambiance": "", "enchainement": "coupe"}]
+    payload = asyncio.run(h3._payload_du_plan(plans, 0, [CADRE], {"fiche": fid, "definition": "480p"}, [fid],
+                                              "480p", [], [], False, False, [], notes))
+    assert payload["mode"] == "references" and not payload.get("vues_tenues")
+
+
+def test_lot16_neuf_images_au_plus_le_personnage_d_abord(h3):
+    v = h3.video_h3
+    fid = _hermione_en_robe(v)
+    objets = []
+    for i in range(5):
+        o = v.fiche_creer("box%d" % i, "a box", "objet")["id"]
+        v.fiche_poser_image(o, "face", _png16(40 + i))
+        objets.append(o)
+    # 1 clé + 4 vues + 5 objets = 10 > 9 : le personnage garde ses 2 essentielles, aucune carte n'est chassée
+    assert v.vues_tenues_du_plan(PLAN2_LOT16, [fid] + objets) == {fid: {"tenue": ROBE,
+                                                                        "vues": ["visage_face", "pied_face"]}}
+    assert v.vues_tenues_du_plan(PLAN2_LOT16, [fid] + objets[:4]) == {fid: {"tenue": ROBE,
+                                                                            "vues": list(v.VUES_TENUE)}}
+
+
+def test_lot16_aucune_demande_d_image_ne_nomme_une_fiche_personne(h3):
+    v, q = h3.video_h3, h3.retouche_qwen
+    fid = _hermione_en_robe(v)
+    ballon = v.fiche_creer("ball", "a red ball", "objet")["id"]
+    v.fiche_poser_image(ballon, "face", _png16(5))
+    lieu = v.fiche_creer("White marble terrace", "a terrace", "decor")["id"]
+    v.fiche_poser_image(lieu, "face", _png16(6))
+    did = v.depart_poser(PNG)
+    depart = v.PREFIXE_DEPART + PLAN2_LOT16 + " Hermione's ball rests at her feet."
+    demandes = [
+        v.demande_image(depart, ["Hermione smiles"], [fid, ballon], lieu=lieu, a_eviter=["Hermione appears twice."]),
+        v.demande_image(depart, [], [fid], tenues={fid: _png16(2)}),
+        v.demande_image(depart, [], [fid], decor=did, coupe=True),
+        v.demande_image(v.TEXTE_RETOUCHE % "Hermione" + "x", [], [fid], retouche=did),
+        v.demande_image(v.texte_photo_tenue(ROBE), [], [fid]),
+    ]
+    for demande, _description in demandes:
+        assert "hermione" not in demande["prompt"].casefold(), demande["prompt"]
+    prompt = demandes[0][0]["prompt"]
+    assert prompt.startswith("The person in attached image 1 appears in the image; ball is the object in attached "
+                             "image 2 (same face"), prompt
+    assert "Realistic photo" in prompt and "the person in attached image 1, in " + ROBE in prompt
+    assert "The person in attached image 1 keeps moving" in prompt and "The person in attached image 1's ball" in prompt
+    # la description rendue (celle qui va à H3, où le nom devient <Subject N>) garde le nom
+    assert "Hermione" in demandes[0][1]
+    # Qwen : les numéros deviennent ses <imageN>, sans nom
+    _b, _r, texte = q.depuis_demande_image(demandes[0][0], demandes[0][0]["lieu_jointe"])
+    assert "hermione" not in texte.casefold() and "the person in <image2>" in texte
+    # le film automatique dessine ses départs par le même chemin (_creer_depart)
+    assert "video_h3.demande_image(" in inspect.getsource(h3._creer_depart)
+
+
+# Lot 16 (e) : CONSIGNE_LIEU nommait des meubles en exemple (« sofa, armchair, table, shelf… ») même pour un dehors ;
+# un nom d'objet devient un indice (la cabane meublée de la forêt c6e0, lot 14). La fiche décor ne garde pas si
+# elle est un dehors : la parenthèse d'exemples part pour tous, le reste reste mot pour mot.
+def test_lot16_la_consigne_du_lieu_ne_nomme_aucun_meuble_en_exemple(h3):
+    v = h3.video_h3
+    for meuble in ("sofa", "armchair", "table", "shelf"):
+        assert meuble not in v.CONSIGNE_LIEU.casefold()
+    assert ("the FURNITURE is exactly that of the setting, same shape, same size, same colour, at the same place "
+            "against the same walls: none is added, removed, moved or replaced.") in v.CONSIGNE_LIEU
+    assert v.CONSIGNE_LIEU.startswith("Attached image %d is the SETTING of the film, empty of people")
+    lieu = v.fiche_creer("White marble terrace", "A terrace of white marble tiles.", "decor")
+    v.fiche_poser_image(lieu["id"], "face", PNG)
+    demande, _ = v.demande_image("Wide shot, evening, on the terrace.", lieu=lieu["id"])
+    assert "sofa" not in demande["prompt"] and "armchair" not in demande["prompt"]

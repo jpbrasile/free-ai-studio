@@ -8487,7 +8487,15 @@ async def _payload_du_plan(plans: list, k: int, images: list, commun: dict, fich
         if any(immobile for _n, _e, immobile in vus):
             payload["image_paroles"] = (texte_deplie.rstrip() + " " + video_h3.deja_en_vue() + ". "
                                         + video_h3.PERSONNE_D_AUTRE)
-    if not suite_apres and nommees:
+    # Lot 16 (22/10, plan 2 du château blanc) : une personne dont le plan écrit la tenue part avec les vues de cette
+    # tenue (skill h3-syntaxe §3 : 2 gros plans du visage + 2 photos en pied, rôles dits), plus avec son portrait
+    # (face.png, épaules nues : la robe n'était tenue que par l'image de départ). Aucune clé de fin ici.
+    vues_tenues = video_h3.vues_tenues_du_plan(plans[k]["image_paroles"], nommees) if not suite_apres and nommees \
+        else {}
+    if vues_tenues:
+        payload.update(mode="references", images=[], depart_reference=images[0], visages_seuls=False,
+                       fiches=nommees, fiche=None, vues_tenues=vues_tenues)
+    elif not suite_apres and nommees:
         nb_photos, visages_seuls = video_h3.photos_avec_depart(nommees)
         if 0 < nb_photos < video_h3.MODES["references"]["images_max"]:
             payload.update(mode="references", images=[], depart_reference=images[0],

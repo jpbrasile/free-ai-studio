@@ -1208,11 +1208,12 @@ CONSIGNE_COUPE = ("Attached image %d is the last image of the previous shot: thi
 # 03/10, « Le jardin de verre » : le canapé beige du décor est revenu en fauteuil à droite
 # (plan 1), contre un autre mur ou au premier plan (plans 3, 4, 6) — « le fauteuil se
 # balade », « le canapé aurait dû faire partie du décor id » (propriétaire). Les meubles
-# sont nommés ici, et décrits dans la fiche (consigne_decor_du_texte).
+# sont nommés ici, et décrits dans la fiche (consigne_decor_du_texte). Lot 16 (e) : plus d'exemples de meubles, un
+# nom d'objet devient un indice (la cabane meublée de la forêt c6e0) ; la fiche ne dit pas si le lieu est un dehors.
 CONSIGNE_LIEU = ("Attached image %d is the SETTING of the film, empty of people: it is the same place, with the same "
                  "buildings, the same ground, the same light and every fixed element at the same place (what is on "
-                 "the left stays on the left, nothing appears or disappears); the FURNITURE (sofa, armchair, table, "
-                 "shelf…) is exactly that of the setting, same shape, same size, same colour, at the same place "
+                 "the left stays on the left, nothing appears or disappears); the FURNITURE "
+                 "is exactly that of the setting, same shape, same size, same colour, at the same place "
                  "against the same walls: none is added, removed, moved or replaced. The people and the objects "
                  "are placed as the description says. The camera stays on the side from which the setting is seen "
                  "(180-degree rule): only what the setting shows can be in the image, never the side behind the "
@@ -1423,6 +1424,19 @@ def reformuler_depart(texte: str, reponse: str, noms=()) -> str:
     return prefixe + (redite[len(prefixe):] if prefixe and redite.startswith(prefixe) else redite)
 
 
+_FIN_DE_PHRASE = re.compile(r"(?:^|[.!?][\"'»”)]*\s+)$")
+
+
+def sans_noms_de_personnes(texte: str, personnes: dict) -> str:
+    """Lot 16 (22/10) : le texte envoyé au modèle d'image, chaque nom de fiche personne (`personnes` : {nom : « the
+    person in attached image N »}) remplacé par ce qui la désigne ; une majuscule en tête de phrase."""
+    for nom in sorted(personnes, key=len, reverse=True):
+        def designer(m, qui=personnes[nom]):
+            return qui[0].upper() + qui[1:] if _FIN_DE_PHRASE.search(m.string[:m.start()]) else qui
+        texte = re.sub(motif_fiche(nom), designer, texte)
+    return texte
+
+
 def demande_image(texte: str, ameliorations=(), fiches=(), decor=None, tenues=None, coupe: bool = False,
                   lieu=None, fin_de=None, meubles=None, a_eviter=(), retouche=None) -> tuple:
     """(demande au routeur, description de l'image). La description est ce que
@@ -1447,7 +1461,7 @@ def demande_image(texte: str, ameliorations=(), fiches=(), decor=None, tenues=No
     fautes = [f for f in (" ".join(str(x or "").split()).rstrip(".") for x in a_eviter) if f][:A_EVITER_MAX]
     if not isinstance(fiches, (list, tuple)) or len(set(map(str, fiches))) != len(fiches):
         raise ValueError("Liste de fiches illisible.")
-    photos, presentation = [], []
+    photos, presentation, personnes = [], [], {}
     tenues = tenues or {}
     for fid in fiches:
         fiche = fiche_lire(fid)
@@ -1463,8 +1477,15 @@ def demande_image(texte: str, ameliorations=(), fiches=(), decor=None, tenues=No
             urls.append(_data_url(tenue))
         n = len(photos)
         qui = {"objet": "the object", "pose": "the hand pose"}.get(fiche.get("genre"), "the person")
-        presentation.append("%s is %s in attached images %d to %d" % (fiche["nom"], qui, n + 1, n + len(urls))
-                            if len(urls) > 1 else "%s is %s in attached image %d" % (fiche["nom"], qui, n + 1))
+        ou = ("attached images %d to %d" % (n + 1, n + len(urls)) if len(urls) > 1
+              else "attached image %d" % (n + 1))
+        if qui == "the person":
+            # Lot 16 (22/10, skill h3-syntaxe §3 : « ni dans la demande d'image qui le peint ») : une personne
+            # n'est jamais nommée ; ses photos la désignent, et son nom est remplacé partout dans le texte.
+            personnes[fiche["nom"]] = "the person in " + ou
+            presentation.append("The person in %s appears in the image" % ou)
+        else:   # un objet, une pose : leur nom anglais reste (comportement d'avant le lot 16)
+            presentation.append("%s is %s in %s" % (fiche["nom"], qui, ou))
         if tenue:
             presentation[-1] += ", dressed exactly as in attached image %d" % (n + len(urls))
         photos += urls
@@ -1518,7 +1539,8 @@ def demande_image(texte: str, ameliorations=(), fiches=(), decor=None, tenues=No
         raise ValueError("Quatorze photos au plus sur une image (fiches et plan précédent) : retirez un personnage.")
     if fautes:
         tete += CONSIGNE_A_EVITER % "; ".join(fautes)
-    demande = {"prompt": tete + description + " " + FIGURANTS_IMAGE, "n": 1, "size": TAILLE_IMAGE_DEMANDEE}
+    demande = {"prompt": sans_noms_de_personnes(tete + description + " " + FIGURANTS_IMAGE, personnes), "n": 1,
+               "size": TAILLE_IMAGE_DEMANDEE}
     if photos:
         demande["image_reference"] = photos
     if lieu_rang:
@@ -3151,6 +3173,46 @@ def fiche_tenue_vue(fid, tenue: str, vue: str):
     return base64.b64encode(chemin.read_bytes()).decode() if chemin and chemin.is_file() else None
 
 
+def tenue_du_texte(fid, texte: str):
+    """Lot 16 : la tenue de la fiche que le texte du plan écrit en entier (casse et ponctuation mises à part), la plus
+    longue s'il y en a plusieurs ; None sinon."""
+    t = " " + _norme_replique(str(texte or "")) + " "
+    tenues = [v["tenue"] for v in (fiche_lire(fid).get("tenues") or {}).values() if isinstance(v, dict)]
+    trouvees = [x for x in tenues if _cle_tenue(x) and " " + _cle_tenue(x) + " " in t]
+    return max(trouvees, key=len) if trouvees else None
+
+
+def vues_tenue_h3(fid, tenue: str, fin_montre: bool = False, place: int = None) -> list:
+    """Lot 16 (skill h3-syntaxe §3) : les vues de cette tenue qui partent à H3, dans l'ordre de VUES_TENUE, parmi celles
+    faites sur la fiche : 2 gros plans du visage + 2 photos en pied ; les photos en pied seulement quand une clé de
+    fin la montre (gros plans + clés épinglées : un visage géant transparent). `place` : les images qui lui restent ;
+    au-delà, ses deux essentielles (tour360._essentielles), et rien si elles ne tiennent pas."""
+    import tour360   # tour360 importe ce module : ici, à l'appel
+    vues = [v for v in VUES_TENUE if (not fin_montre or not VUES_TENUE[v][0]) and fiche_tenue_vue(fid, tenue, v)]
+    if place is not None and len(vues) > place:
+        vues = tour360._essentielles(vues)
+        if len(vues) > place:
+            return []
+    return vues
+
+
+def vues_tenues_du_plan(texte: str, ids: list, fin_montre: bool = False) -> dict:
+    """Lot 16 : {fiche : {tenue, vues}} des personnes du plan dont la tenue écrite a ses vues sur la fiche, pour un clip
+    parti d'une image de départ (une place, MODES["references"]["images_max"] en tout). Le personnage d'abord ; il
+    ne chasse aucune autre fiche : s'il manque de place, ses deux essentielles ; {} si même elles ne tiennent pas."""
+    fiches = [fiche_lire(f) for f in ids]
+    tenues = {f["id"]: tenue_du_texte(f["id"], texte) for f in fiches if not fiche_est_objet(f)}
+    tenues = {fid: t for fid, t in tenues.items() if t and vues_tenue_h3(fid, t, fin_montre)}
+    autres = sum(_nombre_images_h3(f) for f in fiches if f["id"] not in tenues)
+    place = MODES["references"]["images_max"] - 1 - autres
+    choix = {fid: vues_tenue_h3(fid, t, fin_montre) for fid, t in tenues.items()}
+    if sum(map(len, choix.values())) > place:
+        choix = {fid: vues_tenue_h3(fid, tenues[fid], fin_montre, 2) for fid in choix}
+    if not choix or not all(choix.values()) or sum(map(len, choix.values())) > place:
+        return {}
+    return {fid: {"tenue": tenues[fid], "vues": vues} for fid, vues in choix.items()}
+
+
 def fiche_tenue_fichier(fid, tenue: str, vue: str) -> Path:
     """Lot 5 (20/10) : le fichier de la photo en pied (`vue` = « photo ») ou d'une vue de la tenue, servi tel quel à
     la page ; ValueError (« inconnue ») s'il n'est pas sur la fiche."""
@@ -3260,7 +3322,7 @@ def tenues_par_plan(par_plan: dict, nombre: int) -> list:
 def sujets_des_fiches(nombres: list, tenues=(), ecrites=None, objets=(), voix=None,
                       presents=None, depart=None, parleurs=None, suite=False, au_depart=None,
                       planches=(), vues=(), legere=False, lieu=None, nb_plans=1, etiquettes=None,
-                      son_lieu=None, son_lieu_suite=False, relais=False) -> str:
+                      son_lieu=None, son_lieu_suite=False, relais=False, roles=None) -> str:
     """Les personnages, désignés par leurs images seulement : `nombres` dit
     combien d'images a chaque fiche, dans l'ordre des <Subject N>. La
     description d'une fiche ne sert qu'à fabriquer ses images : mise dans
@@ -3285,7 +3347,9 @@ def sujets_des_fiches(nombres: list, tenues=(), ecrites=None, objets=(), voix=No
     `son_lieu` : le numéro de <Audio N> de la piste son du lieu (05/10) ; recopiée sur une coupe
     (« partially_copy »), simple référence sur une suite (guide de MiniMax : continuation).
     `relais` : le plan prolonge le précédent par son latent (voie « latent », V3) : « [video continuation] » sans
-    <Video 1>, le latent n'étant pas une vidéo citée."""
+    <Video 1>, le latent n'étant pas une vidéo citée.
+    `roles` (lot 16) : {rang : noms de ses vues de tenue (VUES_TENUE)} ; la définition dit ce que chaque image apporte
+    (tour360.roles_personne)."""
     definitions, garde, premiere, voix_dites, garde_sons = [], [], 1, [], []
     presents = set(range(len(nombres))) if presents is None else set(presents)
     for k, nombre in enumerate(nombres):
@@ -3317,7 +3381,11 @@ def sujets_des_fiches(nombres: list, tenues=(), ecrites=None, objets=(), voix=No
         # photos de la fiche, la tenue de sa photo (guide de MiniMax, 2.1 : « whose appearance comes from
         # <Picture 1> and whose walking motion comes from <Video 1> »).
         visage = tenue = None
-        if k in tenues and nombre > 1:
+        if k in (roles or {}):
+            import tour360   # tour360 importe ce module : ici, à l'appel
+            refs = [f"<Picture {premiere - nombre + i}>" for i in range(nombre)]
+            definitions.append(f"<Subject {k + 1}> is {qui}: {tour360.roles_personne(roles[k], refs)}.")
+        elif k in tenues and nombre > 1:
             visage = ", ".join(f"<Picture {premiere - nombre + i}>" for i in range(nombre - 1))
             tenue = f"<Picture {premiere - 1}>"
             definitions.append(f"<Subject {k + 1}> is {qui} "
@@ -6274,6 +6342,13 @@ def preparer(payload: dict, graine_hasard=None) -> dict:
     if not isinstance(tenues, dict) or not isinstance(ecrites, dict) or not all(
             isinstance(t, str) and len(t) <= 300 for t in ecrites.values()):
         raise ValueError("Tenues illisibles.")
+    # Lot 16 : {fiche : {tenue, vues}} (vues_tenues_du_plan) ; ces personnes partent avec les vues de leur tenue.
+    vues_tenues = payload.get("vues_tenues") or {}
+    if not isinstance(vues_tenues, dict) or not all(
+            isinstance(x, dict) and isinstance(x.get("tenue"), str) and isinstance(x.get("vues"), list)
+            and x["vues"] and all(vue in VUES_TENUE for vue in x["vues"]) for x in vues_tenues.values()):
+        raise ValueError("Vues de tenue illisibles.")
+    roles_k = {}   # rang de la fiche -> les noms de ses vues, dans l'ordre de ses <Picture N>
     fiches, de_la_fiche, nombres, avec_tenue, ecrites_k, avec_planche = [], [], [], set(), {}, set()
     voix_k, sons = {}, []   # le profil voix de chaque personnage qui en a un (29/09)
     candidates = []   # (rang, voix) ; seuls ceux qui parlent dans ce plan la gardent (30/09)
@@ -6294,6 +6369,18 @@ def preparer(payload: dict, graine_hasard=None) -> dict:
             images_fiche = fiche_images(fiche["id"])
             if not images_fiche:
                 raise ValueError(f"La fiche « {fiche['nom']} » n'a encore aucune image : créez-les d'abord.")
+            de_la_fiche += images_fiche
+            nombres.append(len(images_fiche))
+            continue
+        vt = vues_tenues.get(fiche["id"])
+        if vt:   # lot 16 : ni portrait de la fiche, ni planche, ni photo de tenue ; ses vues, leur rôle dit
+            images_fiche = [fiche_tenue_vue(fiche["id"], vt["tenue"], vue) for vue in vt["vues"]]
+            if not all(images_fiche):
+                raise ValueError(f"La fiche « {fiche['nom']} » n'a pas ces vues de la tenue : créez-les d'abord.")
+            roles_k[len(nombres)] = list(vt["vues"])
+            ecrites_k[len(nombres)] = " ".join(vt["tenue"].split())
+            if fiche.get("voix"):
+                candidates.append(len(nombres))
             de_la_fiche += images_fiche
             nombres.append(len(images_fiche))
             continue
@@ -6442,7 +6529,7 @@ def preparer(payload: dict, graine_hasard=None) -> dict:
                                    etiquettes={k: f["etiquette_h3"] for k, f in enumerate(fiches)
                                                if f.get("etiquette_h3")}, son_lieu=son_lieu,
                                    son_lieu_suite=bool(payload.get("suite_latent")),
-                                   relais=payload.get("relais_latent") is True)
+                                   relais=payload.get("relais_latent") is True, roles=roles_k)
                  # En mode Références, le style est dit AVANT [Shot 1], en une phrase (ref-en.txt, 5.2 :
                  # « Established in one or two English sentences before [Shot 1] » ; après [Shot 1],
                  # c'est la règle des autres modes, appliquée ici par erreur le 04/10). Un texte en
