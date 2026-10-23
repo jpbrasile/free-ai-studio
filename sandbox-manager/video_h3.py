@@ -2064,12 +2064,41 @@ def consigne_plaque_heure(moment: str) -> str:
             % (moment, moment, " (%s)" % vue if vue else "", moment))
 
 
+# Lot 23 (fiche 075155791304 : « soft morning light », « pale blue », « from the east » gardés devant la phrase du
+# soir). Une proposition coupe au « ; » et à la virgule suivie d'un mot qui en ouvre une ; ailleurs, une virgule ne
+# coupe pas (« casting a gentle, even illumination » reste d'un bloc).
+_LUMIERE_DITE = re.compile(r"\b(?:lights?|lighting|lit|sky|skies|sun|sunlight|sunlit|sunny|shadows?|illumination|"
+                           r"illuminated|glows?|glowing)\b", re.I)
+_PROPOSITION = re.compile(r";\s*|,\s*(?=(?:and|while|with|their|its|all|casting|reflecting|bathing|giving|under|where|"
+                          r"which|in|at|as)\b)", re.I)
+_LIANT_EN_TETE = re.compile(r"^(?:and|while|whereas)\s+", re.I)
+
+
+def sans_lumiere(description: str) -> str:
+    """La description sans aucune proposition qui dit la lumière, le ciel ou l'heure (_MOMENT, _LUMIERE_DITE) :
+    une phrase mixte perd sa proposition de lumière et garde son élément ; une phrase sans rien d'autre disparaît ;
+    une phrase sans lumière reste mot pour mot. Déterministe, sans chat."""
+    gardees = []
+    for phrase in re.split(r"(?<=[.!?])\s+", " ".join(str(description or "").split())):
+        corps = phrase.rstrip(".!? ")
+        parts = [p.strip() for p in _PROPOSITION.split(corps) if p.strip()]
+        restes = [p for p in parts if not (_MOMENT.search(p) or _LUMIERE_DITE.search(p))]
+        if len(restes) == len(parts):
+            gardees.append(phrase)
+        elif restes:
+            t = _LIANT_EN_TETE.sub("", ", ".join(restes))
+            gardees.append(t[0].upper() + t[1:] + ".")
+    return " ".join(g for g in gardees if g)
+
+
 def lieu_a_l_heure(lieu: dict, moment: str) -> tuple:
-    """(nom, description) de la fiche du lieu `lieu` à l'heure `moment` : « <nom> at <moment> », la description
-    suivie de sa lumière. ValueError si l'un ou l'autre dépasse sa longueur."""
+    """(nom, description) de la fiche du lieu `lieu` à l'heure `moment` : « <nom> at <moment> », la description sans
+    sa lumière d'origine (sans_lumiere, lot 23) suivie de celle du moment. ValueError si l'un ou l'autre dépasse sa
+    longueur."""
     nom = "%s at %s" % (lieu["nom"], moment)
     vue = phrase_de_l_heure(moment)
-    description = "%s The light and the sky are those of %s%s." % (lieu["description"], moment, ": " + vue if vue else "")
+    description = " ".join(x for x in (sans_lumiere(lieu["description"]), "The light and the sky are those of %s%s."
+                                       % (moment, ": " + vue if vue else "")) if x)
     if len(nom) > FICHE_NOM_MAX or len(description) > DECOR_DESCRIPTION_MAX:
         raise ValueError("« %s » : nom ou description trop longs pour une fiche." % nom)
     return nom, description

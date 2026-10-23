@@ -13722,8 +13722,9 @@ def test_lot22_la_plaque_du_soir_acceptee_est_une_fiche_avec_sa_source(h3, monke
     assert d["fiche"] and d["nom"] == "the fountain at sunset" and d["source"] == fid and d["plaques"] == [[]]
     f = v.fiche_lire(d["fiche"])
     assert f["genre"] == "decor" and f["source"] == fid and len(v.fiches_liste()) == avant + 1
-    assert f["description"] == (FONTAINE + " The light and the sky are those of sunset: "
-                                + v.phrase_de_l_heure("sunset") + ".")
+    # lot 23 : « in soft daylight » ôté avant d'ajouter la lumière du moment
+    assert f["description"] == ("A white stone fountain in the courtyard of a white castle. The light and the sky are "
+                                "those of sunset: " + v.phrase_de_l_heure("sunset") + ".")
     assert (v.DOSSIER_FICHES / d["fiche"] / f["images"]["face"]).read_bytes() == CADRE
     # Qwen : la plaque gardée en <image1>, aucune autre photo, la consigne de l'heure, la carte demandée
     assert dessins == [(base64.b64decode(PNG), [], v.consigne_heure("sunset"), True, "maison")]
@@ -13772,3 +13773,49 @@ def test_lot22_un_429_du_juge_arrete_net(h3, monkeypatch):
     d = client(h3).post("/video-h3/lieu/%s/lumiere" % fid, headers=CLE, json={"moment": "sunset", "ou": "maison"}).json()
     assert d["fiche"] is None and d["juge_muet"] is True and "HTTP 429" in d["pourquoi"]
     assert len(dessins) == 1 and len(appels) == 1 and len(v.fiches_liste()) == avant
+
+
+# --- Lot 23 (23/10, plaque du soir 075155791304) ---------------------------------------------------------------------
+# La fiche du soir gardait la lumière d'origine (« soft morning light », « pale blue », « from the east ») avant la
+# phrase du coucher de soleil. La description d'un lieu à une autre heure perd toute proposition de lumière d'origine ;
+# une phrase mixte perd sa proposition de lumière, pas son élément. Règle déterministe, sans chat.
+FONTAINE_537F = (
+    "An open garden at the foot of a white marble castle with round towers and slender pointed spires in the "
+    "background. A central stone fountain dominates the foreground: a round basin of clear water, a broad stone rim "
+    "(wide enough to sit on) at ground level, and a carved stone spout in the center. Blossoming trees surround the "
+    "area, their fresh spring blooms and green grass covering the ground. The castle's towers rise behind the "
+    "fountain, their white marble reflecting soft morning light. The sky is clear and pale blue, casting a gentle, "
+    "even illumination across the scene. The fountain's spout aligns directly above the basin's center, while the "
+    "castle's base sits midground, flanked by trees. To the left and right of the fountain, grass and blossoms extend "
+    "to the frame's edges, with no additional objects or furniture. Light comes from the east, casting subtle "
+    "shadows, and the material palette is natural stone, white marble, and green vegetation, all under a spring "
+    "morning sky.")
+
+
+def test_lot23_la_description_perd_sa_lumiere_d_origine_et_garde_ses_elements(h3):
+    v = h3.video_h3
+    t = v.sans_lumiere(FONTAINE_537F)
+    assert t == (
+        "An open garden at the foot of a white marble castle with round towers and slender pointed spires in the "
+        "background. A central stone fountain dominates the foreground: a round basin of clear water, a broad stone "
+        "rim (wide enough to sit on) at ground level, and a carved stone spout in the center. Blossoming trees "
+        "surround the area, their fresh spring blooms and green grass covering the ground. The castle's towers rise "
+        "behind the fountain. The fountain's spout aligns directly above the basin's center, while the castle's base "
+        "sits midground, flanked by trees. To the left and right of the fountain, grass and blossoms extend to the "
+        "frame's edges, with no additional objects or furniture. The material palette is natural stone, white "
+        "marble, and green vegetation.")
+    for parti in ("morning", "east", "pale blue", "sky", "light", "shadow", "illumination"):
+        assert parti not in t.lower(), parti
+    for garde in ("towers", "spires", "fountain", "rim", "spout", "trees", "grass", "blossoms"):
+        assert garde in t, garde
+    assert v.sans_lumiere("A stone well in a yard. Night falls over the hills.") == "A stone well in a yard."
+    assert v.sans_lumiere("A stone well in a yard") == "A stone well in a yard"   # rien à ôter : mot pour mot
+
+
+def test_lot23_le_lieu_a_l_heure_n_a_plus_que_la_lumiere_du_moment(h3):
+    v = h3.video_h3
+    nom, description = v.lieu_a_l_heure({"nom": "Castle Garden Fountain", "description": FONTAINE_537F}, "sunset")
+    assert nom == "Castle Garden Fountain at sunset"
+    assert description == v.sans_lumiere(FONTAINE_537F) + " The light and the sky are those of sunset: " \
+        + v.phrase_de_l_heure("sunset") + "."
+    assert "morning" not in description and "east" not in description and "pale blue" not in description
