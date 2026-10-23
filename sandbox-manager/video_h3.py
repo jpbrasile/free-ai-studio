@@ -1239,10 +1239,37 @@ CONSIGNE_ETAT_COUPE = ("Attached image %d is the last image of the previous shot
                        "shape, its size, its colour, what it contains, and where the people are. The new image shows "
                        "this same instant, all of that unchanged; only the framing and the camera angle change. ")
 RACCORD_ESSAIS = 2   # une image de coupe au faux raccord est redessinée une fois, puis le film s'arrête
+# Lot 21 (23/10, plan 5 de « La princesse du château blanc ») : « later that day at sunset » sur la plaque du lieu,
+# prise de jour ; « the same light » de CONSIGNE_LIEU l'a emporté sur le texte (trois dessins de jour). Quand le texte
+# dit une heure ou une lumière, la plaque et la dernière image ne donnent plus que le lieu et l'état, pas la lumière.
+_MOMENT = re.compile(r"\b(golden hour|blue hour|golden light|setting sun|rising sun|sunset|sundown|sunrise|dawn|"
+                     r"daybreak|dusk|twilight|nightfall|midnight|night|evening|morning|midday|noon|afternoon|"
+                     r"moonlight|daylight)\b", re.I)
+PHRASE_LUMIERE = "The light and the sky are those of the %s described below; everything else as in attached image %d. "
+
+
+def moment_du_texte(texte) -> Optional[str]:
+    """Le premier moment ou la première lumière que le texte dit (« sunset », « golden light »…), sinon None."""
+    m = _MOMENT.search(str(texte or ""))
+    return m.group(1).lower() if m else None
+
+
+def _consigne_lumiere(consigne: str, n: int, moment: Optional[str]) -> str:
+    """Lot 21 : la consigne d'une image jointe (plaque, dernière image), sans « the same light » et suivie de
+    PHRASE_LUMIERE quand le texte dit un moment ; sans moment, mot pour mot."""
+    if not moment:
+        return consigne % n
+    sans = consigne.replace(", the same light and", " and").replace(" the same light,", "")
+    return sans % n + PHRASE_LUMIERE % (moment, n)
 
 
 def consigne_raccord(description: str) -> str:
-    """Pour le juge : la dernière image d'un plan (1) et l'image de départ de la coupe qui suit (2)."""
+    """Pour le juge : la dernière image d'un plan (1) et l'image de départ de la coupe qui suit (2). Lot 21 : la
+    lumière ou l'heure que le texte dit, vérifiée en (d)."""
+    moment = moment_du_texte(description)
+    d = (" (d) the light and the sky of image 2 must be those of the %s described, whatever image 1 shows: another "
+         "light or time of day is a fault, written \"wrong light: <what image 2 shows> instead of %s\"; a change of "
+         "light from image 1 to reach it is not a fault." % (moment, moment)) if moment else ""
     return ("Image 1 is the last frame of a shot. Image 2 is the first frame of the next shot: a CUT to another "
             "framing of the same place at the same instant, described as: %s\n"
             "The framing and the camera angle are SUPPOSED to change: never count that as a fault, nor an element "
@@ -1251,8 +1278,8 @@ def consigne_raccord(description: str) -> str:
             "of the place (walls, windows, doors, furniture) are the same ones, in the same positions relative to "
             "each other; (b) each object is the same — same shape, size, colour and content — and stands at the "
             "same place in the room relative to the furniture and the people; (c) nothing is in image 2 that was "
-            "not in image 1. Answer JSON only: {\"ok\": true or false, \"fautes\": [\"one short sentence per "
-            "fault, naming the element\"]}." % " ".join(str(description or "").split()))
+            "not in image 1.%s Answer JSON only: {\"ok\": true or false, \"fautes\": [\"one short sentence per "
+            "fault, naming the element\"]}." % (" ".join(str(description or "").split()), d))
 
 
 def consigne_depart_conforme(texte: str, dedans: str = "") -> str:
@@ -1261,12 +1288,15 @@ def consigne_depart_conforme(texte: str, dedans: str = "") -> str:
     le lieu d'intérieur du plan ; un dehors y est une faute, dite avec les mots que _DEHORS_FAUTE lit."""
     e = (" (e) the shot is indoors (%s): any sky, open air or outside wall of a building is a fault, written "
          "\"outdoors instead of inside\"." % dedans) if dedans else ""
+    moment = moment_du_texte(texte)   # lot 21 : la lumière dite, vérifiée ; fausse, la faute est grave
+    f = (" (f) the light and the sky must be those of the %s the shot describes: another light or time of day is a "
+         "fault, written \"wrong light: <what the image shows> instead of %s\"." % (moment, moment)) if moment else ""
     return ("This image is the FIRST frame of a film shot. The shot is described below; what happens later in "
             "the shot (actions, things that fall, arrive or appear) must NOT be in the image yet. Check only: "
             "(a) the place and the setting; (b) the time of day and the light; (c) the framing; (d) the "
             "characters and objects that are there from the start, where they stand and face.%s Answer JSON only: "
             "{\"ok\": true or false, \"fautes\": [\"one short sentence per fault, saying what the image shows "
-            "and what the text says\"]}.\n\nShot: " % e + sans_paroles(texte))
+            "and what the text says\"]}.\n\nShot: " % (e + f) + sans_paroles(texte))
 
 
 def consigne_retouche(noms: list, etats: str = "") -> str:
@@ -1373,16 +1403,38 @@ def niveau_de_depart_contraire(faute: str, plan: dict) -> bool:
     return bool((_DEJA_EN_HAUT if sens == {"monte"} else _DEJA_EN_BAS).search(str(faute or "")))
 
 
+_LUMIERE_FAUSSE = re.compile(r"^\W*wrong light\b", re.I)   # la formule que (d) et (f) exigent
+# Lot 22 (plan 5, essai 2 : « during the day with bright white lighting, while the text describes the setting as being
+# at sunset » n'était pas grave, un seul moment et ni « says » ni la formule).
+_OPPOSE = re.compile(r"\b(?:instead of|rather than|while the text|but the text|whereas)\b", re.I)
+_MOT_DE_LUMIERE = re.compile(r"\b(?:light|lighting|sky|day|daytime|daylight|time of day)\b", re.I)
+
+
+def faute_de_lumiere(faute: str, moment: str) -> bool:
+    """Lot 21 (relecture dsh3-4a) : la faute commence par « wrong light » ; lot 22 : ou elle nomme `moment`, le moment
+    du plan, l'oppose à autre chose (instead of, rather than, while the text, but the text, whereas) et parle de
+    lumière ou d'heure. Un mot de lumière seul (« the lantern light is missing », « birds in the sky ») n'en est pas
+    une, ni une place opposée « at sunset » (« on the left instead of the right »)."""
+    t = str(faute or "")
+    if _LUMIERE_FAUSSE.search(t):
+        return True
+    nomme = moment and re.search(r"\b%s\b" % re.escape(moment), t, re.I)
+    return bool(nomme and _OPPOSE.search(t) and _MOT_DE_LUMIERE.search(t))
+
+
 def faute_de_depart_grave(faute: str, plan: dict) -> bool:
     """Vrai si la faute du juge sur une image de départ est grave (J5) : un objet ou une personne en trop, ou la
     place fausse d'un élément qui bouge, reconnue au nom d'un autre élément que son `debut` cite (« standing away
     from the spiral staircase », le gardien qui la monte part « at the foot of the spiral staircase »), ou un départ
-    au niveau contraire au sens du plan (SENS), ou un dehors pour un plan d'intérieur (`dedans`, 1 bis). Une autre
-    faute de main n'est jamais grave."""
+    au niveau contraire au sens du plan (SENS), ou un dehors pour un plan d'intérieur (`dedans`, 1 bis), ou une
+    lumière fausse quand le texte du plan dit un moment (lot 21). Une autre faute de main n'est jamais grave."""
     t = str(faute or "")
     if niveau_de_depart_contraire(t, plan):
         return True
     if (plan or {}).get("dedans") and _DEHORS_FAUTE.search(t):
+        return True
+    moment = moment_du_texte((plan or {}).get("image_paroles"))
+    if moment and faute_de_lumiere(t, moment):
         return True
     if _MAIN.search(t):
         return False
@@ -1498,15 +1550,16 @@ def demande_image(texte: str, ameliorations=(), fiches=(), decor=None, tenues=No
             "Nobody else in the image: no passer-by, no extra, no silhouette in the background, unless the "
             "description asks for one. ") if photos else ""
     lieu_rang = None   # la plaque du lieu : <image1> de Qwen (retouche_qwen.depuis_demande_image)
+    moment = moment_du_texte(description)   # lot 21 : la lumière du texte, jamais celle d'une image jointe
     if lieu:
         photos.append(fiche_lieu_image(lieu))
         lieu_rang = len(photos)
-        tete += CONSIGNE_LIEU % len(photos) + (CONSIGNE_COUPE_LIEU if coupe else "")
+        tete += _consigne_lumiere(CONSIGNE_LIEU, len(photos), moment) + (CONSIGNE_COUPE_LIEU if coupe else "")
         if decor and coupe:   # et l'instant : la dernière image du plan d'avant (03/10)
             octets = depart_lire(decor)
             genre = next(g for debut, g in _EXTENSIONS.items() if octets.startswith(debut))
             photos.append(f"data:{_TYPES[genre]};base64," + base64.b64encode(octets).decode())
-            tete += CONSIGNE_ETAT_COUPE % len(photos)
+            tete += _consigne_lumiere(CONSIGNE_ETAT_COUPE, len(photos), moment)
         elif meubles:   # une image antérieure du film : ses meubles, pas ses objets (03/10)
             octets = depart_lire(meubles)
             genre = next(g for debut, g in _EXTENSIONS.items() if octets.startswith(debut))
@@ -1520,7 +1573,7 @@ def demande_image(texte: str, ameliorations=(), fiches=(), decor=None, tenues=No
         # Le 28/09, « garder le même lieu » a recopié la pelouse du plan 1 dans
         # un plan 2 voulu devant une résidence : le lieu précis suit la description.
         if coupe:   # `decor` est la dernière image du plan tourné juste avant (02/10)
-            tete += CONSIGNE_COUPE % len(photos)
+            tete += _consigne_lumiere(CONSIGNE_COUPE, len(photos), moment)
         else:
             tete += ("Attached image %d is the previous shot: keep the same world, the same light and the same "
                      "style; the precise place, the framing and the people's places follow the description, and if "
@@ -1717,10 +1770,11 @@ def nom_du_lieu_dedans(dedans: str) -> str:
 
 
 def fiche_creer(nom: str, description: str, genre: str = "personne", vues: bool = False,
-                decrit_par: str = "") -> dict:
+                decrit_par: str = "", source: str = "") -> dict:
     """`vues` (20/10, lot 2) : un objet dont l'image est la planche à vues (CONSIGNE_OBJET_VUES), comme un objet clef ;
     la jument et le cheval du château blanc, jugés de profil. NomDeFichePris si une fiche a déjà ce nom (lot 12 b).
-    `decrit_par` (lot 14) : le fournisseur et le modèle qui ont écrit la description, quand un chat l'a écrite."""
+    `decrit_par` (lot 14) : le fournisseur et le modèle qui ont écrit la description, quand un chat l'a écrite.
+    `source` (lot 22) : la fiche du lieu dont celle-ci est la plaque à une autre heure."""
     if genre not in GENRES_FICHE:
         raise ValueError("Une fiche est une personne, un objet, une pose ou un décor.")
     if vues and genre != "objet":
@@ -1746,6 +1800,8 @@ def fiche_creer(nom: str, description: str, genre: str = "personne", vues: bool 
         fiche["vues"] = True
     if decrit_par:
         fiche["decrit_par"] = decrit_par
+    if source:
+        fiche["source"] = source
     _fiche_ecrire(fiche)
     return fiche
 
@@ -1964,6 +2020,59 @@ def fautes_sans_compte(fautes: list) -> tuple:
         compte = _REPETES.search(f) and _NOMBRE.search(f) and not _PAS_UN_COMPTE.search(f)
         (comptes if compte else gardees).append(f)
     return gardees, comptes
+
+
+# Lot 22 (23/10, propriétaire : « la plaque du soir d'abord ») : la plaque d'un lieu à une autre heure, la même plaque
+# redessinée par Qwen sous une autre lumière (/video-h3/lieu/{fid}/lumiere). « at sunset » seul ne suffit pas (lot 21 :
+# un jour tiède) : ce qui se voit à cette heure est dit, pour Qwen et pour le juge.
+HEURES = ((("sunset", "setting sun", "sundown", "golden hour"),
+           "the sun is low on the horizon, the sky glows orange, pink and gold, a warm golden light grazes the walls "
+           "and the ground, and the shadows are long"),
+          (("dusk", "twilight", "blue hour", "nightfall"),
+           "the sun has set, the sky is deep blue fading to a pale glow at the horizon, the light is dim and cool"),
+          (("night", "midnight", "moonlight"),
+           "it is night, the sky is dark with the moon, the set is lit by cool pale moonlight"),
+          (("dawn", "sunrise", "daybreak"),
+           "the sun is rising, the sky is pale pink and gold, a soft low light"))
+
+
+def phrase_de_l_heure(moment: str) -> str:
+    """Ce qui se voit au `moment` (HEURES), « » pour un moment hors de la table."""
+    return next((phrase for moments, phrase in HEURES if moment in moments), "")
+
+
+def consigne_heure(moment: str) -> str:
+    """Pour Qwen : la plaque gardée en <image1>, la même, à l'heure `moment`. Positive, sans liste d'absents."""
+    vue = phrase_de_l_heure(moment)
+    return ("<image1> is the empty set of a film. Show this same set at %s: %sthe light, the shadows and the sky are "
+            "those of %s. Everything else is exactly as in <image1>: the same framing and camera, the same place, the "
+            "same buildings, the same ground and every fixed element at the same place, with the same shape, size "
+            "and colour." % (moment, vue + "; " if vue else "", moment))
+
+
+def consigne_plaque_heure(moment: str) -> str:
+    """Pour le juge (Groq) : la plaque d'origine (1) et la même à l'heure `moment` (2). Lue par lire_raccord."""
+    vue = phrase_de_l_heure(moment)
+    return ("Image 1 is the empty set of a film. Image 2 must be the same set at %s. A change of the light, of its "
+            "colour, of the shadows or of the sky is EXPECTED: never a fault. Check only: (a) nobody is in image 2, "
+            "no person, animal or silhouette; (b) every fixed element of image 1 is in image 2, at the same place, "
+            "with the same shape, and no large element is added; (c) the framing and the camera are the same; (d) the "
+            "light and the sky of image 2 are those of %s%s: another light or time of day is a fault, written "
+            "\"wrong light: <what image 2 shows> instead of %s\". Never count: the number of a repeated element "
+            "(windows, crenellations, steps, columns, trees) is never a fault. Answer JSON only: {\"ok\": true or "
+            "false, \"fautes\": [\"one short sentence per fault, naming the element\"]}."
+            % (moment, moment, " (%s)" % vue if vue else "", moment))
+
+
+def lieu_a_l_heure(lieu: dict, moment: str) -> tuple:
+    """(nom, description) de la fiche du lieu `lieu` à l'heure `moment` : « <nom> at <moment> », la description
+    suivie de sa lumière. ValueError si l'un ou l'autre dépasse sa longueur."""
+    nom = "%s at %s" % (lieu["nom"], moment)
+    vue = phrase_de_l_heure(moment)
+    description = "%s The light and the sky are those of %s%s." % (lieu["description"], moment, ": " + vue if vue else "")
+    if len(nom) > FICHE_NOM_MAX or len(description) > DECOR_DESCRIPTION_MAX:
+        raise ValueError("« %s » : nom ou description trop longs pour une fiche." % nom)
+    return nom, description
 
 
 # Le juge des images de fiche à QUESTIONS FERMÉES (20/10, lot 3 ; même juge pour les deux moteurs). Avant (lot D),

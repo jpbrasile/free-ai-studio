@@ -13502,3 +13502,273 @@ def test_lot19_le_raccord_d_une_coupe_est_juge_par_groq(h3, monkeypatch, tmp_pat
     assert appels == [("le contrôle du raccord", 2)] * 2 and len(dessins) == 2
     assert [(x["n"], x["fautes"]) for x in r.json()["depart"]["dessins_juges"]] == [
         (1, ["The door is on the other side."]), (2, [])]
+
+
+# --- Lot 21 (23/10, plan 5 de « La princesse du château blanc ») ----------------------------------------------------
+# « later that day at sunset » sur la plaque du lieu, de jour : CONSIGNE_LIEU disait « the same light », Qwen a gardé
+# le jour (trois dessins), le juge n'en a rien dit de grave, H3 a défait le décor. La lumière du texte passe d'abord.
+SOLEIL_COUCHANT = ("Medium shot, later that day at sunset: the person sits on the rim of the fountain; the warm "
+                   "golden light of the setting sun falls across the white castle.")
+
+
+def test_lot21_le_moment_du_texte(h3):
+    v = h3.video_h3
+    assert v.moment_du_texte(SOLEIL_COUCHANT) == "sunset"
+    assert v.moment_du_texte("Wide shot at dusk, by the lake.") == "dusk"
+    assert v.moment_du_texte("Close-up in the golden light.") == "golden light"
+    assert v.moment_du_texte("Night. The courtyard.") == "night"
+    for sans in ("Wide shot. Leila sits.", "A knight walks in the hall.", "", None):
+        assert v.moment_du_texte(sans) is None
+
+
+def _plaque_lot21(v):
+    lieu = v.fiche_creer("la fontaine", "A white stone fountain before a white castle.", genre="decor")
+    v.fiche_poser_image(lieu["id"], "face", PNG)
+    return lieu["id"]
+
+
+def test_lot21_sans_moment_la_demande_reste_mot_pour_mot(h3):
+    v = h3.video_h3
+    lieu = _plaque_lot21(v)
+    seule, _ = v.demande_image("Wide shot. Leila sits.", lieu=lieu)
+    assert v.CONSIGNE_LIEU % 1 in seule["prompt"] and "The light and the sky" not in seule["prompt"]
+    avant = v.depart_poser(PNG)
+    coupe, _ = v.demande_image("Wide shot. Leila sits.", lieu=lieu, coupe=True, decor=avant)
+    assert v.CONSIGNE_LIEU % 1 + v.CONSIGNE_COUPE_LIEU in coupe["prompt"]
+    assert v.CONSIGNE_ETAT_COUPE % 2 in coupe["prompt"] and "The light and the sky" not in coupe["prompt"]
+    nue, _ = v.demande_image("Wide shot. Leila sits.", decor=avant, coupe=True)
+    assert v.CONSIGNE_COUPE % 1 in nue["prompt"] and "The light and the sky" not in nue["prompt"]
+
+
+def test_lot21_la_plaque_garde_le_lieu_mais_pas_sa_lumiere(h3):
+    v = h3.video_h3
+    lieu = _plaque_lot21(v)
+    demande, _ = v.demande_image(SOLEIL_COUCHANT, lieu=lieu)
+    p = demande["prompt"]
+    assert "the same light" not in p and v.CONSIGNE_LIEU % 1 not in p
+    assert "with the same buildings, the same ground and every fixed element at the same place" in p
+    assert ("The light and the sky are those of the sunset described below; everything else as in attached "
+            "image 1. ") in p
+    assert "FURNITURE is exactly that of the setting" in p   # le reste de la consigne, mot pour mot
+
+
+def test_lot21_une_coupe_ne_prend_pas_la_lumiere_de_la_derniere_image(h3):
+    v = h3.video_h3
+    lieu = _plaque_lot21(v)
+    avant = v.depart_poser(PNG)
+    demande, _ = v.demande_image(SOLEIL_COUCHANT, lieu=lieu, coupe=True, decor=avant)
+    p = demande["prompt"]
+    assert "the same light" not in p and v.CONSIGNE_COUPE_LIEU in p
+    assert v.CONSIGNE_ETAT_COUPE % 2 in p   # l'état de l'instant reste ; sa lumière non
+    assert "everything else as in attached image 1. " in p and "everything else as in attached image 2. " in p
+    nue, _ = v.demande_image(SOLEIL_COUCHANT, decor=avant, coupe=True)
+    assert "the same light" not in nue["prompt"] and "Keep exactly the same place, the same style," in nue["prompt"]
+    assert "The light and the sky are those of the sunset described below; everything else as in attached image 1. " \
+        in nue["prompt"]
+
+
+def test_lot21_le_juge_du_depart_verifie_la_lumiere_et_une_lumiere_fausse_est_grave(h3):
+    v = h3.video_h3
+    c = v.consigne_depart_conforme(SOLEIL_COUCHANT)
+    assert "(f) the light and the sky must be those of the sunset" in c and "wrong light" in c
+    assert "(f)" not in v.consigne_depart_conforme("Wide shot. Leila sits.")
+    r = v.consigne_raccord(SOLEIL_COUCHANT)
+    assert "(d) the light and the sky of image 2 must be those of the sunset" in r
+    assert "(d)" not in v.consigne_raccord("Close-up on the pot of soil.")
+    plan = {"image_paroles": SOLEIL_COUCHANT}
+    for faute in ("Wrong light: soft daylight instead of sunset.",
+                  "The image shows soft daylight, while the text says sunset.",
+                  "The sky is bright blue at midday instead of a sunset sky."):
+        assert v.faute_de_depart_grave(faute, plan), faute
+        assert not v.faute_de_depart_grave(faute, {"image_paroles": "Wide shot. Leila sits."}), faute
+    assert not v.faute_de_depart_grave("Hermione holds the cup in the left hand.", plan)
+    # relecture dsh3-4a : seule la formule exigée, ou le moment opposé (lot 22), est grave ; un mot de lumière seul non
+    for faute in ("The lantern light is missing.", "A lit candle was added.", "There are birds in the sky.",
+                  "She does not look towards the sunset.",
+                  "The fountain is on the left instead of the right, at sunset."):
+        assert not v.faute_de_depart_grave(faute, plan), faute
+
+
+# --- Lot 22 (23/10, plan 5, essai 2) ---------------------------------------------------------------------------------
+# (b) Le dessin de départ gardé était de jour ; le juge l'a dit sans la formule « wrong light » et avec un seul moment :
+# aucune faute grave. Une faute qui nomme LE moment du plan, l'oppose (instead of, while the text…) à ce que montre
+# l'image et parle de lumière ou d'heure est grave aussi.
+D3_ESSAI2 = ("The image shows the scene during the day with bright white lighting, while the text describes the "
+             "setting as being at sunset with warm golden light.")
+
+
+def test_lot22_une_lumiere_opposee_au_moment_du_plan_est_grave(h3):
+    v = h3.video_h3
+    plan = {"image_paroles": SOLEIL_COUCHANT}
+    for faute in (D3_ESSAI2,
+                  "Wrong light: soft daylight instead of sunset.",
+                  "The image shows soft daylight, while the text says sunset.",
+                  "The sky is bright blue at midday instead of a sunset sky.",
+                  "Daytime lighting rather than the sunset light of the text.",
+                  "The sky is pale, whereas the shot happens at sunset.",
+                  "It is broad day, but the text says sunset."):
+        assert v.faute_de_depart_grave(faute, plan), faute
+        assert not v.faute_de_depart_grave(faute, {"image_paroles": "Wide shot. Leila sits."}), faute
+    for faute in ("The lantern light is missing.", "A lit candle was added.", "There are birds in the sky.",
+                  "She does not look towards the sunset.",
+                  "The fountain is on the left instead of the right, at sunset.",
+                  "The light falls from the left instead of the right."):   # sans le moment du plan
+        assert not v.faute_de_depart_grave(faute, plan), faute
+    # le moment du PLAN, pas un autre
+    assert v.faute_de_lumiere(D3_ESSAI2, "sunset") and not v.faute_de_lumiere(D3_ESSAI2, "dusk")
+    assert v.faute_de_lumiere("Wrong light: night instead of dusk.", "sunset")   # la formule exigée, toujours
+
+
+# (a) La plaque d'un lieu à une autre heure : la même plaque, redessinée par Qwen sous la lumière dite, jugée par Groq
+# contre l'originale, gardée comme fiche décor distincte « <nom> at <moment> ».
+FONTAINE = "A white stone fountain in the courtyard of a white castle, in soft daylight."
+
+
+def _lieu_et_heure(h3, monkeypatch, juges, nom="the fountain"):
+    """La fiche d'un lieu (plaque PNG), Qwen et le juge (Groq) simulés ; chaque élément de `juges` est rendu ou levé,
+    dans l'ordre, puis le juge est muet (503). Rend (fid, appels du juge, dessins)."""
+    v = h3.video_h3
+    _autoriser(h3)
+    lieu = v.fiche_creer(nom, FONTAINE, genre="decor")
+    v.fiche_poser_image(lieu["id"], "face", PNG)
+    appels, dessins, juges = [], [], list(juges)
+
+    async def juge(consigne, images, quoi):
+        appels.append((consigne, list(images), quoi))
+        if not juges:
+            raise h3.HTTPException(503, "Le juge des images (Groq) ne répond pas.")
+        r = juges.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    async def qwen(base, refs, texte, toile_seule=False):
+        dessins.append((base, refs, texte, toile_seule, h3._QWEN_OU.get()))
+        return CADRE
+
+    async def chat(*a, **k):
+        raise AssertionError("la plaque à une autre heure ne demande rien au chat")
+    monkeypatch.setattr(h3, "_juge_vision", juge)
+    monkeypatch.setattr(h3, "_qwen_image", qwen)
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    return lieu["id"], appels, dessins
+
+
+def test_lot22_la_table_des_moments(h3):
+    v = h3.video_h3
+    soir = "the sun is low on the horizon, the sky glows orange, pink and gold"
+    for m in ("sunset", "setting sun", "sundown", "golden hour"):
+        assert v.phrase_de_l_heure(m).startswith(soir), m
+    for m in ("dusk", "twilight", "blue hour", "nightfall"):
+        assert v.phrase_de_l_heure(m).startswith("the sun has set, the sky is deep blue"), m
+    for m in ("night", "midnight", "moonlight"):
+        assert v.phrase_de_l_heure(m).startswith("it is night, the sky is dark with the moon"), m
+    for m in ("dawn", "sunrise", "daybreak"):
+        assert v.phrase_de_l_heure(m).startswith("the sun is rising, the sky is pale pink and gold"), m
+    for m in ("afternoon", "morning", "noon"):
+        assert v.phrase_de_l_heure(m) == "", m
+    q = v.consigne_heure("sunset")
+    assert q.startswith("<image1> is the empty set of a film. Show this same set at sunset: " + soir)
+    assert "the light, the shadows and the sky are those of sunset" in q
+    assert "Everything else is exactly as in <image1>: the same framing and camera, the same place" in q
+    assert not re.search(r"\b(no|not|never|without|nobody)\b", q)   # positive, sans liste d'absents
+    generique = v.consigne_heure("afternoon")
+    assert "Show this same set at afternoon: the light, the shadows and the sky are those of afternoon." in generique
+    j = v.consigne_plaque_heure("sunset")
+    assert "Image 2 must be the same set at sunset" in j and soir in j
+    assert "(d) the light and the sky of image 2 are those of sunset" in j
+    assert "\"wrong light: <what image 2 shows> instead of sunset\"" in j and "never a fault" in j
+    assert soir not in v.consigne_plaque_heure("afternoon")
+
+
+def test_lot22_moment_inconnu_ou_lieu_sans_plaque_400_sans_dessin(h3, monkeypatch):
+    v = h3.video_h3
+    fid, appels, dessins = _lieu_et_heure(h3, monkeypatch, [_OUI])
+    c = client(h3)
+    url = "/video-h3/lieu/%s/lumiere" % fid
+    assert c.post(url, headers=CLE, json={"moment": "teatime", "ou": "maison"}).status_code == 400
+    assert c.post(url, headers=CLE, json={"moment": "", "ou": "maison"}).status_code == 400
+    assert c.post(url, headers=CLE, json={"moment": "sunset"}).status_code == 400   # « ou » exigé
+    nue = v.fiche_creer("the empty yard", "A yard.", genre="decor")
+    assert c.post("/video-h3/lieu/%s/lumiere" % nue["id"], headers=CLE,
+                  json={"moment": "sunset", "ou": "maison"}).status_code == 400
+    personne = v.fiche_creer("the princess", "A girl in white.")
+    v.fiche_poser_image(personne["id"], "face", PNG)
+    assert c.post("/video-h3/lieu/%s/lumiere" % personne["id"], headers=CLE,
+                  json={"moment": "sunset", "ou": "maison"}).status_code == 400
+    assert c.post("/video-h3/lieu/%s/lumiere" % ("0" * 12), headers=CLE,
+                  json={"moment": "sunset", "ou": "maison"}).status_code == 404
+    assert dessins == [] and appels == []
+
+
+def test_lot22_nom_pris_409_sans_aucun_dessin(h3, monkeypatch):
+    v = h3.video_h3
+    fid, appels, dessins = _lieu_et_heure(h3, monkeypatch, [_OUI])
+    deja = v.fiche_creer("the fountain at sunset", "Taken.", genre="decor")
+    r = client(h3).post("/video-h3/lieu/%s/lumiere" % fid, headers=CLE, json={"moment": "Sunset", "ou": "maison"})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["deja"] == {"id": deja["id"], "nom": "the fountain at sunset"}
+    assert dessins == [] and appels == []
+
+
+def test_lot22_la_plaque_du_soir_acceptee_est_une_fiche_avec_sa_source(h3, monkeypatch):
+    v = h3.video_h3
+    fid, appels, dessins = _lieu_et_heure(h3, monkeypatch, [_OUI])
+    avant = len(v.fiches_liste())
+    r = client(h3).post("/video-h3/lieu/%s/lumiere" % fid, headers=CLE,
+                        json={"moment": "later that day at sunset", "ou": "maison"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["fiche"] and d["nom"] == "the fountain at sunset" and d["source"] == fid and d["plaques"] == [[]]
+    f = v.fiche_lire(d["fiche"])
+    assert f["genre"] == "decor" and f["source"] == fid and len(v.fiches_liste()) == avant + 1
+    assert f["description"] == (FONTAINE + " The light and the sky are those of sunset: "
+                                + v.phrase_de_l_heure("sunset") + ".")
+    assert (v.DOSSIER_FICHES / d["fiche"] / f["images"]["face"]).read_bytes() == CADRE
+    # Qwen : la plaque gardée en <image1>, aucune autre photo, la consigne de l'heure, la carte demandée
+    assert dessins == [(base64.b64decode(PNG), [], v.consigne_heure("sunset"), True, "maison")]
+    # le juge voit les deux images : la plaque d'origine, puis le dessin
+    assert len(appels) == 1 and appels[0][0] == v.consigne_plaque_heure("sunset")
+    assert appels[0][1] == [v.fiche_image_data_url(fid, "face"),
+                            "data:image/png;base64," + base64.b64encode(CADRE).decode()]
+    journal = [json.loads(x) for x in (v.DOSSIER_FICHES / d["fiche"] / "juge.jsonl").read_text("utf-8").splitlines()]
+    assert [(x["vue"], x["essai"], x["ok"]) for x in journal] == [("plaque", 1, True)]
+    assert v.fiche_lire(fid)["description"] == FONTAINE   # l'originale intacte
+
+
+def test_lot22_refusee_ou_juge_muet_pas_de_fiche_les_plaques_gardees(h3, monkeypatch):
+    v = h3.video_h3
+    corps = {"moment": "sunset", "ou": "maison"}
+    fid, _appels, dessins = _lieu_et_heure(h3, monkeypatch, [_non("Wrong light: daylight instead of sunset."),
+                                                             _non("A tree was added on the left.")])
+    avant = len(v.fiches_liste())
+    d = client(h3).post("/video-h3/lieu/%s/lumiere" % fid, headers=CLE, json=corps).json()
+    assert d["fiche"] is None and len(dessins) == 2 and len(v.fiches_liste()) == avant
+    assert "refusée 2 fois" in d["pourquoi"] and d["nom"] == "the fountain at sunset"
+    journal = [json.loads(x) for x in (Path(d["refusees"]) / "juge.jsonl").read_text("utf-8").splitlines()]
+    assert [x["fautes"] for x in journal] == [["Wrong light: daylight instead of sunset."],
+                                              ["A tree was added on the left."]]
+    assert all((Path(d["refusees"]) / x["refusee"]).is_file() for x in journal)
+    # juge muet : aucune fiche, la plaque non jugée gardée
+    fid, _appels, dessins = _lieu_et_heure(h3, monkeypatch, [], nom="the well")
+    avant = len(v.fiches_liste())
+    d = client(h3).post("/video-h3/lieu/%s/lumiere" % fid, headers=CLE, json=corps).json()
+    assert d["fiche"] is None and d["juge_muet"] is True and len(dessins) == 1 and len(v.fiches_liste()) == avant
+    journal = [json.loads(x) for x in (Path(d["refusees"]) / "juge.jsonl").read_text("utf-8").splitlines()]
+    assert len(journal) == 1 and journal[0]["refusee"].endswith("_nonjuge.png")
+    # refusée une fois puis acceptée : la refusée gardée sur la nouvelle fiche
+    fid, _appels, dessins = _lieu_et_heure(h3, monkeypatch, [_non("A tree was added."), _OUI], nom="the gate")
+    d = client(h3).post("/video-h3/lieu/%s/lumiere" % fid, headers=CLE, json=corps).json()
+    assert d["fiche"] and len(dessins) == 2
+    liste = v.fiche_refusees(d["fiche"])
+    assert len(liste) == 1 and liste[0]["fautes"] == ["A tree was added."]
+
+
+def test_lot22_un_429_du_juge_arrete_net(h3, monkeypatch):
+    v = h3.video_h3
+    fid, appels, dessins = _lieu_et_heure(h3, monkeypatch, [
+        h3.HTTPException(429, "Groq a refusé le juge pour quota (HTTP 429)."), _OUI])
+    avant = len(v.fiches_liste())
+    d = client(h3).post("/video-h3/lieu/%s/lumiere" % fid, headers=CLE, json={"moment": "sunset", "ou": "maison"}).json()
+    assert d["fiche"] is None and d["juge_muet"] is True and "HTTP 429" in d["pourquoi"]
+    assert len(dessins) == 1 and len(appels) == 1 and len(v.fiches_liste()) == avant

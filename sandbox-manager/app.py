@@ -10126,16 +10126,22 @@ async def _decor_du_texte(plans: list, dedans: str = "", qwen: bool = False, deb
     except (ValueError, HTTPException) as exc:
         return dict({"fiche": None, "pourquoi": str(getattr(exc, "detail", exc))},
                     **_plaques_sans_fiche(nom, essais, description, decrit_par), **_qui_a_decrit(decrit_par))
+    _plaques_au_journal(fiche["id"], essais, len(note["plaques"]) if qwen else 0)
+    return dict({"fiche": fiche["id"], "nom": nom}, **note)
+
+
+def _plaques_au_journal(fid: str, essais: list, acceptee: int = 0) -> None:
+    """Les plaques refusées ou non jugées gardées sur la fiche `fid` (lot 8), une ligne chacune dans juge.jsonl ; et
+    celle de la plaque acceptée, à l'essai `acceptee` (lot 14), si elle a été jugée."""
     for e in essais:
         ligne = {"vue": "plaque", "essai": e["essai"], "graine": None, "moteur": "maison"}
-        ligne["refusee"] = video_h3.fiche_garder_refusee(fiche["id"], "plaque", e["essai"], None, e["image"],
+        ligne["refusee"] = video_h3.fiche_garder_refusee(fid, "plaque", e["essai"], None, e["image"],
                                                          non_juge="muet" in e)
-        video_h3.fiche_noter_verdict(fiche["id"], dict(ligne, ok=False, **{k: e[k] for k in ("fautes", "muet", "juge")
-                                                                            if k in e}))
-    if qwen:   # lot 14 : la plaque acceptée a aussi sa ligne
-        video_h3.fiche_noter_verdict(fiche["id"], {"vue": "plaque", "essai": len(note["plaques"]), "graine": None,
-                                                   "moteur": "maison", "juge": _juge_de_plaque(), "ok": True})
-    return dict({"fiche": fiche["id"], "nom": nom}, **note)
+        video_h3.fiche_noter_verdict(fid, dict(ligne, ok=False, **{k: e[k] for k in ("fautes", "muet", "juge")
+                                                                   if k in e}))
+    if acceptee:
+        video_h3.fiche_noter_verdict(fid, {"vue": "plaque", "essai": acceptee, "graine": None, "moteur": "maison",
+                                           "juge": _juge_de_plaque(), "ok": True})
 
 
 def _plaques_sans_fiche(nom: str, essais: list, description: str = "", decrit_par: str = "") -> dict:
@@ -10157,15 +10163,22 @@ def _juge_de_plaque() -> str:
     return "groq " + _modele_juge_vision()
 
 
-async def _plaque_qwen(description: str, dedans: str, essais: list = None) -> tuple:
+async def _plaque_qwen(description: str, dedans: str, essais: list = None, heure: tuple = None) -> tuple:
     """(data-URI ou None, note) : la plaque vide d'un lieu par Qwen sur toile vide, jugée par Groq (_juge_vision,
     lot 14 : le routeur jugeait par un modèle tiré au hasard) ; la note dit les fautes de chaque dessin (`plaques`),
     ou `pourquoi` (refusée, ou `juge_muet` : juge muet ou en erreur, pas de fiche, lot 14 ; un 429 arrête net, sans
     autre essai). HTTPException si Qwen ne dessine pas (503 : carte prise) : jamais de repli sur l'image du routeur.
     `essais` (lot 8) : reçoit chaque plaque refusée {essai, image, fautes, juge} ou non jugée {essai, image, muet,
-    juge}, pour qu'elle soit gardée."""
+    juge}, pour qu'elle soit gardée. `heure` (lot 22) : (data-URI de la plaque gardée, moment) ; Qwen redessine CETTE
+    plaque à ce moment (consigne_heure), et le juge la compare à elle (consigne_plaque_heure, deux images)."""
     essais = [] if essais is None else essais
-    base, refs, texte = retouche_qwen.depuis_demande_image(video_h3.demandes_decor_du_texte(description))
+    if heure:
+        plaque, moment = heure
+        base, refs, texte = base64.b64decode(plaque.split(",", 1)[1]), [], video_h3.consigne_heure(moment)
+        consigne, avant = video_h3.consigne_plaque_heure(moment), [plaque]
+    else:
+        base, refs, texte = retouche_qwen.depuis_demande_image(video_h3.demandes_decor_du_texte(description))
+        consigne, avant = video_h3.consigne_plaque(description, dedans), []
     plaques, comptes = [], []   # comptes : les fautes écartées parce qu'elles ne disent qu'un nombre (lot 10)
     juge = _juge_de_plaque()
     for n in range(1, PLAQUE_ESSAIS + 1):
@@ -10175,8 +10188,7 @@ async def _plaque_qwen(description: str, dedans: str, essais: list = None) -> tu
         lus = {"illisibles": illisibles}
         try:
             fautes, ecartees = video_h3.fautes_sans_compte(await _juge_relu(
-                _juge_vision, video_h3.consigne_plaque(description, dedans), [vue], "le contrôle de la plaque",
-                illisibles=illisibles))
+                _juge_vision, consigne, avant + [vue], "le contrôle de la plaque", illisibles=illisibles))
         except (HTTPException, ValueError) as exc:
             detail = str(getattr(exc, "detail", None) or exc)
             log.warning("contrôle de la plaque muet : %s", detail)
@@ -10215,6 +10227,53 @@ async def video_h3_lieu(request: Request, authorization: Optional[str] = Header(
     # Lot F (20/10) : la plaque est le cadre du PREMIER plan du lieu ; la lampe que le plan 2 du phare apportait se
     # retrouvait dans la plaque.
     return await _decor_du_texte(plans[:1], dedans, qwen=True, debut_seul=len(plans) > 1, dehors=not dedans)
+
+
+@app.post("/video-h3/lieu/{fid}/lumiere")
+async def video_h3_lieu_lumiere(fid: str, request: Request, authorization: Optional[str] = Header(default=None)):
+    """{moment, ou} → {fiche, nom, source, plaques} | {fiche: None, pourquoi, …} : la plaque gardée du lieu `fid`,
+    redessinée par Qwen à une autre heure (lot 22, 23/10, propriétaire : « la plaque du soir d'abord ») ; même lieu,
+    mêmes éléments, même cadre, seuls la lumière et le ciel changent. Jugée par Groq contre l'originale, comme une
+    plaque (PLAQUE_ESSAIS, juge muet ou 429 : pas de fiche, plaques gardées) ; acceptée, une fiche décor distincte
+    « <nom> at <moment> », avec `source`. 400 : moment inconnu, ou pas une fiche décor avec sa plaque ; 409 : nom
+    pris, avant tout dessin."""
+    _h3_ou_404()
+    auth(authorization)
+    corps = await request.json()
+    if not str(corps.get("ou") or "").strip():
+        raise HTTPException(400, "Dites où dessiner la plaque (« ou » : maison ou modal) : rien n'est choisi par défaut.")
+    ou = _ou_h3(corps)
+    try:
+        lieu = video_h3.fiche_lire(fid)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if lieu.get("genre") != "decor" or video_h3.ANGLE_DEPART not in (lieu.get("images") or {}):
+        raise HTTPException(400, "Seule une fiche décor qui a sa plaque se redessine à une autre heure.")
+    moment = video_h3.moment_du_texte(corps.get("moment"))
+    if not moment:
+        raise HTTPException(400, "Moment inconnu : dites une heure ou une lumière (sunset, dusk, night, dawn…).")
+    try:
+        nom, description = video_h3.lieu_a_l_heure(lieu, moment)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    deja = video_h3.fiche_du_nom_pris(nom)
+    if deja:
+        pris = video_h3.NomDeFichePris(deja)
+        raise HTTPException(409, {"pourquoi": str(pris), "deja": pris.deja})
+    _QWEN_OU.set(ou)
+    essais = []
+    try:
+        vue, note = await _plaque_qwen(description, "", essais,
+                                       heure=(video_h3.fiche_image_data_url(fid, video_h3.ANGLE_DEPART), moment))
+        if vue is None:
+            return dict({"fiche": None}, **note, **_plaques_sans_fiche(nom, essais, description))
+        fiche = video_h3.fiche_creer(nom, description, "decor", source=fid)
+        video_h3.fiche_poser_image(fiche["id"], video_h3.ANGLE_DEPART, vue)
+    except (ValueError, HTTPException) as exc:
+        return dict({"fiche": None, "pourquoi": str(getattr(exc, "detail", exc))},
+                    **_plaques_sans_fiche(nom, essais, description))
+    _plaques_au_journal(fiche["id"], essais, len(note["plaques"]))
+    return dict({"fiche": fiche["id"], "nom": nom, "source": fid}, **note)
 
 
 @app.post("/video-h3/scenario/{sid}/decor")
