@@ -40,6 +40,15 @@ def h3(sandbox, monkeypatch, tmp_path):
     monkeypatch.setattr(sandbox.budget_modal, "FICHIER", tmp_path / "modal-budget.json")
     monkeypatch.setattr(sandbox.budget_modal, "_releve_reel", lambda: None)
     monkeypatch.setenv("VIDEO_H3_ACTIF", "true")
+    # lot 19 : les juges du départ et du raccord passent par Groq (_juge_vision) ; les tests d'avant simulent le chat
+    # du routeur, on y renvoie ces deux juges-là (les tests lot19 simulent _juge_vision lui-même)
+    vision = sandbox._juge_vision
+
+    async def juge_vision(consigne, images, quoi):
+        if quoi in ("le contrôle de l'image de départ", "le contrôle du raccord"):
+            return await sandbox._chat_du_studio(consigne, quoi, images=images, modele=v.MODELE_JUGE)
+        return await vision(consigne, images, quoi)
+    monkeypatch.setattr(sandbox, "_juge_vision", juge_vision)
     return sandbox
 
 
@@ -4940,7 +4949,8 @@ def test_l_image_de_depart_est_controlee_et_redessinee_avec_les_fautes_du_juge(h
         raise h3.HTTPException(502, "chat muet")
     monkeypatch.setattr(h3, "_chat_du_studio", muet)
     d = asyncio.run(h3._depart_controle(plan, {"texte": "x", "plan": 1}, notes))
-    assert notes == [{"plan": 1, "n": 1, "image": d["id"], "fautes": None, "garde": True}]
+    assert notes == [{"plan": 1, "n": 1, "image": d["id"], "fautes": None, "garde": True,
+                      "juge": h3._juge_de_plaque()}]
 
 
 def test_la_retouche_garde_le_dessin_le_moins_fautif_et_saute_qwen_sans_modal(h3, monkeypatch):
@@ -10391,7 +10401,11 @@ def test_le_plan_1_tourne_seul_part_d_un_dessin_juge_et_garde_ses_fautes(h3, mon
     assert r.status_code == 200, r.text
     d = r.json()
     attendu = {"fautes": ["Oscar holds the rail with the left hand."], "graves": 0, "depart_grave": False,
-               "dessins": 3}
+               "dessins": 3, "dessins_juges": d["depart"]["dessins_juges"]}
+    # lot 19 : le verdict de chaque dessin, pas seulement du gardé
+    assert [(x["n"], x["fautes"], x["garde"]) for x in attendu["dessins_juges"]] == [
+        (1, ["Two lanterns instead of one."], False), (2, ["Oscar holds the rail with the left hand."], True),
+        (3, ["An extra lamp on the floor."], False)]
     assert d["depart"] == attendu and d["suite"] is False and d["retirer"] == 0
     assert dessins[0]["a_eviter"] == ["A second lamp on the table."] and dessins[0]["coupe"] is False
     assert dessins[1]["a_eviter"] == ["A second lamp on the table.", "Two lanterns instead of one."]
@@ -10415,8 +10429,11 @@ def test_une_coupe_apres_un_plan_tourne_part_de_sa_derniere_image_sans_arreter(h
     r = client(h3).post("/video-h3/plan", headers=CLE, json=dict(corps, precedent="a" * 32))
     assert r.status_code == 200, r.text
     d = r.json()
+    juges = d["depart"].pop("dessins_juges")
     assert d["depart"] == {"fautes": ["The door is on the other side."], "graves": 0, "depart_grave": False,
                            "dessins": 2}
+    assert [(x["n"], x["fautes"], x["garde"]) for x in juges] == [
+        (1, ["An extra lantern on the floor."], False), (2, ["The door is on the other side."], True)]
     assert [x["coupe"] for x in dessins] == [True, True] and dessins[0]["decor"]
     assert dessins[1]["a_eviter"] == ["An extra lantern on the floor."]
     job = h3.read_job(d["job"])
@@ -13402,3 +13419,86 @@ def test_lot18_le_juge_de_plaque_illisible_est_redemande_une_fois_et_garde_au_jo
     assert d["fiche"] is None and d["juge_muet"] is True and len(dessins) == 1 and len(appels) == 2
     journal = [json.loads(x) for x in (Path(d["refusees"]) / "juge.jsonl").read_text("utf-8").splitlines()]
     assert len(journal) == 1 and journal[0]["illisibles"] == ["Hmm, a forest.", _ILLISIBLE[:2000]]
+
+
+# --- Lot 19 (23/10, plan 2 de « La princesse du château blanc », essai 4) --------------------------------------------
+# Gemini en 402 : le juge du départ passait par le routeur, qui tirait des modèles gratuits au hasard (réponse vide,
+# puis un classifieur de sécurité, 503) ; 409 « juge muet » deux essais de suite. Le départ est jugé par Groq
+# (_juge_vision), comme la plaque au lot 14 ; et le verdict de chaque dessin est gardé, plus seulement le dernier.
+_GRAVE = "A second man stands by the window."
+
+
+def _juge_groq(h3, monkeypatch, reponses):
+    """_juge_vision simulé : rend ou lève chaque élément de `reponses[quoi]`, dans l'ordre ; le chat du routeur est
+    interdit pour les juges du départ et du raccord. Rend les appels (quoi, nombre d'images)."""
+    appels, reponses = [], {k: list(x) for k, x in reponses.items()}
+
+    async def juge(consigne, images, quoi):
+        appels.append((quoi, len(images)))
+        r = reponses[quoi].pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+    monkeypatch.setattr(h3, "_juge_vision", juge)
+    chat = h3._chat_du_studio
+
+    async def routeur(consigne, quoi="", images=None, modele=None):
+        assert quoi not in ("le contrôle de l'image de départ", "le contrôle du raccord"), "juge par le routeur"
+        return await chat(consigne, quoi, images, modele)
+    monkeypatch.setattr(h3, "_chat_du_studio", routeur)
+    return appels
+
+
+def test_lot19_le_juge_du_depart_est_groq_et_garde_le_verdict_de_chaque_dessin(h3, monkeypatch, tmp_path):
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path)
+    appels = _juge_groq(h3, monkeypatch, {"le contrôle de l'image de départ": [
+        _non(_GRAVE), _non("Oscar holds the rail with the left hand."), _OUI]})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=_plan2_corps())
+    assert r.status_code == 200, r.text
+    assert appels == [("le contrôle de l'image de départ", 1)] * 3 and len(dessins) == 3
+    juges = r.json()["depart"]["dessins_juges"]
+    juge = "groq " + h3._modele_juge_vision()
+    assert juges == [
+        {"n": 1, "fautes": [_GRAVE], "graves": 1, "juge": juge, "garde": False},
+        {"n": 2, "fautes": ["Oscar holds the rail with the left hand."], "graves": 0, "juge": juge, "garde": False},
+        {"n": 3, "fautes": [], "graves": 0, "juge": juge, "garde": True}]
+    job = h3.read_job(r.json()["job"])
+    assert job["video"]["depart_controle"]["dessins_juges"] == juges
+
+
+def test_lot19_un_depart_refuse_garde_au_journal_le_verdict_de_chaque_dessin(h3, monkeypatch, tmp_path):
+    lances, _dessins = _plan_seul_pret(h3, monkeypatch, tmp_path)
+    _juge_groq(h3, monkeypatch, {"le contrôle de l'image de départ": [
+        _non(_GRAVE), _non("Two lanterns instead of one."), "", "Looks fine."]})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=_plan2_corps())
+    assert r.status_code == 409, r.text
+    d = r.json()["depart"]
+    assert d["juge_muet"] is True
+    assert [(x["n"], x["fautes"], x.get("illisibles")) for x in d["dessins_juges"]] == [
+        (1, [_GRAVE], None), (2, ["Two lanterns instead of one."], None), (3, None, ["", "Looks fine."])]
+    ligne = json.loads((Path(r.json()["refuse"]) / "juge.jsonl").read_text(encoding="utf-8"))
+    assert ligne["dessins_juges"] == d["dessins_juges"]
+    time.sleep(0.2)
+    assert not lances
+
+
+def test_lot19_un_429_de_groq_sur_le_depart_arrete_net(h3, monkeypatch, tmp_path):
+    lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path)
+    appels = _juge_groq(h3, monkeypatch, {"le contrôle de l'image de départ": [
+        h3.HTTPException(429, "Groq a refusé le juge pour quota (HTTP 429) : arrêt, sans nouvel essai.")]})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json=_plan2_corps())
+    assert r.status_code == 409 and r.json()["depart"]["juge_muet"] is True
+    assert len(appels) == 1 and len(dessins) == 1
+    time.sleep(0.2)
+    assert not lances
+
+
+def test_lot19_le_raccord_d_une_coupe_est_juge_par_groq(h3, monkeypatch, tmp_path):
+    _lances, dessins = _plan_seul_pret(h3, monkeypatch, tmp_path)
+    appels = _juge_groq(h3, monkeypatch, {"le contrôle du raccord": [_non("The door is on the other side."), _OUI]})
+    r = client(h3).post("/video-h3/plan", headers=CLE, json={
+        "plans": PLANS_PHARE, "k": 2, "ou": "modal", "developper": False, "precedent": "a" * 32})
+    assert r.status_code == 200, r.text
+    assert appels == [("le contrôle du raccord", 2)] * 2 and len(dessins) == 2
+    assert [(x["n"], x["fautes"]) for x in r.json()["depart"]["dessins_juges"]] == [
+        (1, ["The door is on the other side."]), (2, [])]
