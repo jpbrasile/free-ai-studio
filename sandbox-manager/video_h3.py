@@ -6221,6 +6221,46 @@ def graphe(mode: str, texte: str, longueur: int, graine: int, nb_images: int = 0
     return g
 
 
+# Lot 26 (26/10, banc E adopté par le propriétaire) : sur la carte d'ici, le modèle passe par l'attention
+# « comfy kitchen » puis par le creux sol-attn avant BasicGuider ; BasicScheduler reste sur le modèle de base.
+# Plan 7 à froid : 115,9 s contre 160,8 s (graphe actuel), pas 1 dense 33,2 s contre 41,2 s ; plan 5 : 129,0 s ;
+# une graine par plan, qualité égale à l'œil, son non écouté. Seulement les graphes faits des classes du banc :
+# le latent de contexte (MotionContext) et les vidéos en référence changent les jetons, non mesurés.
+BACKEND_MAISON = "comfy kitchen attention"
+CREUX_MAISON = {"selection": "sol-attn", "selection.tau": 1.3, "start_percent": 0.2, "end_percent": 1.0,
+                "dense_blocks": "", "min_tokens": 12288, "extra_tokens": 256,
+                "sink_conditioning": "exact_kv_and_rows",
+                # le nœud repasse en dense de lui-même sans noyau sol_attn : verbose le dit dans comfy.log
+                "verbose": True}
+CLASSES_DU_BANC = {"UNETLoader", "LoraLoaderModelOnly", "CLIPLoader", "VAELoader", "KSamplerSelect",
+                   "BasicScheduler", "LoadImage", "MiniMaxH3ReferenceToVideo", "MiniMaxH3AddGuide", "RandomNoise",
+                   "BasicGuider", "SamplerCustomAdvanced", "VAEDecode", "VAEDecodeAudio", "CreateVideo",
+                   "SaveVideo"}
+
+
+def maison_accelere() -> bool:
+    return os.getenv("H3_MAISON_ACCELERE", "true").strip().lower() == "true"
+
+
+def accelerer_maison(demande: dict) -> dict:
+    """La demande d'un clip sur la carte d'ici, kitchen et creux branchés (app._travail_h3, jamais Modal). Les deux
+    nœuds sont `optionnels` : le script les omet s'ils manquent à /object_info (_OPTIONNELS), jamais NOEUD_ABSENT.
+    Sinon `acceleration` dit pourquoi rien n'est branché ; le script la recopie dans son résumé."""
+    if not maison_accelere():
+        return dict(demande, acceleration="non appliquée (H3_MAISON_ACCELERE=false)")
+    g = demande["graphe"]
+    hors = sorted({n["class_type"] for n in g.values()} - CLASSES_DU_BANC) + sorted({"30", "31"} & set(g))
+    if hors:
+        return dict(demande, acceleration="non appliquée (graphe hors banc, non mesuré : %s)" % ", ".join(hors))
+    g = json.loads(json.dumps(g))
+    g["31"] = _n("ModelAttentionBackend", {"model": ["2", 0], "attention": BACKEND_MAISON})
+    g["30"] = _n("BlockSparseAttention", dict(CREUX_MAISON, model=["31", 0]))
+    g["13"]["inputs"]["model"] = ["30", 0]
+    return dict(demande, graphe=g, optionnels={
+        "31": ["ModelAttentionBackend", "attention", BACKEND_MAISON, "kitchen"],
+        "30": ["BlockSparseAttention", "selection", CREUX_MAISON["selection"], "creux"]})
+
+
 NOEUDS_TRONCON = ("LoadVideo", "GetVideoComponents", "MiniMaxH3MotionContext", "MiniMaxH3MotionContextTrim")
 CONTEXTE_VIDEO = "contexte.mp4"
 
@@ -7203,6 +7243,17 @@ info = lire("/object_info")
 absents = [c for c in D["classes"] if c not in info]
 if absents:
     echouer(4, "NOEUD_ABSENT", absents)
+omis = omettre_optionnels(D["graphe"], D.get("optionnels") or {}, info)
+for _nid, _raison in omis.items():
+    print("ACCELERATION_OMISE %s %s" % (_nid, _raison), file=sys.stderr)
+if D.get("optionnels"):
+    _gardes = [o[3] for n, o in D["optionnels"].items() if n not in omis]
+    acceleration = "+".join(_gardes) or "aucune"
+    if omis:
+        acceleration += " ; omise : " + " ; ".join("%s (%s)" % (D["optionnels"][n][3], r) for n, r in omis.items())
+else:
+    acceleration = D.get("acceleration")
+print("ACCELERATION %s" % acceleration, file=sys.stderr)
 
 corps = json.dumps({"prompt": D["graphe"], "client_id": "free-ai-studio"}).encode()
 req = urllib.request.Request(BASE_URL + "/prompt", data=corps, headers={"Content-Type": "application/json"})
@@ -7257,7 +7308,7 @@ if D.get("latent_vers"):
 (OUT / "resume.json").write_text(json.dumps({
     "moteur": "MiniMax H3, ComfyUI " + D["comfy_version"], "mode": D["mode"],
     "images": D["longueur"], "graine": D["graine"], "coupe_s": D["coupe_s"],
-    "latent_garde": latent_garde,
+    "latent_garde": latent_garde, "acceleration": acceleration,
     "demarrage_comfy_s": round(t_pret - t0, 1), "calcul_s": calcul_s,
     "total_s": round(time.time() - t0, 1)}, ensure_ascii=False))
 print("ok", calcul_s, "s de calcul")
@@ -7288,6 +7339,58 @@ subprocess.run(["sync"], check=False)
 def _emballer(gabarit: str, demande: dict) -> str:
     b64 = base64.b64encode(json.dumps(demande, ensure_ascii=False).encode()).decode()
     return gabarit.replace("__DEMANDE_B64__", b64)
+
+
+# Lot 26 : les nœuds `optionnels` d'une demande (accelerer_maison) absents de /object_info, ou dont l'option n'est
+# pas offerte, sont court-circuités (leurs consommateurs reprennent leur entrée « model ») ; jamais NOEUD_ABSENT.
+_OPTIONNELS = r'''import sys
+
+
+def _options_offertes(spec):
+    """Les options d'une entrée de /object_info : combo v1 [[...]], combo v3 ["COMBO", {"options": [...]}],
+    DynamicCombo ["COMFY_DYNAMICCOMBO_V3", {"options": [{"key": ...}]}] ; None si illisible."""
+    if not isinstance(spec, list) or not spec:
+        return None
+    if isinstance(spec[0], list):
+        brutes = spec[0]
+    elif len(spec) > 1 and isinstance(spec[1], dict) and isinstance(spec[1].get("options"), list):
+        brutes = spec[1]["options"]
+    else:
+        return None
+    return [o.get("key") if isinstance(o, dict) else o for o in brutes]
+
+
+def omettre_optionnels(graphe, optionnels, info):
+    """{id : raison} des nœuds omis ; le graphe est rebranché sur place. Une entrée illisible : la classe seule
+    est vérifiée, et c'est dit."""
+    omis = {}
+    for nid, (classe, entree, option, _nom) in optionnels.items():
+        if nid not in graphe:
+            continue
+        if classe not in info:
+            omis[nid] = classe + " absent de /object_info"
+            continue
+        champs = info[classe].get("input") or {}
+        offertes = _options_offertes(dict(champs.get("required") or {}, **(champs.get("optional") or {})).get(entree))
+        if offertes is None:
+            print("ACCELERATION_OPTION_ILLISIBLE %s %s.%s : classe seule vérifiée" % (nid, classe, entree),
+                  file=sys.stderr)
+        elif option not in offertes:
+            omis[nid] = "%s : %s non offert" % (classe, option)
+    for nid in omis:   # chaque omis rebranché sur sa source, l'ordre n'y fait rien
+        source = graphe.pop(nid)["inputs"]["model"]
+        for noeud in graphe.values():
+            for k, x in noeud["inputs"].items():
+                if x == [nid, 0]:
+                    noeud["inputs"][k] = source
+    return omis
+
+
+'''
+_ANCRE_OBJECT_INFO = 'info = lire("/object_info")\n'
+if _SCRIPT.count(_ANCRE_OBJECT_INFO) != 1:
+    raise RuntimeError("_SCRIPT : lecture de /object_info introuvable ou double.")
+_SCRIPT = _SCRIPT.replace(_ANCRE_OBJECT_INFO, _OPTIONNELS + _ANCRE_OBJECT_INFO)
 
 
 def construire_script(demande: dict) -> str:

@@ -4568,6 +4568,9 @@ def _travail_h3(plan: dict, precedent: Optional[str] = None, retirer: int = 0, o
     if ou == "maison":
         # Le délai de ComfyUI dans le script : celui de la carte d'ici, pas celui de Modal.
         demande = dict(demande, delai_s=max(60, video_h3.MAISON_DUREE_MAX_S - 120))
+        # Lot 26 (26/10, banc E) : kitchen puis creux sur la carte d'ici, jamais chez Modal ; ce que le script en a
+        # fait (gardés, omis, non appliqués) revient dans son résumé, « acceleration ».
+        demande = video_h3.accelerer_maison(demande)
     resume = dict(plan["resume_public"])
     if demande.get("latent_vers"):
         resume["latent_vers"] = demande["latent_vers"]

@@ -13977,3 +13977,108 @@ def test_lot25_la_route_dit_la_phrase_des_figurants(h3, monkeypatch, tmp_path):
         assert r.status_code == 200, r.text
         invite = h3.read_job(r.json()["job"])["video"]["invite"]
         assert phrase in invite and autre not in invite, invite
+
+
+# Lot 26 (26/10, banc E adopté) : sur la carte d'ici, kitchen puis creux sol-attn devant BasicGuider.
+def _demande_du_banc(h3):
+    """Un graphe fait des seules classes du banc E (Références, sans voix ni vidéo)."""
+    v = h3.video_h3
+    return {"mode": "references", "graphe": v.graphe("references", "x", 124, 1, 2),
+            "classes": ["MiniMaxH3ReferenceToVideo"]}
+
+
+def test_lot26_graphe_maison_kitchen_puis_creux_devant_le_guide(h3, monkeypatch):
+    v = h3.video_h3
+    monkeypatch.delenv("H3_MAISON_ACCELERE", raising=False)
+    d = _demande_du_banc(h3)
+    avant = json.loads(json.dumps(d))
+    a = v.accelerer_maison(d)
+    g = a["graphe"]
+    assert g["31"] == {"class_type": "ModelAttentionBackend",
+                       "inputs": {"model": ["2", 0], "attention": "comfy kitchen attention"}}
+    assert g["30"] == {"class_type": "BlockSparseAttention", "inputs": dict(v.CREUX_MAISON, model=["31", 0])}
+    assert v.CREUX_MAISON == {"selection": "sol-attn", "selection.tau": 1.3, "start_percent": 0.2,
+                              "end_percent": 1.0, "dense_blocks": "", "min_tokens": 12288, "extra_tokens": 256,
+                              "sink_conditioning": "exact_kv_and_rows", "verbose": True}
+    assert g["13"]["inputs"]["model"] == ["30", 0]
+    assert g["9"]["inputs"]["model"] == ["2", 0]   # l'ordonnanceur reste sur le modèle de base
+    # optionnels, jamais dans « classes » : absents, ils sont omis, pas NOEUD_ABSENT
+    assert a["optionnels"] == {"31": ["ModelAttentionBackend", "attention", "comfy kitchen attention", "kitchen"],
+                               "30": ["BlockSparseAttention", "selection", "sol-attn", "creux"]}
+    assert a["classes"] == ["MiniMaxH3ReferenceToVideo"]
+    assert d == avant   # la demande reçue n'est pas modifiée
+
+
+def test_lot26_interrupteur_off_ou_graphe_hors_banc_rien_ne_change(h3, monkeypatch):
+    v = h3.video_h3
+    d = _demande_du_banc(h3)
+    monkeypatch.setenv("H3_MAISON_ACCELERE", "false")
+    a = v.accelerer_maison(d)
+    assert a["graphe"] == d["graphe"] and "optionnels" not in a
+    assert a["acceleration"] == "non appliquée (H3_MAISON_ACCELERE=false)"
+    monkeypatch.setenv("H3_MAISON_ACCELERE", "true")
+    for g, classe in ((v.graphe_troncon("x", 124, 1), "MiniMaxH3MotionContext"),
+                      (v.graphe("texte", "x", 124, 1), "MiniMaxH3ImageToVideo")):
+        hors = {"mode": "texte", "graphe": g, "classes": []}
+        a = v.accelerer_maison(hors)
+        assert a["graphe"] == g and "optionnels" not in a
+        assert a["acceleration"].startswith("non appliquée (graphe hors banc, non mesuré : ") and classe in \
+            a["acceleration"], a["acceleration"]
+
+
+def test_lot26_le_script_omet_un_noeud_absent_ou_une_option_non_offerte(h3):
+    v = h3.video_h3
+    ns = {}
+    exec(v._OPTIONNELS, ns)
+    omettre = ns["omettre_optionnels"]
+    complet = {"ModelAttentionBackend": {"input": {"required": {"attention": [
+                   "COMBO", {"options": ["pytorch attention", "comfy kitchen attention"]}]}}},
+               "BlockSparseAttention": {"input": {"required": {"selection": [
+                   "COMFY_DYNAMICCOMBO_V3", {"options": [{"key": "sol-attn", "inputs": {}}, {"key": "vsa"}]}]}}}}
+
+    def essai(info):
+        g = v.accelerer_maison(_demande_du_banc(h3))
+        omis = omettre(g["graphe"], g["optionnels"], info)
+        return g["graphe"], omis
+
+    g, omis = essai(complet)
+    assert omis == {} and g["13"]["inputs"]["model"] == ["30", 0]
+    # sans le backend (classe absente, ou option non offerte, forme v1) : le creux part du modèle de base
+    for info in ({"BlockSparseAttention": complet["BlockSparseAttention"]},
+                 dict(complet, ModelAttentionBackend={"input": {"required": {"attention": [["pytorch attention"]]}}})):
+        g, omis = essai(info)
+        assert set(omis) == {"31"} and "31" not in g and g["30"]["inputs"]["model"] == ["2", 0], omis
+    # sans le creux : le guide prend le backend ; sans les deux : le graphe actuel
+    g, omis = essai(dict(complet, BlockSparseAttention={"input": {"required": {"selection": [
+        "COMFY_DYNAMICCOMBO_V3", {"options": [{"key": "vsa"}]}]}}}))
+    assert set(omis) == {"30"} and g["13"]["inputs"]["model"] == ["31", 0]
+    g, omis = essai({})
+    assert set(omis) == {"30", "31"} and g == v.graphe("references", "x", 124, 1, 2)
+    assert "absent" in omis["31"]
+    # une entrée illisible : seule la classe est vérifiée, le nœud reste
+    g, omis = essai(dict(complet, BlockSparseAttention={"input": {"required": {"selection": "?"}}}))
+    assert omis == {} and g["13"]["inputs"]["model"] == ["30", 0]
+
+
+def test_lot26_le_script_dit_l_acceleration_dans_son_resume(h3, monkeypatch):
+    v = h3.video_h3
+    monkeypatch.delenv("H3_MAISON_ACCELERE", raising=False)
+    code = v.construire_script(v.accelerer_maison(_demande_du_banc(h3)))
+    ast.parse(code)
+    assert code.index("def omettre_optionnels") < code.index("omettre_optionnels(D[")
+    assert code.index("omettre_optionnels(D[") < code.index('"/prompt"')
+    assert "ACCELERATION_OMISE" in code and '"acceleration": acceleration' in code
+
+
+def test_lot26_seule_la_carte_d_ici_est_acceleree(h3, monkeypatch):
+    v = h3.video_h3
+    monkeypatch.delenv("H3_MAISON_ACCELERE", raising=False)
+    monkeypatch.setattr(h3, "_h3_peut", lambda *a, **k: None)
+    for ou, accelere in (("maison", True), ("modal", False)):
+        plan = v.preparer(demande())
+        plan["demande"].update(_demande_du_banc(h3))
+        _jid, args = h3._travail_h3(plan, ou=ou)
+        d = _demande_de(args[1])
+        assert ("31" in d["graphe"] and "30" in d["graphe"]) is accelere, ou
+        assert ("optionnels" in d) is accelere, ou
+        assert "31" not in plan["demande"]["graphe"]   # le plan lui-même reste intact
