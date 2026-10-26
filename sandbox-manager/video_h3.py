@@ -4614,6 +4614,50 @@ def objets_deja_en_vue(plan: dict, noms_objets) -> list:
     return sortie
 
 
+# Lot 24 (26/10, plan 7 de « La princesse du château blanc ») : un objet déjà en vue part sans carte ni étiquette ;
+# son nom de fiche (« les lettres ») restait tel quel dans l'invite H3 et devant le juge du départ. Il y est dit par le
+# groupe nominal anglais de sa description, réduit comme une carte (tour360._abrege : virgule, jamais « of »).
+def nom_anglais_d_objet(fiche: dict) -> str:
+    """« the three folded letters of cream paper » : le groupe nominal de la description de la fiche, précédé de
+    « the » ; sans description, le nom de la fiche."""
+    import tour360   # tour360 importe ce module : ici, à l'appel
+    noyau = tour360._abrege(" ".join(str(fiche.get("description") or "").split()), True).rstrip(" .;")
+    if not noyau:
+        return fiche["nom"]
+    return "the " + _ARTICLE_OBJET.sub("", noyau[0].lower() + noyau[1:])
+
+
+def objets_en_vue_en_anglais(texte: str, fiches: list) -> str:
+    """Le texte où le nom FRANÇAIS (_NOM_FRANCAIS, la règle de W4) de chaque fiche de `fiches` (des objets déjà en
+    vue) devient nom_anglais_d_objet, hors des répliques (<d>…</d>, dites mot pour mot) ; l'article qui précède le nom
+    est avalé ; majuscule en tête de phrase. Un nom déjà anglais (« lantern », c2cff) reste tel quel."""
+    fiches = [f for f in fiches if _NOM_FRANCAIS.match(f["nom"])]
+    if not fiches:
+        return texte
+    fiches = sorted(fiches, key=lambda f: -len(f["nom"]))
+    motif = re.compile("|".join("(?P<f%d>%s%s)" % (i, _ARTICLE_DEVANT, motif_fiche(f["nom"]))
+                                for i, f in enumerate(fiches)))
+    morceaux = _REPLIQUE_D.split(str(texte or ""))
+    for k in range(0, len(morceaux), 2):
+        avant = morceaux[k]
+
+        def remplacer(m, avant=avant):
+            nom = nom_anglais_d_objet(fiches[int(m.lastgroup[1:])])
+            tete = not avant[:m.start()].strip() or re.search(r"[.!?]\s*$", avant[:m.start()])
+            return nom[0].upper() + nom[1:] if tete else nom
+        morceaux[k] = motif.sub(remplacer, avant)
+    return "".join(morceaux)
+
+
+def fiches_d_objets_en_vue(plan: dict, fiches: list) -> list:
+    """Les fiches (lues) des objets de `fiches` (identifiants) que le plan nomme et montre déjà au début
+    (objets_deja_en_vue) : ceux qui partent sans carte."""
+    lues = [fiche_lire(f) for f in fiches]
+    objets = [f for f in lues if f.get("genre") == "objet" and nomme_la_fiche(plan, f["nom"])]
+    vus = {n.casefold() for n, _e, _i in objets_deja_en_vue(plan, [f["nom"] for f in objets])}
+    return [f for f in objets if f["nom"].casefold() in vus]
+
+
 # Une personne dite sans nom (08/10, eb1712 : « A character » dans le texte et dans `elements`).
 # Jusqu'à deux mots entre l'article et le nom (« the old man », « an elderly woman », « a lone figure »).
 PERSONNE_ANONYME = re.compile(r"\b(?:an?|the|another|one)\s+(?:\w+\s+){0,2}?"

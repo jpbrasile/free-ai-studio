@@ -7702,7 +7702,10 @@ async def _depart_controle(plan: dict, corps: dict, dessins: Optional[list] = No
             # gratuits tirés au hasard rendaient du vide (plan 2, essais 3 et 4 : 409 « juge muet »)
             fautes = await _juge_relu(
                 _juge_vision,
-                video_h3.consigne_depart_conforme(plan.get("image_paroles") or "", plan.get("dedans") or ""),
+                # lot 24 : un objet déjà en vue y est dit en anglais, comme dans l'invite H3
+                video_h3.consigne_depart_conforme(video_h3.objets_en_vue_en_anglais(
+                    plan.get("image_paroles") or "", video_h3.fiches_d_objets_en_vue(plan, corps.get("fiches") or [])),
+                    plan.get("dedans") or ""),
                 [_data_url(video_h3.depart_lire(d["id"]))], "le contrôle de l'image de départ",
                 illisibles=illisibles)
         except (HTTPException, ValueError) as exc:
@@ -8528,6 +8531,10 @@ async def _payload_du_plan(plans: list, k: int, images: list, commun: dict, fich
         if any(immobile for _n, _e, immobile in vus):
             payload["image_paroles"] = (texte_deplie.rstrip() + " " + video_h3.deja_en_vue() + ". "
                                         + video_h3.PERSONNE_D_AUTRE)
+        # Lot 24 (26/10) : sans carte ni étiquette, l'objet n'arrive pas à H3 sous son nom de fiche (« les lettres »)
+        payload["image_paroles"] = video_h3.objets_en_vue_en_anglais(
+            payload["image_paroles"], [video_h3.fiche_lire(f) for f in fiches_film
+                                       if video_h3.fiche_lire(f)["nom"].casefold() in sans_carte])
     # Lot 16 (22/10, plan 2 du château blanc) : une personne dont le plan écrit la tenue part avec les vues de cette
     # tenue (skill h3-syntaxe §3 : 2 gros plans du visage + 2 photos en pied, rôles dits), plus avec son portrait
     # (face.png, épaules nues : la robe n'était tenue que par l'image de départ). Aucune clé de fin ici.

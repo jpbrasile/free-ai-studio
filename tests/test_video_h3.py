@@ -13819,3 +13819,89 @@ def test_lot23_le_lieu_a_l_heure_n_a_plus_que_la_lumiere_du_moment(h3):
     assert description == v.sans_lumiere(FONTAINE_537F) + " The light and the sky are those of sunset: " \
         + v.phrase_de_l_heure("sunset") + "."
     assert "morning" not in description and "east" not in description and "pale blue" not in description
+
+
+# --- Lot 24 (26/10, plan 7 de « La princesse du château blanc ») ----------------------------------------------------
+# Les lettres sont sur la margelle dès le départ : objet déjà en vue, donc sans carte ni étiquette (spec I). Son nom de
+# fiche, « les lettres », partait tel quel dans l'invite H3 et devant le juge du départ (aperçu du 26/10). Il y est dit
+# par le groupe nominal anglais de sa description, réduit comme une carte : couper à la virgule, jamais à « of ».
+LETTRES = "three folded letters of cream paper, sealed with red wax bearing a crown"
+MORGANE_TENUE = "a high-collared black dress with long sleeves, a dark purple shawl, a silver ring on her left hand"
+PLAN7_PRINCESSE = {
+    "image_paroles": (
+        "Medium close shot at night: dame Morgane, in " + MORGANE_TENUE + ", stands at the broad stone rim of the "
+        "fountain, in the foreground at the left of the frame, bending slightly over the rim, her body and face turned "
+        "three-quarters towards les lettres lying on the rim in front of her at the right; her eyes are lowered on "
+        "les lettres and her hands, not on the camera; she is seen from the head down to the waist. Behind the "
+        "fountain, the white castle stands dark on its hill under the full moon. dame Morgane keeps moving, without "
+        "walking: with both hands she slowly gathers les lettres from the rim, then slips them one by one under her "
+        "dark purple shawl against her chest, her fingers shifting on the paper; the hands, head and shoulders move "
+        "gently and continuously, her face stays three-quarters, her gaze follows her hands, the folds of the shawl "
+        "stir, the lips stay closed in a cold, still expression; never a frozen pose. The garden stays dark, lit only "
+        "by the full moon in the sky above the castle."),
+    "ambiance": "The water of the fountain splashes into its stone basin and crickets chirp in the grass, clearly "
+                "audible.",
+    "enchainement": "coupe", "camera": {"mouvement": "fixe", "amplitude": "", "vitesse": ""},
+    "elements": [
+        {"nom": "dame Morgane",
+         "debut": "standing at the stone rim of the fountain, in the foreground at the left, bending slightly over the "
+                  "rim, face three-quarters towards les lettres, eyes lowered on them, not on the camera; seen from the "
+                  "head down to the waist, she fills most of the frame height",
+         "mouvement": "gathers les lettres from the rim with both hands and slips them under her shawl, without "
+                      "walking",
+         "fin": "at the same place, both hands on the shawl over her chest, les lettres hidden beneath it"},
+        {"nom": "les lettres",
+         "debut": "lying on the stone rim of the fountain in front of dame Morgane, at the right of her hands",
+         "mouvement": "gathered by dame Morgane and slipped under her shawl",
+         "fin": "hidden under her shawl"}]}
+
+
+def test_lot24_le_nom_anglais_d_un_objet_est_le_groupe_nominal_de_sa_description(h3):
+    v = h3.video_h3
+    assert v.nom_anglais_d_objet({"nom": "les lettres", "description": LETTRES}) == \
+        "the three folded letters of cream paper"
+    # jamais coupé à « of » ; l'article de tête devient « the »
+    assert v.nom_anglais_d_objet({"nom": "le pan de mur", "description": "A stretch of bare wall, cracked"}) == \
+        "the stretch of bare wall"
+    assert v.nom_anglais_d_objet({"nom": "la lanterne", "description": "an old brass lantern with a ring"}) == \
+        "the old brass lantern"
+    assert v.nom_anglais_d_objet({"nom": "la lanterne", "description": ""}) == "la lanterne"   # rien à dire : le nom
+    texte = ('Les lettres lie on the rim. She takes les lettres. (S1) says: <d>[French] Rendez-moi les lettres</d>')
+    assert v.objets_en_vue_en_anglais(texte, [{"nom": "les lettres", "description": LETTRES}]) == (
+        "The three folded letters of cream paper lie on the rim. She takes the three folded letters of cream paper. "
+        "(S1) says: <d>[French] Rendez-moi les lettres</d>")   # la réplique, dite mot pour mot, ne change pas
+    # un nom de fiche déjà anglais reste tel quel (c2cff : « raises lantern … towards large lamp »)
+    assert v.objets_en_vue_en_anglais("He raises the lantern.", [{"nom": "lantern", "description": "an old lamp"}]) \
+        == "He raises the lantern."
+
+
+def test_lot24_aucun_nom_de_fiche_francais_dans_l_invite_h3_du_plan_7(h3, monkeypatch, tmp_path):
+    """Le plan 7 réel, tourné seul : les lettres partent sans carte (déjà en vue) ; ni « les lettres » ni « dame
+    Morgane » dans l'invite H3 ni devant le juge du départ, mais le groupe nominal anglais de leur description."""
+    v = h3.video_h3
+    lances, _dessins = _plan_seul_pret(h3, monkeypatch, tmp_path)
+    consignes = []
+
+    async def chat(consigne, quoi="", images=None, modele=None):
+        consignes.append(consigne)
+        return json.dumps({"ok": True, "fautes": []})
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    morgane = v.fiche_creer("dame Morgane", "a woman with dark hair in a bun, pale skin, dark eyes")["id"]
+    v.fiche_poser_image(morgane, "face", PNG)
+    v.fiche_poser_etiquette(morgane, "the woman with dark hair bun")
+    lettres = v.fiche_creer("les lettres", LETTRES, "objet")["id"]
+    v.fiche_poser_image(lettres, "face", PNG)
+    r = client(h3).post("/video-h3/plan", headers=CLE, json={
+        "plans": [PLAN7_PRINCESSE], "k": 1, "ou": "modal", "fiches": [morgane, lettres], "definition": "480p",
+        "longueur": 124, "developper": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["deja_en_vue"] == {"1": ["les lettres"]}
+    video = h3.read_job(r.json()["job"])["video"]
+    invite = video["invite"]
+    assert [f["nom"] for f in video["fiches"]] == ["dame Morgane"]   # les lettres : sans carte
+    for nom in ("les lettres", "dame Morgane", "lettres", "Morgane"):
+        assert nom.casefold() not in invite.casefold(), (nom, invite)
+    assert "gathers the three folded letters of cream paper from the rim" in invite, invite
+    juge = [c for c in consignes if "FIRST frame" in c]
+    assert juge and all("lettres" not in c for c in juge), juge
+    assert "towards the three folded letters of cream paper lying on the rim" in juge[0]
