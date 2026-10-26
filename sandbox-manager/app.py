@@ -8488,12 +8488,16 @@ async def _payload_du_plan(plans: list, k: int, images: list, commun: dict, fich
         texte_deplie, notes["developpes"][k + 1] = await _developper_plan(dict(plans[k], image_paroles=texte_deplie),
                                                                           images[0], fiches_film)
     images = [base64.b64encode(i).decode() for i in images]
+    # Lot 25 (26/10) : des figurants décrits sans fiche (« two villagers ») ne sont pas niés ; le juge et Qwen
+    # n'en reçoivent rien.
+    personne = video_h3.phrase_personne_d_autre(
+        texte_deplie, video_h3.noms_des_fiches_lues([video_h3.fiche_lire(f) for f in fiches_film]))
     # L'image d'où part le clip, gardée dès le dépliage (propriétaire, 04/10 : « montre-moi les
     # images retouchées » ; un clip en file ne l'écrivait nulle part avant de démarrer).
     notes["departs"][k + 1] = video_h3.depart_poser(images[0])
     payload = dict({x: y for x, y in commun.items() if y},
                    mode="premiere_derniere" if suite_apres else "premiere", images=images,
-                   image_paroles=texte_deplie.rstrip() + " " + video_h3.PERSONNE_D_AUTRE,
+                   image_paroles=texte_deplie.rstrip() + " " + personne,
                    ambiance=plans[k].get("ambiance", ""),
                    camera=plans[k].get("camera"), definition=definition,
                    longueur=plans[k].get("longueur") or video_h3.LONGUEUR_PAR_DEFAUT,
@@ -8530,7 +8534,7 @@ async def _payload_du_plan(plans: list, k: int, images: list, commun: dict, fich
         notes["deja_vus"][k + 1] = [e for _n, e, _i in vus]
         if any(immobile for _n, _e, immobile in vus):
             payload["image_paroles"] = (texte_deplie.rstrip() + " " + video_h3.deja_en_vue() + ". "
-                                        + video_h3.PERSONNE_D_AUTRE)
+                                        + personne)
         # Lot 24 (26/10) : sans carte ni étiquette, l'objet n'arrive pas à H3 sous son nom de fiche (« les lettres »)
         payload["image_paroles"] = video_h3.objets_en_vue_en_anglais(
             payload["image_paroles"], [video_h3.fiche_lire(f) for f in fiches_film

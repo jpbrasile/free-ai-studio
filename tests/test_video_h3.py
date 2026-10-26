@@ -13905,3 +13905,75 @@ def test_lot24_aucun_nom_de_fiche_francais_dans_l_invite_h3_du_plan_7(h3, monkey
     juge = [c for c in consignes if "FIRST frame" in c]
     assert juge and all("lettres" not in c for c in juge), juge
     assert "towards the three folded letters of cream paper lying on the rim" in juge[0]
+
+
+# Lot 25 (26/10, plan 8 du château blanc) : deux villageois sans fiche, que « Nobody else appears: only the
+# characters named here » niait.
+PLAN8_TEXTE = (
+    "Medium shot in the soft morning daylight: dame Morgane, in " + MORGANE_TENUE + ", stands on the grey "
+    "cobblestones of the village square, in the foreground at the left of the frame, leaning slightly towards two "
+    "villagers, her dark eyes on them, not on the camera. One step away from her, at the right of the frame, stand the "
+    "two villagers, facing her: a plump woman in a brown wool dress with a white apron, holding a wicker basket, and "
+    "a grey-bearded old man in a brown tunic with a felt hat. dame Morgane whispers: « [French, whisper] La princesse "
+    "en aime un autre. »")
+MORGANE = ["dame Morgane", "the woman with dark hair bun", "a woman with dark hair in a bun, pale skin, dark eyes"]
+
+
+def test_lot25_des_figurants_decrits_changent_la_phrase(h3):
+    v = h3.video_h3
+    assert v.personnes_sans_fiche(PLAN8_TEXTE, MORGANE) == ["villagers", "villagers", "woman", "man"]
+    assert v.phrase_personne_d_autre(PLAN8_TEXTE, MORGANE) == v.PERSONNE_DECRITES
+    assert v.PERSONNE_DECRITES == "Nobody else appears besides the people described here."
+    # un pluriel seul suffit
+    assert v.phrase_personne_d_autre("dame Morgane talks to two villagers by the well.", MORGANE) \
+        == v.PERSONNE_DECRITES
+
+
+def test_lot25_sans_figurant_la_phrase_reste(h3):
+    v = h3.video_h3
+    for texte in ("Oscar climbs the stairs.",
+                  PLAN7_PRINCESSE["image_paroles"],
+                  "dame Morgane stands before a statue of a man on horseback.",
+                  "dame Morgane walks past the guard tower.",
+                  "dame Morgane waits by the well, with no other person in the square.",
+                  "dame Morgane whispers: « The old man is gone, the villagers know it. »"):
+        assert v.personnes_sans_fiche(texte, MORGANE) == [], texte
+        assert v.phrase_personne_d_autre(texte, MORGANE) == v.PERSONNE_D_AUTRE, texte
+
+
+def test_lot25_l_etiquette_ou_le_texte_d_une_fiche_ne_compte_pas(h3):
+    """« the woman with dark hair bun » est Morgane quand c'est l'étiquette ou la description de sa fiche."""
+    v = h3.video_h3
+    for texte in ("The woman with dark hair bun stands by the fountain.",
+                  "dame Morgane, a woman with dark hair in a bun, pale skin, dark eyes, stands by the fountain."):
+        assert v.phrase_personne_d_autre(texte, MORGANE) == v.PERSONNE_D_AUTRE, texte
+        # sans la fiche, c'est une inconnue
+        assert v.phrase_personne_d_autre(texte, ["dame Morgane"]) == v.PERSONNE_DECRITES, texte
+
+
+def test_lot25_la_route_dit_la_phrase_des_figurants(h3, monkeypatch, tmp_path):
+    """/video-h3/plan : le plan 8 (sans objet en vue) et le plan 7 avec deux villageois (branche « déjà en vue »)
+    disent PERSONNE_DECRITES ; le plan 7 réel garde PERSONNE_D_AUTRE."""
+    v = h3.video_h3
+    lances, _dessins = _plan_seul_pret(h3, monkeypatch, tmp_path)
+
+    async def chat(consigne, quoi="", images=None, modele=None):
+        return json.dumps({"ok": True, "fautes": []})
+    monkeypatch.setattr(h3, "_chat_du_studio", chat)
+    morgane = v.fiche_creer("dame Morgane", MORGANE[2])["id"]
+    v.fiche_poser_image(morgane, "face", PNG)
+    v.fiche_poser_etiquette(morgane, MORGANE[1])
+    lettres = v.fiche_creer("les lettres", LETTRES, "objet")["id"]
+    v.fiche_poser_image(lettres, "face", PNG)
+    plan7_villageois = dict(PLAN7_PRINCESSE, image_paroles=PLAN7_PRINCESSE["image_paroles"]
+                            + " Two villagers watch her from the path.")
+    for plan, phrase, autre in ((dict(PLAN7_PRINCESSE, image_paroles=PLAN8_TEXTE), v.PERSONNE_DECRITES,
+                                 v.PERSONNE_D_AUTRE),
+                                (plan7_villageois, v.PERSONNE_DECRITES, v.PERSONNE_D_AUTRE),
+                                (PLAN7_PRINCESSE, v.PERSONNE_D_AUTRE, v.PERSONNE_DECRITES)):
+        r = client(h3).post("/video-h3/plan", headers=CLE, json={
+            "plans": [plan], "k": 1, "ou": "modal", "fiches": [morgane, lettres], "definition": "480p",
+            "longueur": 124, "developper": False})
+        assert r.status_code == 200, r.text
+        invite = h3.read_job(r.json()["job"])["video"]["invite"]
+        assert phrase in invite and autre not in invite, invite

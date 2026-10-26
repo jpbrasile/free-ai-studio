@@ -751,6 +751,9 @@ def avec_camera(texte: str, phrase: str) -> str:
 # 04/10, « Le robot perdu », clip déplié 1 : un homme que le texte ne nomme pas ramasse la capsule. Un clip
 # déplié ne voit que son plan ; on y dit qu'il n'y a personne d'autre (pas au maître, proche des 4 000 signes).
 PERSONNE_D_AUTRE = "Nobody else appears: only the characters named here are on screen."
+# Lot 25 (26/10, plan 8 du château blanc) : un plan qui décrit des figurants sans fiche (« two villagers ») ne les
+# nie pas ; choisie par phrase_personne_d_autre.
+PERSONNE_DECRITES = "Nobody else appears besides the people described here."
 SILENCE_IMAGE = "Nobody speaks: every person keeps their lips closed."
 SILENCE_SON = "No dialogue, no voiceover, no singing, no individual voices."
 # 03/10, « Le jardin de verre », clip 4 : « she laughs » et « gentle laughter » avec « lips closed » et
@@ -4739,6 +4742,42 @@ def _nom_de_personne(nom: str) -> bool:
         return True
     m = PERSONNE_ANONYME.search(nom)
     return bool(m) and not _CHOSE_APRES.match(nom[m.end():])
+
+
+_CHOSES_APRES = {"tower", "house", "post", "dog", "hut", "room", "booth", "station", "box", "door", "gate", "wall"}
+
+
+def personnes_sans_fiche(texte: str, noms=()) -> list:
+    """Les mots du texte d'un plan qui disent une personne sans fiche (« two villagers », « an old man »), dans
+    l'ordre. Ne comptent pas : les répliques « … » ; les `noms` (nom, étiquette, description de chaque fiche), retirés
+    mot pour mot sans casse, car « the woman with dark hair bun » est la fiche ; une image de personne (« a statue of a
+    man ») ; une chose (« the guard tower ») ; une personne niée (« no other person »)."""
+    t = re.sub(r"«[^»]*»", " . ", str(texte or ""))
+    for n in sorted({str(n) for n in noms or () if n}, key=len, reverse=True):
+        t = re.sub(re.escape(n), " . ", t, flags=re.IGNORECASE)
+    mots = _mots(t)
+    trouves = []
+    for i, m in enumerate(mots):
+        if m in _FAUX_EN_MAN or not (m in _TETES_DE_PERSONNE or m.endswith("s") and m[:-1] in _TETES_DE_PERSONNE
+                                     or m.endswith(("man", "men", "keeper", "keepers")) or m == "crowd"):
+            continue
+        if (_IMAGE_DE & set(mots[max(0, i - 3):i]) or {"no", "nobody", "without"} & set(mots[max(0, i - 2):i])
+                or i + 1 < len(mots) and mots[i + 1].removesuffix("s") in _CHOSES_APRES):
+            continue
+        trouves.append(m)
+    return trouves
+
+
+def phrase_personne_d_autre(texte: str, noms=()) -> str:
+    """La phrase qui ferme le texte d'un plan tourné seul : PERSONNE_D_AUTRE, ou PERSONNE_DECRITES quand le texte décrit
+    des personnes sans fiche (personnes_sans_fiche), qu'il ne faut pas nier."""
+    return PERSONNE_DECRITES if personnes_sans_fiche(texte, noms) else PERSONNE_D_AUTRE
+
+
+def noms_des_fiches_lues(fiches) -> list:
+    """Ce qui désigne une fiche dans un texte : son nom, son étiquette H3, sa description."""
+    return [str(f.get(c)) for f in fiches or () if isinstance(f, dict)
+            for c in ("nom", "etiquette_h3", "description") if f.get(c)]
 
 
 def _personnes_du_plan(plan: dict, fiches) -> int:
