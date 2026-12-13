@@ -9,10 +9,10 @@
 # CE QUE CE TRAVAIL NE FAIT PAS. Il ne change aucune licence. Une licence
 # passée en non commercial est une décision humaine : elle peut interdire du
 # jour au lendemain un usage que le Studio annonce permis. Le robot ouvre un
-# ticket ou une demande de fusion, et quelqu'un tranche.
+# ticket, et quelqu'un tranche.
 #
 # LES TROIS CODES DE SORTIE NE SONT JAMAIS CONFONDUS, et c'est tout l'intérêt :
-#   0  tout concorde            -> demande de fusion qui inscrit la date de relecture
+#   0  tout concorde            -> ticket qui porte le correctif de la date de relecture
 #   1  un humain doit trancher  -> ticket, avec le rapport
 #   2  la lecture a échoué      -> le travail ÉCHOUE, sans ticket et sans fusion.
 #      Un réseau en panne n'est pas un accord, et un ticket « désaccord » ouvert
@@ -28,10 +28,10 @@ on:
     - cron: "0 6 * * 1"   # lundi, 06:00 UTC
   workflow_dispatch:
 
+# Lecture seule sur le code : le travail n'écrit plus de branche (13/12/2026).
 permissions:
-  contents: write
+  contents: read
   issues: write
-  pull-requests: write
 
 concurrency:
   group: licences
@@ -117,35 +117,52 @@ jobs:
           fi
 
       # --- Code 0 : tout concorde ------------------------------------------
-      # La date de relecture s'inscrit dans une branche à part, jamais sur la
-      # branche par défaut : la fusion reste le geste d'un humain.
-      - name: Proposer la date de relecture
+      # La date de relecture se propose dans UN ticket, sous forme de correctif :
+      # ni branche ni demande de fusion. Le dépôt interdit aux Actions d'ouvrir
+      # des demandes de fusion : du 28/09 au 08/12/2026, les 11 passages ont
+      # échoué là, chacun en laissant une branche derrière lui. Inscrire la date
+      # reste le geste d'un humain (décision de l'utilisateur, 13/12/2026).
+      - name: Proposer la date de relecture (ticket)
         if: steps.relire.outputs.code == '0'
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python scripts/inscrire-la-relecture.py --verdict verdict.json
           if git diff --quiet; then
             echo "Les dates sont déjà à jour : rien à proposer."
             exit 0
           fi
-          branche="licences/relecture-$(date -u +%Y-%m-%d)"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branche"
-          git commit -o registry/apps.json \
-            -m "chore(licences): relecture du $(date -u +%Y-%m-%d) chez les éditeurs"
-          git push origin "$branche"
-          gh pr create --head "$branche" \
-            --title "Licences : relecture du $(date -u +%Y-%m-%d)" \
-            --body "$(printf '%s\n' \
-              "Les licences lisibles chez leur éditeur concordent avec le registre." \
-              "" \
-              "Cette demande n'inscrit qu'un champ : \`relu_le\`, une ligne par entrée." \
-              "**\`verifie_le\` n'est pas touché** — il dit qu'un *humain* a ouvert la" \
-              "page officielle, et une machine qui avancerait cette date lui ferait" \
-              "dire autre chose que ce qu'elle sait." \
-              "" \
-              "Les entrées hors Hugging Face et celles qui ne sont pas comparables" \
-              "n'ont **pas** de date : elles se relisent à la main. Le rapport complet" \
-              "est joint au travail qui a produit cette demande.")"
+          jour=$(date -u +%Y-%m-%d)
+          titre="Licences : relecture à inscrire"
+          git diff -- registry/apps.json > relecture.patch
+          corps=$(mktemp)
+          {
+            echo "Relevé automatique du $jour : les licences lisibles chez leur éditeur concordent avec le registre."
+            echo
+            echo "Le correctif n'inscrit qu'un champ : \`relu_le\`, une ligne par entrée."
+            echo "**\`verifie_le\` n'est pas touché** — il dit qu'un *humain* a ouvert la page officielle,"
+            echo "et une machine qui avancerait cette date lui ferait dire autre chose que ce qu'elle sait."
+            echo "Les entrées hors Hugging Face et celles qui ne sont pas comparables n'ont **pas** de date :"
+            echo "elles se relisent à la main. Rapport complet et verdict : $RUN_URL"
+            echo
+            if [ "$(wc -c < relecture.patch)" -le 60000 ]; then
+              echo "Pour l'inscrire : copier le bloc dans \`relecture.patch\`, puis \`git apply relecture.patch\`."
+              echo
+              echo '```diff'
+              cat relecture.patch
+              echo '```'
+            else
+              echo "Correctif trop long pour un ticket : télécharger \`verdict.json\` du travail ci-dessus, puis"
+              echo "\`python scripts/inscrire-la-relecture.py --verdict verdict.json\`."
+            fi
+          } > "$corps"
+          numero=$(gh issue list --state open --label licences-relecture \
+                     --search "$titre" --json number --jq '.[0].number // empty')
+          if [ -n "$numero" ]; then
+            gh issue comment "$numero" --body-file "$corps"
+          else
+            gh label create licences-relecture --color 0E8A16 \
+              --description "Date de relecture des licences à inscrire" 2>/dev/null || true
+            gh issue create --title "$titre" --label licences-relecture --body-file "$corps"
+          fi

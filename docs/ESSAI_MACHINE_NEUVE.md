@@ -15,9 +15,9 @@ Le Studio de ce PC ne sert pas à l'essai. Il n'écoute que `127.0.0.1`, et l'es
 d'abord sur l'installation. Que l'autre ordinateur soit sur le même Wi-Fi n'y change rien :
 il lui faut seulement Internet.
 
-## La date : 31 octobre 2026
+## La date : 31 janvier 2027 (reportée le 13/12/2026, butoir initial le 31 octobre 2026)
 
-<!-- echeance: essai-machine-neuve | butoir: 2026-10-31 | etat: en-attente -->
+<!-- echeance: essai-machine-neuve | butoir: 2027-01-31 | etat: en-attente -->
 
 Décision de l'utilisateur du 19/09/2026 (`docs/PLAN-PLATEFORME.md` §8, décision 9). La
 grille de la section 2 est vide : le Studio n'a **aucun** nombre sur la seule question qui
@@ -32,7 +32,7 @@ La ligne de commentaire ci-dessus est relue par `scripts/verifier-echeances.py`,
   de ce document écrit les mots **mesure abandonnée** ;
 - rien n'est fait et on est avant le butoir → `etat: en-attente`.
 
-Passé le 31/10/2026, cette dernière écriture fait **échouer la CI**. « En attente » cesse
+Passé le butoir, cette dernière écriture fait **échouer la CI**. « En attente » cesse
 d'être une réponse : ou l'essai est joué, ou la mesure est déclarée abandonnée — écrit,
 daté, et par quelqu'un. Reporter la date est possible, mais demande de la changer **ici et
 dans le script** : un report redevient une décision qu'on voit passer.

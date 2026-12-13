@@ -39,6 +39,18 @@ jobs:
             -r separer/requirements.txt \
             pytest==9.1.1
 
+      # ffmpeg et scipy, pour que les tests tournent comme le produit : ffmpeg
+      # est dans l'image sandbox-manager (son Dockerfile), scipy dans les
+      # travaux du tour 360 (avec torch). Sans eux, 22 tests echouaient ici
+      # depuis le 07/10/2026 alors qu'ils passent sur une machine qui les a.
+      # Les installer plutot que sauter ces tests : un test saute ne protege
+      # rien (13/12/2026, decision de l'utilisateur).
+      - name: ffmpeg and scipy for the tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          python -m pip install --quiet scipy==1.13.1
+
       # Charge chaque service comme son conteneur le fait au demarrage : une
       # dependance manquante ou une erreur au chargement casse ici, pas chez le
       # debutant apres dix minutes de construction Docker.
@@ -81,11 +93,12 @@ jobs:
           grep -q '^ALLOW_PAID_GPU=false$' .env.example
           grep -q '^MAX_DAILY_COST=0$' .env.example
 
-      # Deux dates au 31/10/2026 (decisions 9 et 15 du 19/09/2026) : l'essai sur
-      # une machine neuve, et le premier essai de restauration des sauvegardes.
+      # Deux dates (decisions 9 et 15 du 19/09/2026) : l'essai sur une machine
+      # neuve (reporte au 31/01/2027 le 13/12/2026), et le premier essai de
+      # restauration des sauvegardes (tenu le 27/09/2026).
       # Une date qu'aucun controle ne relit se reporte toute seule ; celle-ci
       # rougit le lendemain du butoir si le document dit encore << en attente >>.
-      - name: Echeances (les deux dates du 31/10/2026)
+      - name: Echeances (dates relues par la CI)
         run: python scripts/verifier-echeances.py
 
       # Un renvoi `fichier:ligne` perime n'a aucun signe exterieur : il envoie

@@ -1,4 +1,4 @@
-"""Les deux butoirs du 31/10/2026, relus par la CI plutot que par la memoire.
+"""Les butoirs des decisions 9 et 15, relus par la CI plutot que par la memoire.
 
 Decisions 9 et 15 de l'utilisateur, 19/09/2026 (docs/PLAN-PLATEFORME.md, §8,
 rang 3 de l'ordre : << elles ne coutent rien a poser et tout a oublier >>).
@@ -62,7 +62,7 @@ ECHEANCES = (
     Echeance(
         id="essai-machine-neuve",
         fichier="docs/ESSAI_MACHINE_NEUVE.md",
-        butoir=date(2026, 10, 31),
+        butoir=date(2027, 1, 31),  # reporte du 31/10/2026 le 13/12/2026, decision de l'utilisateur
         quoi="la grille des six taches, jouee sur un autre ordinateur",
         mots_abandon="mesure abandonnee",
     ),

@@ -1,7 +1,7 @@
-"""Les deux dates du 31/10/2026, et ce qui arrive le lendemain.
+"""Les deux dates des decisions 9 et 15, et ce qui arrive le lendemain.
 
 Le controle lui-meme est scripts/verifier-echeances.py ; ces tests jouent ses
-bras un par un, dont celui qu'on ne peut pas attendre : le 1er novembre.
+bras un par un, dont celui qu'on ne peut pas attendre : le lendemain du butoir.
 
 Ce qu'ils gardent, defaut par defaut :
 
@@ -38,11 +38,11 @@ sys.modules[_spec.name] = verifier_echeances
 _spec.loader.exec_module(verifier_echeances)
 
 AVANT = date(2026, 9, 19)
-LE_JOUR = date(2026, 10, 31)
-APRES = date(2026, 11, 1)
-
+LE_JOUR = date(2026, 10, 31)  # butoir de restauration-sauvegardes (tenue le 27/09/2026)
+ESSAI = date(2027, 1, 31)  # butoir d'essai-machine-neuve, reporte du 31/10/2026 le 13/12/2026
+APRES = date(2027, 2, 1)  # lendemain du dernier butoir : les deux sont passes
 EN_ATTENTE = {
-    e.id: "<!-- echeance: %s | butoir: 2026-10-31 | etat: en-attente -->\n" % e.id
+    e.id: "<!-- echeance: %s | butoir: %s | etat: en-attente -->\n" % (e.id, e.butoir.isoformat())
     for e in verifier_echeances.ECHEANCES
 }
 
@@ -64,16 +64,16 @@ def test_arbre_reel_en_regle_aujourdhui():
 
 
 def test_arbre_reel_le_jour_du_butoir():
-    """Le 31/10 lui-meme est encore dans les temps : le butoir est inclusif."""
-    problemes, _ = verifier_echeances.verifier(RACINE, LE_JOUR)
-    assert problemes == []
+    """Le jour du butoir lui-meme est encore dans les temps : le butoir est inclusif."""
+    for e in verifier_echeances.ECHEANCES:
+        assert [p for p in verifier_echeances.verifier(RACINE, e.butoir)[0] if e.id in p] == []
 
 
 def test_deux_echeances_declarees():
     """Decisions 9 et 15 : deux dates, pas une."""
     ids = {e.id for e in verifier_echeances.ECHEANCES}
     assert ids == {"essai-machine-neuve", "restauration-sauvegardes"}
-    assert all(e.butoir == LE_JOUR for e in verifier_echeances.ECHEANCES)
+    assert [e.butoir for e in sorted(verifier_echeances.ECHEANCES, key=lambda e: e.id)] == [ESSAI, LE_JOUR]
 
 
 def test_en_attente_apres_le_butoir_echoue(tmp_path):
@@ -119,7 +119,7 @@ def test_butoir_deplace_dans_le_document_seul_echoue(tmp_path):
     repousse = "<!-- echeance: essai-machine-neuve | butoir: 2026-12-31 | etat: en-attente -->\n"
     racine = arbre(tmp_path, **{"essai-machine-neuve": repousse})
     problemes, _ = verifier_echeances.verifier(racine, AVANT)
-    assert any("2026-12-31" in p and "2026-10-31" in p for p in problemes)
+    assert any("2026-12-31" in p and "2027-01-31" in p for p in problemes)
 
 
 def test_butoir_illisible_echoue(tmp_path):
@@ -130,7 +130,7 @@ def test_butoir_illisible_echoue(tmp_path):
 
 
 def test_etat_inconnu_echoue(tmp_path):
-    invente = "<!-- echeance: essai-machine-neuve | butoir: 2026-10-31 | etat: en-cours -->\n"
+    invente = "<!-- echeance: essai-machine-neuve | butoir: 2027-01-31 | etat: en-cours -->\n"
     racine = arbre(tmp_path, **{"essai-machine-neuve": invente})
     problemes, _ = verifier_echeances.verifier(racine, AVANT)
     assert any("inconnu" in p for p in problemes)
@@ -138,7 +138,7 @@ def test_etat_inconnu_echoue(tmp_path):
 
 def test_tenue_sans_preuve_echoue(tmp_path):
     """Un fait cite sa preuve ; sans elle c'est << non verifie >>."""
-    sans = "<!-- echeance: essai-machine-neuve | butoir: 2026-10-31 | etat: tenue -->\n"
+    sans = "<!-- echeance: essai-machine-neuve | butoir: 2027-01-31 | etat: tenue -->\n"
     racine = arbre(tmp_path, **{"essai-machine-neuve": sans})
     problemes, _ = verifier_echeances.verifier(racine, APRES)
     assert any("sans preuve" in p for p in problemes)
@@ -146,7 +146,7 @@ def test_tenue_sans_preuve_echoue(tmp_path):
 
 def test_tenue_avec_preuve_passe_meme_apres_le_butoir(tmp_path):
     avec = (
-        "<!-- echeance: essai-machine-neuve | butoir: 2026-10-31 | etat: tenue"
+        "<!-- echeance: essai-machine-neuve | butoir: 2027-01-31 | etat: tenue"
         " | preuve: joue le 2026-10-20, 4/6, version 1.4.2 -->\n"
     )
     racine = arbre(tmp_path, **{"essai-machine-neuve": avec})
@@ -158,7 +158,7 @@ def test_tenue_avec_preuve_passe_meme_apres_le_butoir(tmp_path):
 def test_abandon_sans_les_mots_echoue(tmp_path):
     """La decision se lit dans le document, pas seulement dans un commentaire."""
     muet = (
-        "<!-- echeance: essai-machine-neuve | butoir: 2026-10-31 | etat: abandonnee"
+        "<!-- echeance: essai-machine-neuve | butoir: 2027-01-31 | etat: abandonnee"
         " | preuve: decision du 2026-11-02 -->\n\nOn verra plus tard.\n"
     )
     racine = arbre(tmp_path, **{"essai-machine-neuve": muet})
@@ -169,7 +169,7 @@ def test_abandon_sans_les_mots_echoue(tmp_path):
 def test_abandon_ecrit_en_toutes_lettres_passe(tmp_path):
     """Decision 9 : le document ecrit << mesure abandonnee >>, pas << en attente >>."""
     dit = (
-        "<!-- echeance: essai-machine-neuve | butoir: 2026-10-31 | etat: abandonnee"
+        "<!-- echeance: essai-machine-neuve | butoir: 2027-01-31 | etat: abandonnee"
         " | preuve: decision du 2026-11-02 -->\n\n"
         "**Mesure abandonnée** le 02/11/2026 : personne n'a joue la grille.\n"
     )

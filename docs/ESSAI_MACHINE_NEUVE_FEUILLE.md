@@ -4,7 +4,7 @@
 feuille la met en cases, elle n'ajoute aucune règle. Écrite le 26/09/2026, avant la séance.
 Chaque renvoi `fichier:ligne` ci-dessous porte entre parenthèses le texte qu'on doit y lire.
 
-Date butoir : **31/10/2026** (`docs/ESSAI_MACHINE_NEUVE.md:20` (`butoir: 2026-10-31`),
+Date butoir : **31/01/2027**, reportée du 31/10/2026 (`docs/ESSAI_MACHINE_NEUVE.md:20` (`butoir: 2027-01-31`),
 `docs/PLAN-PLATEFORME.md:1534` (`La date de l'essai machine neuve`)).
 
 ---
