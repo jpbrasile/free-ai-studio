@@ -465,15 +465,15 @@ def test_le_juge_n_est_jamais_blanchi():
     assert "$GITHUB_OUTPUT" in etape, "le code de sortie doit etre transmis tel quel"
 
 
-def test_la_machine_ne_pousse_que_sur_une_branche_a_elle():
-    """Une fusion reste le geste d'un humain : le robot propose, il ne fusionne pas."""
-    etape = _etape("git push")
-    assert 'git push origin "$branche"' in etape
-    assert "--head" in etape and "gh pr create" in etape
+def test_la_machine_n_ecrit_jamais_dans_le_depot():
+    """Inscrire la date reste le geste d'un humain : le robot la propose par ticket (13/12/2026)."""
+    etape = _etape("inscrire-la-relecture")
+    assert "relecture.patch" in etape and "gh issue create" in etape
     texte = HEBDO.read_text(encoding="utf-8")
-    assert "gh pr merge" not in texte, "le robot fusionnerait tout seul"
-    for interdit in ("git push origin main", "git push origin HEAD:main", "--admin"):
-        assert interdit not in texte, "le robot ecrit sur la branche par defaut : %s" % interdit
+    assert "contents: read" in texte and "contents: write" not in texte
+    assert "pull-requests: write" not in texte, "le robot ouvrirait une demande de fusion"
+    for interdit in ("git push", "git commit", "gh pr create", "gh pr merge", "--admin"):
+        assert interdit not in texte, "le robot ecrit dans le depot : %s" % interdit
 
 
 def test_les_deux_scripts_appeles_existent():
